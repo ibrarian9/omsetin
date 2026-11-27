@@ -86,7 +86,7 @@ function initTrendChart() {
                         fill: false,
                     },
                     {
-                        label: 'Spend Iklan (+PPN)',
+                        label: 'Spend Iklan + PPN',
                         data: spendData,
                         borderColor: '#f43f5e',
                         backgroundColor: 'rgba(244, 63, 94, 0.1)',
@@ -139,17 +139,17 @@ watch(() => props.dailyTrend, () => {
 </script>
 
 <template>
-    <Head title="Dashboard Keuangan & Budget Iklan" />
+    <Head title="Dashboard Keuangan & Spend Iklan" />
 
     <AuthenticatedLayout>
         <template #header>
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Dashboard Eksekutif {{ activeTeam ? `- ${activeTeam.name}` : '(Konsolidasi Seluruh Tim)' }}
+                        Dashboard Eksekutif {{ activeTeam ? `- ${activeTeam.name}` : '• Konsolidasi Seluruh Tim' }}
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Monitoring Laba-Rugi, Pacing Budget Iklan Harian, dan Performa Closing Real-Time
+                        Monitoring Laba-Rugi, Pacing Spend Iklan Harian, dan Performa Closing Real-Time
                     </p>
                 </div>
 
@@ -200,7 +200,7 @@ watch(() => props.dailyTrend, () => {
                         <div class="text-sm font-bold">{{ formatCurrency(summary.gross_profit) }}</div>
                     </div>
                     <div>
-                        <div class="text-xs opacity-80">Spend Iklan (+PPN)</div>
+                        <div class="text-xs opacity-80">Spend Iklan + PPN</div>
                         <div class="text-sm font-bold">{{ formatCurrency(summary.ad_spend_total) }}</div>
                     </div>
                     <div>
@@ -219,10 +219,10 @@ watch(() => props.dailyTrend, () => {
                 </div>
 
                 <div class="om-kpi-card border-t-amber-500">
-                    <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Budget Iklan (+PPN)</div>
+                    <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Spend Iklan + PPN</div>
                     <div class="text-2xl font-extrabold font-mono text-amber-700 mt-2">{{ formatCurrency(summary.ad_spend_total) }}</div>
                     <div class="text-xs text-slate-500 mt-2 pt-2 border-t border-slate-100">
-                        Harian: {{ formatCurrency(summary.ad_spend_before_tax || 0) }} (+PPN {{ formatCurrency(summary.ad_tax_total || 0) }})
+                        Harian: {{ formatCurrency(summary.ad_spend_before_tax || 0) }} • +PPN {{ formatCurrency(summary.ad_tax_total || 0) }}
                     </div>
                 </div>
 
@@ -233,9 +233,9 @@ watch(() => props.dailyTrend, () => {
                 </div>
 
                 <div class="om-kpi-card border-t-sky-500">
-                    <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Leads &amp; Biaya / Chat (CPL)</div>
+                    <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Leads &amp; Biaya / Chat • CPL</div>
                     <div class="text-2xl font-extrabold font-mono text-slate-900 mt-2">{{ formatCurrency(summary.cpl) }}</div>
-                    <div class="text-xs text-slate-500 mt-2 pt-2 border-t border-slate-100">{{ summary.total_chats }} Total Chat (CR: <strong>{{ summary.closing_rate }}%</strong>)</div>
+                    <div class="text-xs text-slate-500 mt-2 pt-2 border-t border-slate-100">{{ summary.total_chats }} Total Chat • CR: <strong>{{ summary.closing_rate }}%</strong></div>
                 </div>
             </div>
 
@@ -246,7 +246,7 @@ watch(() => props.dailyTrend, () => {
                     <div class="text-lg font-extrabold font-mono text-slate-800 mt-1">{{ formatCurrency(summary.shipping_total) }}</div>
                 </div>
                 <div class="om-card-tile bg-white shadow-2xs border-slate-300/80">
-                    <div class="text-xs font-semibold text-slate-500">Biaya COD &amp; CC (3,33%)</div>
+                    <div class="text-xs font-semibold text-slate-500">Biaya COD &amp; CC 3,33%</div>
                     <div class="text-lg font-extrabold font-mono text-slate-800 mt-1">{{ formatCurrency(summary.cod_cc_fee_total) }}</div>
                 </div>
                 <div class="om-card-tile bg-white shadow-2xs border-slate-300/80">

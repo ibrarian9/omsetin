@@ -18,10 +18,10 @@ function formatCurrency(val: number): string {
         <template #header>
             <div>
                 <h2 class="text-xl font-bold leading-tight text-slate-900">
-                    Daftar Tim Operasional (2–10 Anggota / Tim)
+                    Daftar Tim Operasional
                 </h2>
                 <p class="text-xs text-slate-500 mt-1">
-                    Isolasi hak akses, penanggung jawab Leader, target omset, dan budget iklan harian
+                    Isolasi hak akses, penanggung jawab Dealer, target omset, dan spend iklan harian
                 </p>
             </div>
         </template>
@@ -43,7 +43,7 @@ function formatCurrency(val: number): string {
                 <div class="om-card-body">
                     <div class="grid grid-cols-2 gap-2.5 text-xs">
                         <div class="om-card-tile">
-                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Team Leader</div>
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Dealer</div>
                             <div class="font-bold text-slate-900 mt-1">{{ team.leader?.name || '-' }}</div>
                         </div>
                         <div class="om-card-tile">

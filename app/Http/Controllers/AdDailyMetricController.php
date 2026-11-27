@@ -9,6 +9,7 @@ use App\Models\DailyFinancialSnapshot;
 use App\Models\Order;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\ActivityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,15 +24,10 @@ class AdDailyMetricController extends Controller
 
     public function index(Request $request): Response
     {
-        $activeTeamId = session('active_team_id');
-        if (!$activeTeamId || $activeTeamId === 'all') {
-            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
-            $activeTeamId = $azizTeam ? (string)$azizTeam->id : null;
-        }
-        $selectedTeamId = $request->query('team_id', ($activeTeamId === 'all' || !$activeTeamId) ? null : (int) $activeTeamId);
+        $user = $request->user();
+        $selectedTeamId = $this->resolveScopedTeamId($request, $request->query('team_id'));
         $selectedAdvertiserId = $request->query('advertiser_id') ? (int) $request->query('advertiser_id') : null;
 
-        // Date range
         $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
         $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
 
@@ -41,7 +37,9 @@ class AdDailyMetricController extends Controller
             ->orderBy('metric_date', 'desc')
             ->orderBy('advertiser_user_id', 'asc');
 
-        if ($selectedTeamId) {
+        if ($selectedTeamId === -1) {
+            $query->whereRaw('1 = 0');
+        } elseif ($selectedTeamId !== null) {
             $query->where('team_id', $selectedTeamId);
         }
 
@@ -51,24 +49,26 @@ class AdDailyMetricController extends Controller
 
         $metrics = $query->get();
 
-        // Also fetch daily snapshots for these dates to show combined omset, cogs, profit
         $snapshotQuery = DailyFinancialSnapshot::withoutGlobalScopes()
             ->whereBetween('snapshot_date', [$startDate, $endDate]);
 
-        if ($selectedTeamId) {
+        if ($selectedTeamId === -1) {
+            $snapshotQuery->whereRaw('1 = 0');
+        } elseif ($selectedTeamId !== null) {
             $snapshotQuery->where('team_id', $selectedTeamId);
         }
 
-        $snapshots = $snapshotQuery->get()->keyBy(fn($s) => Carbon::parse($s->snapshot_date)->toDateString());
+        $snapshots = $snapshotQuery->get()->keyBy(fn ($s) => Carbon::parse($s->snapshot_date)->toDateString());
 
-        // Fetch orders in range with items & relations for sales, profit, and product margin breakdown
         $orderQuery = Order::withoutGlobalScopes()
             ->with(['items.bundle', 'items.product', 'cs:id,name,cs_code', 'advertiser:id,name,cs_code', 'customer:id,name', 'courier:id,code,name', 'paymentMethod:id,code'])
             ->whereBetween('order_date', [$startDate, $endDate])
             ->orderBy('order_date', 'desc')
             ->orderBy('id', 'desc');
 
-        if ($selectedTeamId) {
+        if ($selectedTeamId === -1) {
+            $orderQuery->whereRaw('1 = 0');
+        } elseif ($selectedTeamId !== null) {
             $orderQuery->where('team_id', $selectedTeamId);
         }
 
@@ -78,7 +78,6 @@ class AdDailyMetricController extends Controller
 
         $orders = $orderQuery->get();
 
-        // Helper to compute sales, product margin, and transaction detail for any slice of orders + ad spend
         $buildSalesData = function ($orderSlice, float $adSpend = 0.0) {
             $validOrders = $orderSlice->where('shipping_status', '!=', 'return');
             $totalOrders = $orderSlice->count();
@@ -102,7 +101,6 @@ class AdDailyMetricController extends Controller
             $netMarginPercent = $grossRevenue > 0 ? round(($netProfit / $grossRevenue) * 100, 1) : 0.0;
             $roas = $adSpend > 0 ? round($grossRevenue / $adSpend, 2) : 0.0;
 
-            // Breakdown per Product / Bundle from non-return orders
             $productMap = [];
             foreach ($validOrders as $ord) {
                 if ($ord->items->isNotEmpty()) {
@@ -163,7 +161,7 @@ class AdDailyMetricController extends Controller
             $ordersList = $orderSlice->map(function ($ord) {
                 $rev = (float) $ord->gross_revenue;
                 $cogs = (float) $ord->cogs_total;
-                $otherCosts = round((float)$ord->shipping_cost + (float)$ord->payment_fee_amount + (float)$ord->promo_other_cost, 2);
+                $otherCosts = round((float) $ord->shipping_cost + (float) $ord->payment_fee_amount + (float) $ord->promo_other_cost, 2);
                 $gp = (float) $ord->gross_profit;
                 $prodMarginPct = $rev > 0 ? round((($rev - $cogs) / $rev) * 100, 1) : 0.0;
                 $netOrderMarginPct = $rev > 0 ? round(($gp / $rev) * 100, 1) : 0.0;
@@ -212,12 +210,10 @@ class AdDailyMetricController extends Controller
             ];
         };
 
-        // Group orders by date & advertiser and also by date alone (for team-level rows)
-        $ordersByDateAdv = $orders->groupBy(fn($o) => Carbon::parse($o->order_date)->toDateString() . '_' . ($o->advertiser_user_id ?: 0));
-        $ordersByDate = $orders->groupBy(fn($o) => Carbon::parse($o->order_date)->toDateString());
-        $ordersByAdv = $orders->groupBy(fn($o) => $o->advertiser_user_id ?: 0);
+        $ordersByDateAdv = $orders->groupBy(fn ($o) => Carbon::parse($o->order_date)->toDateString() . '_' . ($o->advertiser_user_id ?: 0));
+        $ordersByDate = $orders->groupBy(fn ($o) => Carbon::parse($o->order_date)->toDateString());
+        $ordersByAdv = $orders->groupBy(fn ($o) => $o->advertiser_user_id ?: 0);
 
-        // Attach per-row sales summary & detail onto each metric item
         $metrics = $metrics->map(function ($m) use ($ordersByDateAdv, $ordersByDate, $buildSalesData) {
             $dateStr = Carbon::parse($m->metric_date)->toDateString();
             $rowOrders = $m->advertiser_user_id
@@ -230,7 +226,6 @@ class AdDailyMetricController extends Controller
             return $m;
         });
 
-        // Aggregate statistics for KPI cards
         $totalSpendBeforeTax = (float) $metrics->sum('spend_before_tax');
         $totalTaxAmount = (float) $metrics->sum('tax_amount');
         $totalSpendWithTax = (float) $metrics->sum('total_spend_with_tax');
@@ -241,12 +236,11 @@ class AdDailyMetricController extends Controller
         $totalGrossProfit = $overallSales['summary']['gross_profit'];
         $totalNetProfit = $overallSales['summary']['net_profit'];
 
-        // Chronological chart data aggregated per date across advertisers
-        $groupedByDate = $metrics->groupBy(fn($m) => Carbon::parse($m->metric_date)->toDateString())->sortKeys();
+        $groupedByDate = $metrics->groupBy(fn ($m) => Carbon::parse($m->metric_date)->toDateString())->sortKeys();
         $chartData = [
-            'labels' => $groupedByDate->keys()->map(fn($d) => Carbon::parse($d)->format('d M'))->values()->toArray(),
-            'spend' => $groupedByDate->map(fn($dayMetrics) => (float) $dayMetrics->sum('total_spend_with_tax'))->values()->toArray(),
-            'chats' => $groupedByDate->map(fn($dayMetrics) => (int) $dayMetrics->sum('total_chats'))->values()->toArray(),
+            'labels' => $groupedByDate->keys()->map(fn ($d) => Carbon::parse($d)->format('d M'))->values()->toArray(),
+            'spend' => $groupedByDate->map(fn ($dayMetrics) => (float) $dayMetrics->sum('total_spend_with_tax'))->values()->toArray(),
+            'chats' => $groupedByDate->map(fn ($dayMetrics) => (int) $dayMetrics->sum('total_chats'))->values()->toArray(),
             'revenue' => $groupedByDate->keys()->map(function ($dateStr) use ($ordersByDate) {
                 return (float) $ordersByDate->get($dateStr, collect())->where('shipping_status', '!=', 'return')->sum('gross_revenue');
             })->values()->toArray(),
@@ -257,13 +251,14 @@ class AdDailyMetricController extends Controller
             })->values()->toArray(),
         ];
 
-        // Advertiser list in active team with their role & handling mode
         $advertisers = collect();
-        if ($selectedTeamId) {
+        if ($selectedTeamId === -1) {
+            $advertisers = collect();
+        } elseif ($selectedTeamId !== null) {
             $teamModel = Team::with(['activeMembers'])->find($selectedTeamId);
             if ($teamModel) {
                 $advertisers = $teamModel->activeMembers
-                    ->filter(fn($u) => $u->pivot->is_advertiser || in_array($u->pivot->team_role, ['advertiser', 'leader']))
+                    ->filter(fn ($u) => $u->pivot->is_advertiser || in_array($u->pivot->team_role, ['advertiser', 'leader']))
                     ->map(function ($u) {
                         $isLeader = $u->pivot->team_role === 'leader';
                         $isJd = !$isLeader && (bool) ($u->pivot->is_junior_dealer ?? false);
@@ -282,9 +277,9 @@ class AdDailyMetricController extends Controller
                     ->values();
             }
         } else {
-            $advertisers = User::whereHas('teams', fn($q) => $q->where('team_user.is_advertiser', true)->orWhereIn('team_user.team_role', ['advertiser', 'leader']))
+            $advertisers = User::whereHas('teams', fn ($q) => $q->where('team_user.is_advertiser', true)->orWhereIn('team_user.team_role', ['advertiser', 'leader']))
                 ->get(['id', 'name', 'cs_code'])
-                ->map(fn($u) => [
+                ->map(fn ($u) => [
                     'id' => $u->id,
                     'name' => $u->name,
                     'cs_code' => $u->cs_code,
@@ -296,8 +291,7 @@ class AdDailyMetricController extends Controller
                 ]);
         }
 
-        // Breakdown per Advertiser for summary table/cards (including sales, product margin & net profit)
-        $advertiserStats = $metrics->groupBy(fn($m) => $m->advertiser_user_id ?: 0)->map(function ($advMetrics, $advId) use ($advertisers, $ordersByAdv, $orders, $buildSalesData) {
+        $advertiserStats = $metrics->groupBy(fn ($m) => $m->advertiser_user_id ?: 0)->map(function ($advMetrics, $advId) use ($advertisers, $ordersByAdv, $orders, $buildSalesData) {
             $first = $advMetrics->first();
             $advMeta = $advertisers->firstWhere('id', (int) $advId);
             $spendBeforeTax = (float) $advMetrics->sum('spend_before_tax');
@@ -308,7 +302,6 @@ class AdDailyMetricController extends Controller
             $advOrders = $advId ? $ordersByAdv->get($advId, collect()) : $orders;
             $salesData = $buildSalesData($advOrders, $spend);
 
-            // Rincian CS penangan untuk expand-more row pada tabel Rekap Advertiser & CS
             $advValidRevenue = (float) $salesData['summary']['gross_revenue'];
             $csBreakdown = $advOrders->groupBy('cs_user_id')->map(function ($csOrders) use ($advId, $advValidRevenue) {
                 $csUser = $csOrders->first()?->cs;
@@ -355,7 +348,9 @@ class AdDailyMetricController extends Controller
             ];
         })->sortByDesc('total_spend_with_tax')->values();
 
-        $teams = Team::where('is_active', true)->get(['id', 'code', 'name']);
+        $teams = $user->canAccessAllTeams()
+            ? Team::where('is_active', true)->get(['id', 'code', 'name'])
+            : Team::whereIn('id', $user->activeTeamIds())->where('is_active', true)->get(['id', 'code', 'name']);
         $platforms = AdPlatform::where('is_active', true)->get();
 
         return Inertia::render('Ads/DailyAnalysis', [
@@ -387,9 +382,10 @@ class AdDailyMetricController extends Controller
             'filters' => [
                 'start_date' => $startDate,
                 'end_date' => $endDate,
-                'team_id' => $selectedTeamId,
+                'team_id' => ($selectedTeamId !== null && $selectedTeamId > 0) ? $selectedTeamId : null,
                 'advertiser_id' => $selectedAdvertiserId,
             ],
+            'permissions' => $user->teamPermissionProfile($selectedTeamId),
         ]);
     }
 
@@ -405,6 +401,8 @@ class AdDailyMetricController extends Controller
             'total_chats' => 'required|integer|min:0',
         ]);
 
+        $existingMetric = $this->authorizeAdMetricEntry($request->user(), $validated);
+
         $spendBeforeTax = (float) $validated['spend_before_tax'];
         $taxPercent = array_key_exists('tax_percent', $validated) && $validated['tax_percent'] !== null
             ? (float) $validated['tax_percent']
@@ -414,7 +412,14 @@ class AdDailyMetricController extends Controller
         $totalChats = (int) $validated['total_chats'];
         $costPerChat = $totalChats > 0 ? round($totalSpendWithTax / $totalChats, 2) : 0.00;
 
-        AdDailyMetric::withoutGlobalScopes()->updateOrCreate(
+        $beforeSpend = $existingMetric ? [
+            'spend_before_tax' => (float) $existingMetric->spend_before_tax,
+            'tax_percent' => (float) $existingMetric->tax_percent,
+            'total_spend_with_tax' => (float) $existingMetric->total_spend_with_tax,
+            'total_chats' => (int) $existingMetric->total_chats,
+        ] : null;
+
+        $metric = AdDailyMetric::withoutGlobalScopes()->updateOrCreate(
             [
                 'team_id' => $validated['team_id'],
                 'metric_date' => $validated['metric_date'],
@@ -433,7 +438,28 @@ class AdDailyMetricController extends Controller
             ]
         );
 
-        $this->rebuildSnapshot->execute((int)$validated['team_id'], $validated['metric_date']);
+        $this->rebuildSnapshot->execute((int) $validated['team_id'], $validated['metric_date']);
+
+        $advUser = !empty($validated['advertiser_user_id']) ? User::find($validated['advertiser_user_id']) : null;
+        $advName = $advUser?->name ?? 'Umum Tim';
+        app(ActivityLogger::class)->log(
+            'ads',
+            $existingMetric ? 'ad_spend_updated' : 'ad_spend_created',
+            ($existingMetric ? 'Memperbarui' : 'Menginput') . " spend iklan {$validated['metric_date']} untuk {$advName} (Rp " . number_format($totalSpendWithTax, 0, ',', '.') . ", {$totalChats} chat)",
+            [
+                'team_id' => (int) $validated['team_id'],
+                'subject' => $metric,
+                'subject_label' => "{$validated['metric_date']} • {$advName}",
+                'before' => $beforeSpend,
+                'after' => [
+                    'spend_before_tax' => $spendBeforeTax,
+                    'tax_percent' => $taxPercent,
+                    'total_spend_with_tax' => $totalSpendWithTax,
+                    'total_chats' => $totalChats,
+                ],
+                'request' => $request,
+            ]
+        );
 
         return back()->with('success', 'Data iklan harian per advertiser berhasil disimpan.');
     }
@@ -451,7 +477,13 @@ class AdDailyMetricController extends Controller
             'entries.*.total_chats' => 'required|integer|min:0',
         ]);
 
+        $user = $request->user();
+        foreach ($validated['entries'] as $entry) {
+            $this->authorizeAdMetricEntry($user, $entry);
+        }
+
         $affectedDatesByTeam = [];
+        $batchByTeam = [];
 
         foreach ($validated['entries'] as $entry) {
             $spendBeforeTax = (float) $entry['spend_before_tax'];
@@ -483,12 +515,38 @@ class AdDailyMetricController extends Controller
             );
 
             $affectedDatesByTeam[$entry['team_id']][$entry['metric_date']] = true;
+            if (!isset($batchByTeam[$entry['team_id']])) {
+                $batchByTeam[$entry['team_id']] = ['count' => 0, 'total_spend' => 0.0, 'total_chats' => 0];
+            }
+            $batchByTeam[$entry['team_id']]['count']++;
+            $batchByTeam[$entry['team_id']]['total_spend'] += $totalSpendWithTax;
+            $batchByTeam[$entry['team_id']]['total_chats'] += $totalChats;
         }
 
         foreach ($affectedDatesByTeam as $teamId => $dates) {
             foreach (array_keys($dates) as $date) {
-                $this->rebuildSnapshot->execute((int)$teamId, $date);
+                $this->rebuildSnapshot->execute((int) $teamId, $date);
             }
+        }
+
+        $logger = app(ActivityLogger::class);
+        foreach ($batchByTeam as $teamId => $stats) {
+            $logger->log(
+                'ads',
+                'ad_spend_batch_saved',
+                "Input batch {$stats['count']} entri spend iklan (Rp " . number_format($stats['total_spend'], 0, ',', '.') . ", {$stats['total_chats']} chat)",
+                [
+                    'team_id' => (int) $teamId,
+                    'subject_type' => 'AdDailyMetric',
+                    'subject_label' => "{$stats['count']} Entri Spend Batch",
+                    'after' => [
+                        'entries_count' => $stats['count'],
+                        'total_spend_with_tax' => round($stats['total_spend'], 2),
+                        'total_chats' => $stats['total_chats'],
+                    ],
+                    'request' => $request,
+                ]
+            );
         }
 
         return back()->with('success', count($validated['entries']) . ' entri data iklan berhasil disimpan secara batch.');
@@ -497,14 +555,114 @@ class AdDailyMetricController extends Controller
     public function verify(Request $request, AdDailyMetric $metric): RedirectResponse
     {
         $user = $request->user();
-        if (!$user->isAccounting() && !$user->isOwner()) {
-            abort(403, 'Hanya Akuntansi atau Owner yang dapat memverifikasi iklan.');
+        if (!$user->canManageTeamData((int) $metric->team_id)) {
+            abort(403, 'Hanya Finance tim, Ketua Tim (Dealer), Akuntansi, atau Owner yang dapat memverifikasi spend iklan.');
         }
 
+        $wasVerified = (bool) $metric->verified_by_accounting_at;
         $metric->update([
-            'verified_by_accounting_at' => $metric->verified_by_accounting_at ? null : now(),
+            'verified_by_accounting_at' => $wasVerified ? null : now(),
         ]);
 
+        app(ActivityLogger::class)->log(
+            'ads',
+            $wasVerified ? 'ad_spend_unverified' : 'ad_spend_verified',
+            ($wasVerified ? 'Membatalkan verifikasi' : 'Memverifikasi') . " spend iklan tanggal {$metric->metric_date->toDateString()}",
+            [
+                'team_id' => (int) $metric->team_id,
+                'subject' => $metric,
+                'subject_label' => "{$metric->metric_date->toDateString()}",
+                'before' => ['verified' => $wasVerified],
+                'after' => ['verified' => !$wasVerified],
+                'request' => $request,
+            ]
+        );
+
         return back()->with('success', 'Status verifikasi akuntansi diperbarui.');
+    }
+
+    /**
+     * Delete ad daily metric strictly allowed for Finance Tim, Ketua Tim (Dealer), Accounting, and Owner.
+     */
+    public function destroy(Request $request, AdDailyMetric $metric): RedirectResponse
+    {
+        if (!$request->user()->canManageTeamData((int) $metric->team_id)) {
+            abort(403, 'Hanya Finance tim, Ketua Tim (Dealer), Akuntansi, atau Owner yang dapat menghapus data spend iklan.');
+        }
+
+        $metric->loadMissing('advertiser:id,name');
+        $teamId = (int) $metric->team_id;
+        $metricDate = $metric->metric_date?->toDateString();
+        $advName = $metric->advertiser?->name ?? 'Umum Tim';
+        $before = [
+            'metric_date' => $metricDate,
+            'advertiser' => $advName,
+            'spend_before_tax' => (float) $metric->spend_before_tax,
+            'tax_percent' => (float) $metric->tax_percent,
+            'total_spend_with_tax' => (float) $metric->total_spend_with_tax,
+            'total_chats' => (int) $metric->total_chats,
+        ];
+
+        $metricId = $metric->id;
+        $metric->delete();
+
+        if ($metricDate) {
+            $this->rebuildSnapshot->execute($teamId, $metricDate);
+        }
+
+        app(ActivityLogger::class)->log(
+            'ads',
+            'ad_spend_deleted',
+            "Menghapus data spend iklan {$metricDate} untuk {$advName}",
+            [
+                'team_id' => $teamId,
+                'subject_type' => AdDailyMetric::class,
+                'subject_id' => $metricId,
+                'subject_label' => "{$metricDate} • {$advName}",
+                'before' => $before,
+                'request' => $request,
+            ]
+        );
+
+        return back()->with('success', "Data spend iklan tanggal {$metricDate} berhasil dihapus.");
+    }
+
+    /**
+     * Validate team & role boundaries for creating/updating AdDailyMetric.
+     * - Managers (Owner, Accounting, Ketua Tim, Finance Tim): can input & update any advertiser in team.
+     * - Adv & JD: can ONLY input new metrics for their own advertiser_user_id (no overwriting/editing existing rows).
+     * - Pure CS / unassigned users: 403 Forbidden.
+     */
+    protected function authorizeAdMetricEntry(User $user, array $entry): ?AdDailyMetric
+    {
+        $teamId = (int) $entry['team_id'];
+        $advUserId = !empty($entry['advertiser_user_id']) ? (int) $entry['advertiser_user_id'] : null;
+
+        $existingMetric = AdDailyMetric::withoutGlobalScopes()
+            ->where('team_id', $teamId)
+            ->where('metric_date', $entry['metric_date'])
+            ->where('ad_platform_id', $entry['ad_platform_id'] ?? null)
+            ->where('advertiser_user_id', $advUserId)
+            ->where('campaign_name', 'ALL')
+            ->first();
+
+        if ($user->canManageTeamData($teamId)) {
+            return $existingMetric;
+        }
+
+        $profile = $user->teamPermissionProfile($teamId);
+        if (!$profile['has_active_team'] || !$profile['can_input_ads']) {
+            abort(403, 'Hanya Advertiser, Junior Dealer, Ketua Tim, Finance tim, Akuntansi, atau Owner yang dapat menginput spend iklan.');
+        }
+
+        if ($advUserId !== (int) $user->id) {
+            abort(403, 'Sesuai batasan peran Anda, Anda hanya dapat menginput spend iklan untuk akun Anda sendiri.');
+        }
+
+        if ($existingMetric) {
+            abort(403, 'Spend iklan untuk tanggal tersebut sudah terinput. Hanya Finance tim, Ketua Tim (Dealer), Akuntansi, atau Owner yang dapat mengubah atau menghapus data.');
+        }
+
+        return null;
     }
 }

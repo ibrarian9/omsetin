@@ -15,15 +15,18 @@ function isAdvertiserMember(member: any): boolean {
 
 function memberTypeBadge(member: any) {
     if (member.pivot?.team_role === 'leader') {
-        return { label: 'Ketua Tim (Entry Dealer)', cls: 'bg-amber-100 text-amber-800' };
+        return { label: 'Dealer • Entry Dealer', cls: 'bg-amber-100 text-amber-800' };
+    }
+    if (member.pivot?.is_finance || member.pivot?.team_role === 'finance') {
+        return { label: 'Finance Tim • Keuangan', cls: 'bg-cyan-100 text-cyan-800 ring-1 ring-inset ring-cyan-500/30' };
     }
     if (isAdvertiserMember(member)) {
         if (member.pivot?.is_junior_dealer) {
-            return { label: 'JD (Modal Sendiri • Junior Dealer • Bisa Cair)', cls: 'bg-emerald-100 text-emerald-800 ring-1 ring-inset ring-emerald-500/30' };
+            return { label: 'JD • Modal Sendiri • Bisa Cair', cls: 'bg-emerald-100 text-emerald-800 ring-1 ring-inset ring-emerald-500/30' };
         }
-        return { label: 'Advertiser (Modal Tim • Entry Dealer • Tdk Cair)', cls: 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20' };
+        return { label: 'Advertiser • Modal Tim • Tdk Cair', cls: 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20' };
     }
-    return { label: 'Customer Service (CS)', cls: 'bg-slate-100 text-slate-700' };
+    return { label: 'Customer Service', cls: 'bg-slate-100 text-slate-700' };
 }
 
 function toggleJuniorDealer(member: any) {
@@ -44,10 +47,10 @@ function toggleJuniorDealer(member: any) {
             <div class="flex items-center justify-between">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        {{ team.name }} ({{ team.code }})
+                        {{ team.name }} • {{ team.code }}
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Leader: {{ team.leader?.name || '-' }} | Anggota Aktif: {{ team.active_members?.length || 0 }} / {{ team.max_members }} Orang
+                        Dealer: {{ team.leader?.name || '-' }} | Anggota Aktif: {{ team.active_members?.length || 0 }} / {{ team.max_members }} Orang
                     </p>
                 </div>
                 <Link :href="route('teams.index')" class="text-xs font-semibold text-slate-600 hover:text-slate-900">
@@ -106,7 +109,7 @@ function toggleJuniorDealer(member: any) {
                                     >
                                         <Wallet v-if="member.pivot.is_junior_dealer" class="w-3 h-3" />
                                         <ShieldCheck v-else class="w-3 h-3 text-slate-400" />
-                                        <span>{{ member.pivot.is_junior_dealer ? 'JD Aktif (Klik ubah ke Adv)' : 'Jadikan JD (Bisa Cair)' }}</span>
+                                        <span>{{ member.pivot.is_junior_dealer ? 'JD Aktif • Ubah ke Adv' : 'Jadikan JD • Bisa Cair' }}</span>
                                     </button>
                                     <span v-else class="text-[10px] text-slate-400">-</span>
                                 </td>

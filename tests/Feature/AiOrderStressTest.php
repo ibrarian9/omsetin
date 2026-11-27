@@ -88,7 +88,7 @@ class AiOrderStressTest extends TestCase
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
         $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
-        $cs = User::where('email', 'viona@example.com')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
 
         $rawText = $this->buildWaOrderBlocks(250);
 
@@ -118,7 +118,7 @@ class AiOrderStressTest extends TestCase
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
         $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
-        $cs = User::where('email', 'viona@example.com')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
 
         AiSetting::create([
             'provider' => '9router',
@@ -184,7 +184,7 @@ class AiOrderStressTest extends TestCase
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
         $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
-        $cs = User::where('email', 'viona@example.com')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
 
         AiSetting::create([
             'provider' => '9router',
@@ -224,12 +224,12 @@ class AiOrderStressTest extends TestCase
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
         $team = Team::where('code', 'TIM-AZIZ')->with('activeMembers')->firstOrFail();
-        $leader = User::where('email', 'aziz@example.com')->firstOrFail();
-        $advModalTim = User::where('email', 'nabila@example.com')->firstOrFail();
+        $leader = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $advModalTim = User::where('email', 'adv-nabila@gmail.com')->firstOrFail();
         $jdMember = $team->activeMembers->first(fn ($m) => (bool) ($m->pivot?->is_junior_dealer ?? false));
         $this->assertNotNull($jdMember);
 
-        $cs = User::where('email', 'viona@example.com')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
         $bundle = ProductBundle::where('code', '1-BOX-DVN')->firstOrFail();
         $courier = Courier::firstOrFail();
         $payment = PaymentMethod::where('code', 'COD')->firstOrFail();

@@ -19,28 +19,28 @@ class DashboardController extends Controller
     public function index(Request $request): Response
     {
         $user = $request->user();
-        $activeTeamId = session('active_team_id');
-        if (!$activeTeamId || $activeTeamId === 'all') {
-            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
-            $activeTeamId = $azizTeam ? (string)$azizTeam->id : null;
-        }
-        $teamId = ($activeTeamId === 'all' || !$activeTeamId) ? null : (int) $activeTeamId;
+        $teamId = $this->resolveScopedTeamId($request);
 
-        // Date range filter: defaults to current month
         $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
         $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
 
-        $summary = $this->profitLossService->getSummary($teamId, $startDate, $endDate);
-        $dailyTrend = $this->profitLossService->getDailyTrend($teamId, $startDate, $endDate);
+        if ($teamId === -1) {
+            $summary = $this->profitLossService->getSummary(-1, $startDate, $endDate);
+            $dailyTrend = [];
+        } else {
+            $summary = $this->profitLossService->getSummary($teamId, $startDate, $endDate);
+            $dailyTrend = $this->profitLossService->getDailyTrend($teamId, $startDate, $endDate);
+        }
 
-        // Recent orders (default 20, pilihan 20 / 50 / 100)
         $perPage = $this->resolvePerPage($request);
         $recentOrdersQuery = Order::withoutGlobalScopes()
             ->with(['customer', 'cs', 'courier', 'paymentMethod', 'team'])
             ->latest('order_date')
             ->latest('id');
 
-        if ($teamId) {
+        if ($teamId === -1) {
+            $recentOrdersQuery->whereRaw('1 = 0');
+        } elseif ($teamId !== null) {
             $recentOrdersQuery->where('team_id', $teamId);
         }
 
@@ -50,7 +50,7 @@ class DashboardController extends Controller
             return $o;
         });
 
-        $activeTeam = $teamId ? Team::find($teamId) : null;
+        $activeTeam = ($teamId !== null && $teamId > 0) ? Team::find($teamId) : null;
 
         return Inertia::render('Dashboard/Index', [
             'summary' => $summary,
@@ -59,11 +59,11 @@ class DashboardController extends Controller
             'filters' => [
                 'start_date' => $startDate,
                 'end_date' => $endDate,
-                'team_id' => $activeTeamId,
+                'team_id' => $teamId === -1 ? 'none' : ($teamId ? (string) $teamId : 'all'),
                 'per_page' => $perPage,
             ],
             'activeTeam' => $activeTeam,
+            'permissions' => $user->teamPermissionProfile($teamId),
         ]);
     }
 }
-

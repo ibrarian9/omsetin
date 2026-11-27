@@ -23,12 +23,12 @@ export function cogsTierBadgeClass(tier?: string): string {
 }
 
 export function cogsTierLabel(tier?: string): string {
-    return tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer (JD)';
+    return tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer';
 }
 
 export function modalRoleLabel(isLeader?: boolean, isJuniorDealer?: boolean): string {
-    if (isLeader) return 'Ketua Tim';
-    return isJuniorDealer ? 'JD (Modal Sendiri)' : 'Advertiser (Modal Tim)';
+    if (isLeader) return 'Dealer';
+    return isJuniorDealer ? 'JD • Modal Sendiri' : 'Advertiser • Modal Tim';
 }
 
 export function modalRoleBadgeClass(isLeader?: boolean, isJuniorDealer?: boolean): string {
@@ -54,10 +54,10 @@ export function resolveAdvertiserCogsInfo(
     }
 
     const tier = isJuniorDealer ? 'junior_dealer' : 'entry_dealer';
-    const tierShort = isJuniorDealer ? 'Junior Dealer (JD)' : 'Entry Dealer';
+    const tierShort = isJuniorDealer ? 'Junior Dealer' : 'Entry Dealer';
     const tierLabel = isJuniorDealer
-        ? 'Junior Dealer (Modal Sendiri)'
-        : (isLeader ? 'Entry Dealer (Ketua Tim)' : 'Entry Dealer (Adv Modal Tim)');
+        ? 'Junior Dealer • Modal Sendiri'
+        : (isLeader ? 'Entry Dealer • Dealer' : 'Entry Dealer • Adv Modal Tim');
 
     const cogs = bundle
         ? (isJuniorDealer

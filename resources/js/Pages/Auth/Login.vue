@@ -4,6 +4,7 @@ import GuestLayout from '@/Layouts/GuestLayout.vue';
 import GoogleAuthSection from '@/Components/GoogleAuthSection.vue';
 import InputError from '@/Components/InputError.vue';
 import InputLabel from '@/Components/InputLabel.vue';
+import PasswordInput from '@/Components/PasswordInput.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
 import TextInput from '@/Components/TextInput.vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
@@ -12,6 +13,7 @@ defineProps<{
     canResetPassword?: boolean;
     canRegister?: boolean;
     googleEnabled?: boolean;
+    firebaseEnabled?: boolean;
     status?: string;
 }>();
 
@@ -45,7 +47,7 @@ const submit = () => {
             {{ status }}
         </div>
 
-        <GoogleAuthSection mode="login" :google-enabled="googleEnabled" />
+        <GoogleAuthSection mode="login" :google-enabled="googleEnabled" :firebase-enabled="firebaseEnabled" />
 
         <form @submit.prevent="submit" class="mt-4 space-y-4">
             <div>
@@ -56,7 +58,7 @@ const submit = () => {
                     type="email"
                     class="mt-1 block w-full rounded-xl"
                     v-model="form.email"
-                    placeholder="nama@email.com"
+                    placeholder="adv-ibra@gmail.com"
                     required
                     autofocus
                     autocomplete="username"
@@ -77,10 +79,9 @@ const submit = () => {
                     </Link>
                 </div>
 
-                <TextInput
+                <PasswordInput
                     id="password"
-                    type="password"
-                    class="mt-1 block w-full rounded-xl"
+                    class="mt-1"
                     v-model="form.password"
                     placeholder="Masukkan kata sandi"
                     required

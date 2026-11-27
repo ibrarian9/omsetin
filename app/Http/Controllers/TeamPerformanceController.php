@@ -17,18 +17,24 @@ class TeamPerformanceController extends Controller
 
     public function teams(Request $request): Response
     {
-        $activeTeamId = session('active_team_id');
-        if (!$activeTeamId || $activeTeamId === 'all') {
-            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
-            $activeTeamId = $azizTeam ? (string)$azizTeam->id : null;
-        }
-        $selectedTeamId = $request->query('team_id', ($activeTeamId === 'all' || !$activeTeamId) ? null : (int) $activeTeamId);
+        $user = $request->user();
+        $selectedTeamId = $this->resolveScopedTeamId($request, $request->query('team_id'));
 
         $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
         $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
 
         $comparison = $this->performanceService->getTeamsComparison($startDate, $endDate);
-        $advertisers = $this->performanceService->getAdvertisersScorecard($selectedTeamId, $startDate, $endDate);
+        if (!$user->canAccessAllTeams()) {
+            $allowedIds = $user->activeTeamIds();
+            $comparison = array_values(array_filter(
+                $comparison,
+                fn ($row) => in_array((int) ($row['team_id'] ?? 0), $allowedIds, true)
+            ));
+        }
+
+        $advertisers = $selectedTeamId === -1
+            ? []
+            : $this->performanceService->getAdvertisersScorecard($selectedTeamId, $startDate, $endDate);
 
         $advCollection = collect($advertisers);
         $totalOrders = (int) $advCollection->sum('total_orders');
@@ -84,18 +90,18 @@ class TeamPerformanceController extends Controller
 
     public function members(Request $request): Response
     {
-        $activeTeamId = session('active_team_id');
-        if (!$activeTeamId || $activeTeamId === 'all') {
-            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
-            $activeTeamId = $azizTeam ? (string)$azizTeam->id : null;
-        }
-        $selectedTeamId = $request->query('team_id', ($activeTeamId === 'all' || !$activeTeamId) ? null : (int) $activeTeamId);
+        $user = $request->user();
+        $selectedTeamId = $this->resolveScopedTeamId($request, $request->query('team_id'));
 
         $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
         $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
 
-        $scorecard = $this->performanceService->getMembersScorecard($selectedTeamId, $startDate, $endDate);
-        $advertiserScorecard = $this->performanceService->getAdvertisersScorecard($selectedTeamId, $startDate, $endDate);
+        $scorecard = $selectedTeamId === -1
+            ? []
+            : $this->performanceService->getMembersScorecard($selectedTeamId, $startDate, $endDate);
+        $advertiserScorecard = $selectedTeamId === -1
+            ? []
+            : $this->performanceService->getAdvertisersScorecard($selectedTeamId, $startDate, $endDate);
 
         $scorecardCollection = collect($scorecard);
         $advCollection = collect($advertiserScorecard);
@@ -132,7 +138,9 @@ class TeamPerformanceController extends Controller
             'advNetProfit' => $advCollection->pluck('net_profit')->toArray(),
         ];
 
-        $teams = Team::where('is_active', true)->get(['id', 'code', 'name']);
+        $teams = $user->canAccessAllTeams()
+            ? Team::where('is_active', true)->get(['id', 'code', 'name'])
+            : Team::whereIn('id', $user->activeTeamIds())->where('is_active', true)->get(['id', 'code', 'name']);
 
         return Inertia::render('Performance/MemberScorecard', [
             'scorecard' => $scorecard,
@@ -153,7 +161,7 @@ class TeamPerformanceController extends Controller
             'chartData' => $chartData,
             'teams' => $teams,
             'filters' => [
-                'team_id' => $selectedTeamId,
+                'team_id' => $selectedTeamId !== null && $selectedTeamId > 0 ? $selectedTeamId : null,
                 'start_date' => $startDate,
                 'end_date' => $endDate,
             ],

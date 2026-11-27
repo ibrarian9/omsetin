@@ -1,8 +1,10 @@
 <?php
 
+use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\AdDailyMetricController;
 use App\Http\Controllers\AdvertiserJdController;
 use App\Http\Controllers\AiOrderImportController;
+use App\Http\Controllers\Auth\GoogleAuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FinanceController;
 use App\Http\Controllers\GuideController;
@@ -44,7 +46,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/orders/ai-import/settings', [AiOrderImportController::class, 'updateSettings'])->name('orders.ai-import.settings');
     Route::get('/orders/batch-create', [OrderController::class, 'batchCreate'])->name('orders.batch-create');
     Route::post('/orders/batch-store', [OrderController::class, 'batchStore'])->name('orders.batch-store');
-    Route::resource('orders', OrderController::class)->only(['index', 'create', 'store', 'show']);
+    Route::resource('orders', OrderController::class)->only(['index', 'create', 'store', 'show', 'update', 'destroy']);
     Route::patch('/orders/{order}/status', [OrderController::class, 'updateStatus'])->name('orders.update-status');
     Route::patch('/orders/{order}/payment-method', [OrderController::class, 'updatePaymentMethod'])->name('orders.update-payment-method');
     Route::patch('/orders/{order}/checklist', [OrderController::class, 'updateChecklist'])->name('orders.update-checklist');
@@ -54,6 +56,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/ads/daily-analysis', [AdDailyMetricController::class, 'store'])->name('ads.daily-analysis.store');
     Route::post('/ads/daily-analysis/batch', [AdDailyMetricController::class, 'batchStore'])->name('ads.daily-analysis.batch-store');
     Route::patch('/ads/daily-analysis/{metric}/verify', [AdDailyMetricController::class, 'verify'])->name('ads.daily-analysis.verify');
+    Route::delete('/ads/daily-analysis/{metric}', [AdDailyMetricController::class, 'destroy'])->name('ads.daily-analysis.destroy');
 
     // Finance & Accounting
     Route::get('/finance/cod-reconciliation', [FinanceController::class, 'codReconciliation'])->name('finance.cod-reconciliation');
@@ -67,9 +70,16 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Tutorial & FAQ
     Route::get('/tutorial', [GuideController::class, 'index'])->name('guide.tutorial');
 
-    // Profile
+    // Audit & Activity Logs
+    Route::get('/activity-logs', [ActivityLogController::class, 'index'])->name('activity-logs.index');
+
+    // Profile & Account Security
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::get('/profile/google/connect', [GoogleAuthController::class, 'connect'])->name('profile.google.connect');
+    Route::post('/profile/firebase/google/connect', [GoogleAuthController::class, 'firebaseConnect'])->name('profile.firebase.google.connect');
+    Route::delete('/profile/google/disconnect', [GoogleAuthController::class, 'disconnect'])->name('profile.google.disconnect');
+    Route::delete('/profile/other-browser-sessions', [ProfileController::class, 'destroyOtherSessions'])->name('profile.other-sessions.destroy');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 });
 

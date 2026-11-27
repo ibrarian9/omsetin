@@ -1,5 +1,6 @@
 import '../css/app.css';
 import './bootstrap';
+import './firebase';
 
 import { createInertiaApp } from '@inertiajs/vue3';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
@@ -22,6 +23,7 @@ createInertiaApp({
             .mount(el);
     },
     progress: {
-        color: '#4B5563',
+        color: '#4F46E5',
+        showSpinner: false,
     },
 });

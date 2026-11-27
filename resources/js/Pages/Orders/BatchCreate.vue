@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import OrderInputModeTabs from '@/Components/OrderInputModeTabs.vue';
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
-import { Plus, Copy, Trash2, AlertTriangle, Sparkles, Save, ArrowLeft, Loader2, X, SlidersHorizontal, HelpCircle } from 'lucide-vue-next';
+import { Plus, Copy, Trash2, AlertTriangle, Sparkles, Save, ArrowLeft, Loader2, X, SlidersHorizontal, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo } from '@/utils/performance';
 
 const props = defineProps<{
@@ -13,7 +13,15 @@ const props = defineProps<{
     teams: any[];
     csUsers: any[];
     activeTeamId: string | number;
+    permissions?: any;
 }>();
+
+const page = usePage();
+const currentUserId = computed<number>(() => Number((page.props as any).auth?.user?.id || 0));
+const effectivePermissions = computed(() => props.permissions || (page.props as any).auth?.permissions || {});
+const lockAdvToSelf = computed(() => Boolean(effectivePermissions.value?.lock_advertiser_to_self));
+const lockCsToSelf = computed(() => Boolean(effectivePermissions.value?.lock_cs_to_self));
+const canInputOrder = computed(() => effectivePermissions.value?.can_input_order !== false);
 
 interface OrderBatchRow {
     team_id: number;
@@ -44,24 +52,33 @@ const activeTeamMembers = computed(() => {
 });
 
 const advertiserUsers = computed(() => {
-    return activeTeamMembers.value.filter((m: any) => m.pivot?.is_advertiser || ['advertiser', 'leader'].includes(m.pivot?.team_role));
+    const list = activeTeamMembers.value.filter((m: any) => m.pivot?.is_advertiser || ['advertiser', 'leader'].includes(m.pivot?.team_role));
+    if (lockAdvToSelf.value) {
+        return list.filter((m: any) => Number(m.id) === currentUserId.value);
+    }
+    return list;
 });
 
 const availableCsUsers = computed(() => {
     const filtered = activeTeamMembers.value.filter((m: any) => m.pivot?.is_cs || m.pivot?.team_role === 'cs');
-    return filtered.length > 0 ? filtered : props.csUsers;
+    const resolved = filtered.length > 0 ? filtered : props.csUsers;
+    if (lockCsToSelf.value) {
+        return resolved.filter((m: any) => Number(m.id) === currentUserId.value);
+    }
+    return resolved;
 });
 
 const defaultPaymentId = props.paymentMethods.find(p => p.code === 'COD')?.id || props.paymentMethods[0]?.id || 1;
 const defaultCourierId = props.couriers[0]?.id || 1;
 const defaultBundleId = props.bundles[0]?.id || 1;
-const defaultCsId = props.csUsers[0]?.id || '';
+const defaultAdvId = lockAdvToSelf.value ? currentUserId.value : '';
+const defaultCsId = lockCsToSelf.value ? currentUserId.value : (props.csUsers[0]?.id || '');
 
 // Global Preset Form
 const preset = ref({
     team_id: defaultTeamId,
     order_date: new Date().toISOString().split('T')[0],
-    advertiser_user_id: '' as number | string,
+    advertiser_user_id: defaultAdvId as number | string,
     cs_user_id: defaultCsId,
     closing_type: 'O',
     lead_source_code: 'META-ADS',
@@ -292,7 +309,7 @@ function submitBatch() {
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Input Banyak Order (Tabel)
+                        Input Banyak Order
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
                         Isi beberapa order sekaligus langsung di tabel; baris kosong tanpa Nama &amp; No HP otomatis dilewati.
@@ -319,12 +336,12 @@ function submitBatch() {
                     </Link>
                     <button
                         @click="submitBatch"
-                        :disabled="submitting || summary.validCount === 0"
+                        :disabled="submitting || summary.validCount === 0 || !canInputOrder"
                         class="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
                     >
                         <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" />
                         <Save v-else class="w-4 h-4" />
-                        <span>Simpan ({{ summary.validCount }} Order)</span>
+                        <span>Simpan &bull; {{ summary.validCount }} Order</span>
                     </button>
                 </div>
             </div>
@@ -388,28 +405,28 @@ function submitBatch() {
                     </div>
 
                     <div>
-                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Advertiser (Iklan)</label>
-                        <select v-model="preset.advertiser_user_id" @change="onPresetAdvertiserChange" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2">
-                            <option value="">Umum</option>
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Advertiser • Iklan</label>
+                        <select v-model="preset.advertiser_user_id" @change="onPresetAdvertiserChange" :disabled="lockAdvToSelf" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2 disabled:bg-slate-100">
+                            <option v-if="!lockAdvToSelf" value="">Umum</option>
                             <option v-for="adv in advertiserUsers" :key="adv.id" :value="adv.id">{{ adv.name }}</option>
                         </select>
                     </div>
 
                     <div>
                         <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">CS Closing</label>
-                        <select v-model="preset.cs_user_id" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2">
-                            <option v-for="cs in availableCsUsers" :key="cs.id" :value="cs.id">{{ cs.name }} ({{ cs.cs_code || 'CS' }})</option>
+                        <select v-model="preset.cs_user_id" :disabled="lockCsToSelf" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2 disabled:bg-slate-100">
+                            <option v-for="cs in availableCsUsers" :key="cs.id" :value="cs.id">{{ cs.name }} • {{ cs.cs_code || 'CS' }}</option>
                         </select>
                     </div>
 
                     <div>
                         <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tipe Closing</label>
                         <select v-model="preset.closing_type" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2">
-                            <option value="O">Order Baru (O)</option>
-                            <option value="F">Follow Up (F)</option>
-                            <option value="R">Repeat (R)</option>
-                            <option value="F_DB">FU Database (F_DB)</option>
-                            <option value="R_DB">Repeat Database (R_DB)</option>
+                            <option value="O">Order Baru — O</option>
+                            <option value="F">Follow Up — F</option>
+                            <option value="R">Repeat — R</option>
+                            <option value="F_DB">FU Database — F-DB</option>
+                            <option value="R_DB">Repeat Database — R-DB</option>
                         </select>
                     </div>
 
@@ -483,7 +500,7 @@ function submitBatch() {
                                 <th class="p-2 text-center w-8">#</th>
                                 <th class="p-2 min-w-[150px]">Tim & Tanggal</th>
                                 <th class="p-2 min-w-[160px]">Advertiser, CS & Tipe</th>
-                                <th class="p-2 min-w-[220px]">Data Pelanggan (Nama & HP)</th>
+                                <th class="p-2 min-w-[220px]">Data Pelanggan • Nama & HP</th>
                                 <th class="p-2 min-w-[180px]">Paket Bundling</th>
                                 <th class="p-2 min-w-[180px]">Kurir & No. Resi</th>
                                 <th class="p-2 min-w-[150px]">Pembayaran & Ongkir</th>
@@ -511,21 +528,21 @@ function submitBatch() {
 
                                 <!-- Advertiser, CS & Tipe -->
                                 <td class="p-2 space-y-1">
-                                    <select v-model="row.advertiser_user_id" @change="onRowAdvertiserChange(row)" class="w-full text-[11px] rounded-md border-indigo-200 bg-indigo-50/40 py-1 px-1.5 font-medium text-indigo-900">
-                                        <option value="">Adv: Umum</option>
+                                    <select v-model="row.advertiser_user_id" @change="onRowAdvertiserChange(row)" :disabled="lockAdvToSelf" class="w-full text-[11px] rounded-md border-indigo-200 bg-indigo-50/40 py-1 px-1.5 font-medium text-indigo-900 disabled:bg-slate-100 disabled:text-slate-700">
+                                        <option v-if="!lockAdvToSelf" value="">Adv: Umum</option>
                                         <option v-for="adv in advertiserUsers" :key="adv.id" :value="adv.id">
-                                            Adv: {{ adv.name }} ({{ adv.pivot?.team_role === 'leader' ? 'Ketua Tim' : (adv.pivot?.is_junior_dealer ? 'JD • Modal Sendiri' : 'Modal Tim') }})
+                                            Adv: {{ adv.name }} — {{ adv.pivot?.team_role === 'leader' ? 'Dealer' : (adv.pivot?.is_junior_dealer ? 'JD • Modal Sendiri' : 'Modal Tim') }}
                                         </option>
                                     </select>
-                                    <select v-model="row.cs_user_id" class="w-full text-[11px] rounded-md border-slate-300 py-1 px-1.5">
-                                        <option v-for="cs in availableCsUsers" :key="cs.id" :value="cs.id">CS: {{ cs.name }} ({{ cs.cs_code || 'CS' }})</option>
+                                    <select v-model="row.cs_user_id" :disabled="lockCsToSelf" class="w-full text-[11px] rounded-md border-slate-300 py-1 px-1.5 disabled:bg-slate-100 disabled:text-slate-700">
+                                        <option v-for="cs in availableCsUsers" :key="cs.id" :value="cs.id">CS: {{ cs.name }} • {{ cs.cs_code || 'CS' }}</option>
                                     </select>
                                     <select v-model="row.closing_type" class="w-full text-[11px] rounded-md border-slate-300 py-0.5 px-1.5">
-                                        <option value="O">Order Baru (O)</option>
-                                        <option value="F">Follow Up (F)</option>
-                                        <option value="R">Repeat (R)</option>
-                                        <option value="F_DB">FU Database (F_DB)</option>
-                                        <option value="R_DB">Repeat Database (R_DB)</option>
+                                        <option value="O">Order Baru — O</option>
+                                        <option value="F">Follow Up — F</option>
+                                        <option value="R">Repeat — R</option>
+                                        <option value="F_DB">FU Database — F-DB</option>
+                                        <option value="R_DB">Repeat Database — R-DB</option>
                                     </select>
                                 </td>
 
@@ -540,7 +557,7 @@ function submitBatch() {
                                     <input
                                         type="text"
                                         v-model="row.customer_phone"
-                                        placeholder="No HP (08xxx / 628xxx) *"
+                                        placeholder="No HP: 08xxx / 628xxx *"
                                         class="w-full text-[11px] rounded-md border-slate-300 py-0.5 px-2 font-mono"
                                     />
                                     <input
@@ -594,14 +611,14 @@ function submitBatch() {
                                         v-if="String(getPayment(row.payment_method_id)?.code || '').toUpperCase() === 'COD'"
                                         class="text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded flex items-center justify-between gap-1"
                                     >
-                                        <span>COD (3,33%):</span>
+                                        <span>COD 3,33%:</span>
                                         <span class="font-mono">{{ formatCurrency(calculateRowCodFee(row)) }}</span>
                                     </div>
                                     <div
                                         v-else-if="String(getPayment(row.payment_method_id)?.code || '').toUpperCase() === 'TRANSFER'"
                                         class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"
                                     >
-                                        Transfer: Tanpa Tagihan COD (Rp 0)
+                                        Transfer: Tanpa Tagihan COD • Rp 0
                                     </div>
                                     <div class="flex items-center gap-1">
                                         <span class="text-[10px] text-slate-400">Ongkir:</span>
@@ -686,7 +703,7 @@ function submitBatch() {
                             <span class="font-bold text-slate-700 font-mono">{{ formatCurrency(summary.totalShipping) }}</span>
                         </div>
                         <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm">
-                            <span class="text-slate-400 mr-1.5">Total Tagihan COD (3,33%):</span>
+                            <span class="text-slate-400 mr-1.5">Total Tagihan COD 3,33%:</span>
                             <span class="font-bold text-amber-700 font-mono">{{ formatCurrency(summary.totalCodFee) }}</span>
                         </div>
                         <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm">
@@ -705,7 +722,7 @@ function submitBatch() {
                         <button
                             type="button"
                             @click="submitBatch"
-                            :disabled="submitting || summary.validCount === 0"
+                            :disabled="submitting || summary.validCount === 0 || !canInputOrder"
                             class="px-6 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow transition flex items-center gap-2 cursor-pointer"
                         >
                             <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" />

@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Auth;
 
 use App\Models\User;
+use App\Services\ActivityLogger;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -44,22 +45,49 @@ class LoginRequest extends FormRequest
         $this->ensureIsNotRateLimited();
 
         $email = strtolower(trim((string) $this->string('email')));
-        $existingUser = User::where('email', $email)->first();
+        $existingUser = User::whereRaw('LOWER(email) = ?', [$email])->first();
 
         if ($existingUser && ! $existingUser->is_active) {
+            app(ActivityLogger::class)->log('auth', 'login_failed', "Percobaan login akun nonaktif ({$email})", [
+                'user' => $existingUser,
+                'actor_email' => $existingUser->email,
+                'subject_label' => $existingUser->email,
+                'meta' => ['reason' => 'inactive_user'],
+            ]);
+
             throw ValidationException::withMessages([
                 'email' => 'Akun Anda sedang nonaktif. Silakan hubungi Owner tim.',
             ]);
         }
 
         if ($existingUser && is_null($existingUser->password)) {
+            app(ActivityLogger::class)->log('auth', 'login_failed', "Percobaan login password pada akun Google ({$existingUser->email})", [
+                'user' => $existingUser,
+                'actor_email' => $existingUser->email,
+                'subject_label' => $existingUser->email,
+                'meta' => ['reason' => 'google_only_account'],
+            ]);
+
             throw ValidationException::withMessages([
                 'email' => 'Akun ini terdaftar melalui Google. Silakan klik Masuk dengan Google atau gunakan Lupa Password untuk membuat kata sandi.',
             ]);
         }
 
-        if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
+        $credentials = [
+            'email' => $existingUser?->email ?? $email,
+            'password' => $this->input('password'),
+        ];
+
+        if (! Auth::attempt($credentials, $this->boolean('remember'))) {
             RateLimiter::hit($this->throttleKey());
+
+            app(ActivityLogger::class)->log('auth', 'login_failed', "Login gagal karena kata sandi atau email salah ({$email})", [
+                'user' => $existingUser,
+                'actor_name' => $existingUser?->name ?? 'Tamu',
+                'actor_email' => $existingUser?->email ?? $email,
+                'subject_label' => $existingUser?->email ?? $email,
+                'meta' => ['reason' => 'invalid_credentials'],
+            ]);
 
             throw ValidationException::withMessages([
                 'email' => trans('auth.failed'),

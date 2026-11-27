@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Services\ActivityLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -22,10 +23,25 @@ class PasswordController extends Controller
             'password' => ['required', Password::defaults(), 'confirmed'],
         ]);
 
-        $request->user()->update([
+        $user = $request->user();
+        $user->update([
             'password' => Hash::make($validated['password']),
         ]);
 
-        return back();
+        app(ActivityLogger::class)->log(
+            'profile',
+            'password_updated',
+            $hasPassword
+                ? "{$user->name} memperbarui kata sandi akun"
+                : "{$user->name} mengaktifkan kata sandi lokal",
+            [
+                'user' => $user,
+                'subject' => $user,
+                'subject_label' => $user->email,
+                'request' => $request,
+            ]
+        );
+
+        return back()->with('status', 'password-updated');
     }
 }

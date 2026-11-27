@@ -143,7 +143,7 @@ function initCharts() {
                 labels: props.chartData.advNames,
                 datasets: [
                     {
-                        label: 'Omset Dihasilkan (Rp)',
+                        label: 'Omset Dihasilkan • Rp',
                         data: props.chartData.advRevenue || [],
                         backgroundColor: 'rgba(79, 70, 229, 0.8)',
                         borderColor: '#4338ca',
@@ -152,7 +152,7 @@ function initCharts() {
                         maxBarThickness: 28,
                     },
                     {
-                        label: 'Spend Iklan + PPN (Rp)',
+                        label: 'Spend Iklan + PPN • Rp',
                         data: props.chartData.advSpend || [],
                         backgroundColor: 'rgba(245, 158, 11, 0.85)',
                         borderColor: '#d97706',
@@ -161,7 +161,7 @@ function initCharts() {
                         maxBarThickness: 28,
                     },
                     {
-                        label: 'Net Profit Setelah Iklan (Rp)',
+                        label: 'Net Profit Setelah Iklan • Rp',
                         data: props.chartData.advNetProfit || [],
                         backgroundColor: 'rgba(16, 185, 129, 0.85)',
                         borderColor: '#059669',
@@ -197,7 +197,7 @@ function initCharts() {
                 labels: props.chartData.csNames,
                 datasets: [
                     {
-                        label: 'Gross Profit (Rp)',
+                        label: 'Gross Profit • Rp',
                         data: props.chartData.profits,
                         backgroundColor: 'rgba(16, 185, 129, 0.82)',
                         borderColor: '#059669',
@@ -208,7 +208,7 @@ function initCharts() {
                         order: 2,
                     },
                     {
-                        label: 'Total Closing (Order)',
+                        label: 'Total Closing Order',
                         data: props.chartData.orders,
                         type: 'line',
                         borderColor: '#4f46e5',
@@ -250,21 +250,21 @@ function initCharts() {
                 labels: props.chartData.csNames,
                 datasets: [
                     {
-                        label: 'On The Spot (O)',
+                        label: 'On The Spot • O',
                         data: props.chartData.closing_O,
                         backgroundColor: '#3b82f6',
                         borderRadius: 4,
                         maxBarThickness: 34,
                     },
                     {
-                        label: 'Follow Up (F)',
+                        label: 'Follow Up • F',
                         data: props.chartData.closing_F,
                         backgroundColor: '#f59e0b',
                         borderRadius: 4,
                         maxBarThickness: 34,
                     },
                     {
-                        label: 'Repeat Order (R)',
+                        label: 'Repeat Order • R',
                         data: props.chartData.closing_R,
                         backgroundColor: '#10b981',
                         borderRadius: 4,
@@ -313,10 +313,10 @@ watch(() => props.chartData, () => {
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Scorecard Anggota Tim &amp; CS (Fokus Tim Aziz)
+                        Scorecard Anggota Tim &amp; CS
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Total Order, Total Box, Breakdown Closing (O, F, R), Rasio Return, dan Checklist CRM
+                        Total Order, Total Box, Breakdown Closing O / F / R, Rasio Return, dan Checklist CRM
                     </p>
                 </div>
 
@@ -482,7 +482,7 @@ watch(() => props.chartData, () => {
                                 Komparasi Omset, Spend Iklan &amp; Net Profit per Advertiser
                             </h3>
                         </div>
-                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full w-fit">Termasuk Ketua Tim &amp; Advertiser</span>
+                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full w-fit">Termasuk Dealer &amp; Advertiser</span>
                     </div>
                     <div class="h-80 w-full">
                         <canvas ref="advChartCanvas"></canvas>
@@ -500,7 +500,7 @@ watch(() => props.chartData, () => {
                                     Scorecard Pengiklan / Advertiser ({{ advertiserScorecard.length }} Pengiklan Aktif)
                                 </div>
                                 <div class="text-[11px] text-slate-500 font-medium mt-0.5">
-                                    Performa budget, leads chat, ROAS, dan CS penangan
+                                    Performa spend iklan, leads chat, ROAS, dan CS penangan
                                 </div>
                             </div>
                         </div>
@@ -530,7 +530,7 @@ watch(() => props.chartData, () => {
                                         <div class="min-w-0">
                                             <div class="font-extrabold text-sm text-slate-900 flex flex-wrap items-center gap-1.5">
                                                 <span>{{ adv.name }}</span>
-                                                <span v-if="adv.team_role === 'leader'" class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800">LEADER</span>
+                                                <span v-if="adv.team_role === 'leader'" class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800">DEALER</span>
                                                 <span
                                                     v-else
                                                     class="px-1.5 py-0.5 text-[10px] font-bold rounded"
@@ -581,7 +581,7 @@ watch(() => props.chartData, () => {
                                             </div>
                                         </div>
                                         <div class="om-card-tile">
-                                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Spend (+PPN)</div>
+                                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Spend + PPN</div>
                                             <div class="text-xs font-extrabold font-mono text-amber-700 mt-1">{{ formatCurrency(adv.ad_spend) }}</div>
                                             <div class="text-[11px] text-slate-500 font-mono mt-0.5">Harian: {{ formatCurrency(adv.ad_spend_before_tax || 0) }}</div>
                                         </div>
@@ -613,7 +613,7 @@ watch(() => props.chartData, () => {
                             <thead>
                                 <tr>
                                     <th class="px-4 py-3.5">Advertiser &amp; Pola CS</th>
-                                    <th class="px-4 py-3.5 text-right">Budget &amp; Spend (+PPN)</th>
+                                    <th class="px-4 py-3.5 text-right">Spend Harian &amp; Total + PPN</th>
                                     <th class="px-4 py-3.5 text-center">Chat &amp; CPL</th>
                                     <th class="px-4 py-3.5 text-center">Closing &amp; CS Penangan</th>
                                     <th class="px-4 py-3.5 text-right">Omset Closing</th>
@@ -626,7 +626,7 @@ watch(() => props.chartData, () => {
                                     <td class="px-4 py-3.5">
                                         <div class="font-bold text-slate-900 flex items-center gap-1.5">
                                             <span>{{ adv.name }}</span>
-                                            <span v-if="adv.team_role === 'leader'" class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800">LEADER</span>
+                                            <span v-if="adv.team_role === 'leader'" class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800">DEALER</span>
                                             <span
                                                 v-else
                                                 class="px-1.5 py-0.5 text-[10px] font-bold rounded"

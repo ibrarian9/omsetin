@@ -30,6 +30,29 @@ class AuthenticationTest extends TestCase
         $response->assertRedirect(route('dashboard', absolute: false));
     }
 
+    public function test_users_can_authenticate_with_mixed_case_email_such_as_de_aziz(): void
+    {
+        $this->seed(\Database\Seeders\UserAndTeamSeeder::class);
+
+        $response = $this->post('/login', [
+            'email' => 'DE-Aziz@gmail.com',
+            'password' => 'password',
+        ]);
+
+        $this->assertAuthenticated();
+        $response->assertRedirect(route('dashboard', absolute: false));
+
+        $this->post('/logout');
+
+        $responseLower = $this->post('/login', [
+            'email' => 'de-aziz@gmail.com',
+            'password' => 'password',
+        ]);
+
+        $this->assertAuthenticated();
+        $responseLower->assertRedirect(route('dashboard', absolute: false));
+    }
+
     public function test_users_can_not_authenticate_with_invalid_password(): void
     {
         $user = User::factory()->create();

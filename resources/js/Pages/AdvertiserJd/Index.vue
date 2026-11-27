@@ -48,6 +48,7 @@ const props = defineProps<{
     };
     permissions: {
         canManagePayouts: boolean;
+        canManageOrders?: boolean;
         currentUserId: number;
     };
 }>();
@@ -189,13 +190,13 @@ function submitMarkTransferred() {
 
 function payoutBadgeInfo(order: any) {
     if (!order.advertiser_is_jd) {
-        return { label: 'Advertiser (Tdk Cair)', cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200' };
+        return { label: 'Advertiser • Tdk Cair', cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200' };
     }
     if (order.jd_payout_status === 'sudah_tf') {
         return { label: 'Sudah Dicairkan', cls: 'bg-emerald-600 text-white shadow-2xs' };
     }
     if (order.shipping_status === 'return') {
-        return { label: 'Return (Tidak Cair)', cls: 'bg-rose-100 text-rose-800 ring-1 ring-inset ring-rose-500/30' };
+        return { label: 'Return • Tidak Cair', cls: 'bg-rose-100 text-rose-800 ring-1 ring-inset ring-rose-500/30' };
     }
     if (order.shipping_status !== 'terkirim') {
         return { label: 'Belum Sampai', cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-300' };
@@ -214,14 +215,14 @@ function payoutBadgeInfo(order: any) {
                     <div class="flex items-center gap-2">
                         <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 ring-1 ring-inset ring-emerald-600/20 uppercase tracking-wide">
                             <Wallet class="w-3.5 h-3.5 text-emerald-700" />
-                            <span>Pencairan Khusus JD (Modal Sendiri)</span>
+                            <span>Pencairan Khusus JD • Modal Sendiri</span>
                         </span>
                         <h2 class="text-xl font-bold leading-tight text-slate-900">
                             Portal Monitoring Advertiser &amp; Pencairan Dana JD
                         </h2>
                     </div>
                     <p class="text-xs text-slate-500 mt-1">
-                        Monitoring penjualan, order, &amp; biaya iklan untuk Advertiser dan Junior Dealer (JD). Pencairan dana (<strong>Tandai Cair</strong>) <strong>hanya aktif untuk JD</strong> (bukan Advertiser modal tim / Ketua Tim).
+                        Monitoring penjualan, order, &amp; biaya iklan untuk Advertiser dan Junior Dealer. Fitur <strong>Tandai Cair</strong> hanya aktif untuk anggota JD modal sendiri.
                     </p>
                 </div>
 
@@ -240,7 +241,7 @@ function payoutBadgeInfo(order: any) {
                         class="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
                     >
                         <Banknote class="w-3.5 h-3.5" />
-                        <span>Tandai Cair ({{ selectedTransferableOrders.length }})</span>
+                        <span>Tandai Cair &bull; {{ selectedTransferableOrders.length }}</span>
                     </button>
                 </div>
             </div>
@@ -292,7 +293,7 @@ function payoutBadgeInfo(order: any) {
                     <label class="block text-[10px] uppercase font-bold text-slate-400 mb-0.5">Status Paket</label>
                     <select v-model="shippingStatus" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3">
                         <option value="">Semua Status Kirim</option>
-                        <option value="terkirim">Terkirim (Sudah Sampai)</option>
+                        <option value="terkirim">Terkirim • Sudah Sampai</option>
                         <option value="dalam_proses">Dalam Proses</option>
                         <option value="proses_cair">Proses Cair</option>
                         <option value="bermasalah">Bermasalah</option>
@@ -301,13 +302,13 @@ function payoutBadgeInfo(order: any) {
                 </div>
 
                 <div>
-                    <label class="block text-[10px] uppercase font-bold text-slate-400 mb-0.5">Status Pencairan (JD)</label>
+                    <label class="block text-[10px] uppercase font-bold text-slate-400 mb-0.5">Status Pencairan JD</label>
                     <select v-model="payoutStatus" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3">
                         <option value="">Semua Status Dana</option>
-                        <option value="siap_cair">Bisa Dicairkan (Khusus JD)</option>
-                        <option value="sudah_tf">Sudah Dicairkan (JD)</option>
-                        <option value="belum_sampai">Belum Sampai (JD)</option>
-                        <option value="non_jd">Advertiser Biasa (Tdk Cair)</option>
+                        <option value="siap_cair">Bisa Dicairkan • Khusus JD</option>
+                        <option value="sudah_tf">Sudah Dicairkan • JD</option>
+                        <option value="belum_sampai">Belum Sampai • JD</option>
+                        <option value="non_jd">Advertiser Biasa • Tdk Cair</option>
                     </select>
                 </div>
             </div>
@@ -331,7 +332,7 @@ function payoutBadgeInfo(order: any) {
 
                 <div class="om-kpi-card border-t-rose-500 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Biaya Iklan (+PPN 1%)</span>
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Biaya Iklan + PPN 1%</span>
                         <div class="p-2 rounded-xl bg-rose-50 text-rose-600">
                             <Megaphone class="w-4 h-4" />
                         </div>
@@ -361,7 +362,7 @@ function payoutBadgeInfo(order: any) {
 
                 <div class="om-kpi-card border-t-teal-500 bg-teal-50/30 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-teal-700 uppercase tracking-wider">Bisa Dicairkan (JD)</span>
+                        <span class="text-[11px] font-bold text-teal-700 uppercase tracking-wider">Bisa Dicairkan • JD</span>
                         <div class="p-2 rounded-xl bg-teal-100 text-teal-700">
                             <Clock class="w-4 h-4" />
                         </div>
@@ -376,7 +377,7 @@ function payoutBadgeInfo(order: any) {
 
                 <div class="bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-4 rounded-2xl shadow-md border border-emerald-700 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold uppercase tracking-wider opacity-90">Sudah Dicairkan (JD)</span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider opacity-90">Sudah Dicairkan • JD</span>
                         <div class="p-2 rounded-xl bg-white/20">
                             <Banknote class="w-4 h-4" />
                         </div>
@@ -633,6 +634,7 @@ function payoutBadgeInfo(order: any) {
 
                                 <td class="px-4 py-3.5 align-top whitespace-nowrap">
                                     <select
+                                        v-if="permissions.canManageOrders"
                                         :value="order.shipping_status"
                                         @change="updateOrderShippingStatus(order.id, $event)"
                                         class="text-xs rounded-xl py-1.5 pl-2.5 pr-7 font-bold border-0 ring-1 ring-inset cursor-pointer"
@@ -650,6 +652,19 @@ function payoutBadgeInfo(order: any) {
                                         <option value="return">Return</option>
                                         <option value="bermasalah">Bermasalah</option>
                                     </select>
+                                    <span
+                                        v-else
+                                        class="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold ring-1 ring-inset capitalize"
+                                        :class="{
+                                            'bg-emerald-50 text-emerald-800 ring-emerald-600/30': order.shipping_status === 'terkirim',
+                                            'bg-amber-50 text-amber-800 ring-amber-600/30': order.shipping_status === 'dalam_proses',
+                                            'bg-sky-50 text-sky-800 ring-sky-600/30': order.shipping_status === 'proses_cair',
+                                            'bg-rose-50 text-rose-800 ring-rose-600/30': order.shipping_status === 'return',
+                                            'bg-orange-50 text-orange-800 ring-orange-600/30': order.shipping_status === 'bermasalah',
+                                        }"
+                                    >
+                                        {{ order.shipping_status.replace('_', ' ') }}
+                                    </span>
                                 </td>
 
                                 <td class="px-4 py-3.5 align-top whitespace-nowrap">

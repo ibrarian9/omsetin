@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
+use App\Services\ActivityLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -22,6 +23,7 @@ class AuthenticatedSessionController extends Controller
             'canResetPassword' => Route::has('password.request'),
             'canRegister' => Route::has('register'),
             'googleEnabled' => filled(config('services.google.client_id')) && filled(config('services.google.client_secret')),
+            'firebaseEnabled' => filled(config('services.firebase.project_id')),
             'status' => session('status'),
         ]);
     }
@@ -35,6 +37,14 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
+        $user = $request->user();
+        app(ActivityLogger::class)->log('auth', 'login', "{$user->name} masuk ke sistem melalui Email", [
+            'user' => $user,
+            'subject' => $user,
+            'subject_label' => $user->email,
+            'request' => $request,
+        ]);
+
         return redirect()->intended(route('dashboard', absolute: false));
     }
 
@@ -43,6 +53,16 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        if ($user) {
+            app(ActivityLogger::class)->log('auth', 'logout', "{$user->name} keluar dari sistem", [
+                'user' => $user,
+                'subject' => $user,
+                'subject_label' => $user->email,
+                'request' => $request,
+            ]);
+        }
+
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();

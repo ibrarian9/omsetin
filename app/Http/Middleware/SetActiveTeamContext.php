@@ -22,23 +22,27 @@ class SetActiveTeamContext
             $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
             $azizTeamId = $azizTeam ? (string) $azizTeam->id : null;
 
-            if (!$currentSessionTeam) {
-                if ($user->canAccessAllTeams()) {
+            if ($user->canAccessAllTeams()) {
+                if (!$currentSessionTeam || $currentSessionTeam === 'none') {
                     session(['active_team_id' => $azizTeamId ?? 'all']);
-                } else {
-                    $defaultTeamId = $user->currentTeamId() ?? $azizTeamId;
-                    session(['active_team_id' => $defaultTeamId ? (string)$defaultTeamId : ($azizTeamId ?? 'all')]);
+                }
+            } else {
+                $allowedIds = $user->activeTeamIds();
+                if (empty($allowedIds)) {
+                    session(['active_team_id' => 'none']);
+                } elseif (!$currentSessionTeam || $currentSessionTeam === 'all' || $currentSessionTeam === 'none' || !in_array((int) $currentSessionTeam, $allowedIds, true)) {
+                    session(['active_team_id' => (string) $allowedIds[0]]);
                 }
             }
 
             // Teams list for switcher
             $availableTeams = $user->canAccessAllTeams()
                 ? Team::where('is_active', true)->select('id', 'code', 'name')->get()
-                : $user->teams()->where('team_user.is_active', true)->select('teams.id', 'teams.code', 'teams.name')->get();
+                : Team::whereIn('id', $user->activeTeamIds())->select('id', 'code', 'name')->get();
 
             Inertia::share([
                 'teamContext' => [
-                    'activeTeamId' => session('active_team_id', 'all'),
+                    'activeTeamId' => session('active_team_id', $user->canAccessAllTeams() ? 'all' : 'none'),
                     'canAccessAll' => $user->canAccessAllTeams(),
                     'availableTeams' => $availableTeams,
                 ],
@@ -48,4 +52,3 @@ class SetActiveTeamContext
         return $next($request);
     }
 }
-

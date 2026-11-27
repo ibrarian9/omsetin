@@ -389,12 +389,12 @@ class FinancialSystemTest extends TestCase
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
         $team = Team::where('code', 'TIM-AZIZ')->with('activeMembers')->firstOrFail();
-        $leader = User::where('email', 'aziz@example.com')->firstOrFail();
-        $advertiser = User::where('email', 'nabila@example.com')->firstOrFail();
+        $leader = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $advertiser = User::where('email', 'adv-nabila@gmail.com')->firstOrFail();
         $juniorDealer = $team->activeMembers->first(fn ($m) => (bool) ($m->pivot?->is_junior_dealer ?? false));
         $this->assertNotNull($juniorDealer, 'Seeder harus menyediakan minimal satu anggota Junior Dealer (Modal Sendiri).');
 
-        $cs = User::where('email', 'viona@example.com')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
         $bundle = ProductBundle::where('code', '1-BOX-DVN')->firstOrFail();
         $courier = Courier::firstOrFail();
         $payment = PaymentMethod::where('code', 'COD')->firstOrFail();
@@ -506,6 +506,7 @@ class FinancialSystemTest extends TestCase
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->component('Orders/Index')
+                ->where('activeTab', 'all')
                 ->has('orders.data')
                 ->has('dailyGroups.0.orders')
                 ->has('dailyGroups.0.crm_counts.O')
@@ -536,7 +537,7 @@ class FinancialSystemTest extends TestCase
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
         $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
-        $cs = User::where('email', 'viona@example.com')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
         $bundle = ProductBundle::where('code', '1-BOX-DVN')->firstOrFail();
         $courier = Courier::firstOrFail();
         $cod = PaymentMethod::where('code', 'COD')->firstOrFail();
@@ -621,8 +622,8 @@ class FinancialSystemTest extends TestCase
         ]);
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
-        $aziz = User::where('email', 'aziz@example.com')->firstOrFail();
-        $csViona = User::where('email', 'viona@example.com')->firstOrFail();
+        $aziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
         $bundleCoffiy = ProductBundle::where('code', '1-BOX-COFFIY')->firstOrFail();
         $jntCourier = Courier::where('code', 'jnt')->firstOrFail();
         $codPayment = PaymentMethod::where('code', 'COD')->firstOrFail();
@@ -811,11 +812,11 @@ TXT;
         ]);
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
-        $azizLeader = User::where('email', 'aziz@example.com')->firstOrFail();
-        $jdMela = User::where('email', 'mela@example.com')->firstOrFail(); // Junior Dealer (JD - Modal Sendiri)
-        $csDinda = User::where('email', 'dinda@example.com')->firstOrFail(); // CS Khusus Mela
-        $advNabila = User::where('email', 'nabila@example.com')->firstOrFail(); // Advertiser Biasa (Modal Tim - CS Mandiri)
-        $csViona = User::where('email', 'viona@example.com')->firstOrFail();
+        $azizLeader = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $jdMela = User::where('email', 'adv-mela@gmail.com')->firstOrFail(); // Junior Dealer (JD - Modal Sendiri)
+        $csDinda = User::where('email', 'cs-dinda@gmail.com')->firstOrFail(); // CS Khusus Mela
+        $advNabila = User::where('email', 'adv-nabila@gmail.com')->firstOrFail(); // Advertiser Biasa (Modal Tim - CS Mandiri)
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
         $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
         $bundle = ProductBundle::where('code', '1-BOX-DVN')->firstOrFail();
         $courier = Courier::firstOrFail();
@@ -1047,8 +1048,8 @@ TXT;
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
         $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
-        $jd = User::where('email', 'nabila@example.com')->firstOrFail();
-        $cs = User::where('email', 'viona@example.com')->firstOrFail();
+        $jd = User::where('email', 'adv-nabila@gmail.com')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
         $bundle1Sc = ProductBundle::where('code', '1-SC-COFFIY')->firstOrFail(); // 0.10 box
         $bundle2Sc = ProductBundle::where('code', '2-SC-COFFIY')->firstOrFail(); // 0.20 box
         $courier = Courier::firstOrFail();
@@ -1186,18 +1187,18 @@ TXT;
             ->all();
         $this->assertSame(['Via', 'Viona', 'Yolan'], $activeSharedCsNames);
 
-        $mela = $team->activeMembers->firstWhere('email', 'mela@example.com');
+        $mela = $team->activeMembers->firstWhere('email', 'adv-mela@gmail.com');
         $this->assertNotNull($mela);
         $this->assertTrue((bool) $mela->pivot->is_junior_dealer);
         $this->assertFalse((bool) $mela->pivot->is_cs);
         $this->assertSame('dedicated_cs', $mela->pivot->handling_mode);
 
-        $dinda = $team->activeMembers->firstWhere('email', 'dinda@example.com');
+        $dinda = $team->activeMembers->firstWhere('email', 'cs-dinda@gmail.com');
         $this->assertNotNull($dinda);
         $this->assertTrue((bool) $dinda->pivot->is_cs);
         $this->assertSame('dedicated_cs', $dinda->pivot->handling_mode);
 
-        foreach (['nabila@example.com', 'raden@example.com', 'ibra@example.com', 'lembayung@example.com'] as $advEmail) {
+        foreach (['adv-nabila@gmail.com', 'adv-raden@gmail.com', 'adv-ibra@gmail.com', 'adv-lembayung@gmail.com'] as $advEmail) {
             $adv = $team->activeMembers->firstWhere('email', $advEmail);
             $this->assertNotNull($adv, "Advertiser {$advEmail} wajib aktif.");
             $this->assertTrue((bool) $adv->pivot->is_advertiser);

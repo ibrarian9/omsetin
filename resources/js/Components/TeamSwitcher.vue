@@ -30,14 +30,14 @@ function switchTeam(e: Event) {
             class="rounded-lg border-slate-300 py-1.5 pl-3 pr-8 text-xs font-semibold text-slate-800 shadow-xs focus:border-indigo-500 focus:ring-indigo-500 bg-white hover:border-slate-400 transition"
         >
             <option v-if="teamContext.canAccessAll" value="all">
-                Semua Tim (Konsolidasi)
+                Semua Tim • Konsolidasi
             </option>
             <option
                 v-for="team in teamContext.availableTeams"
                 :key="team.id"
                 :value="team.id.toString()"
             >
-                {{ team.name }} ({{ team.code }})
+                {{ team.name }} — {{ team.code }}
             </option>
         </select>
     </div>

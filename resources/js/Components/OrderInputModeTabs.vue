@@ -43,7 +43,6 @@ const tabs = [
         >
             <component :is="tab.icon" class="w-3.5 h-3.5 shrink-0" />
             <span>{{ tab.label }}</span>
-            <span class="hidden sm:inline text-[10px] font-normal opacity-75">({{ tab.hint }})</span>
         </Link>
     </div>
 </template>

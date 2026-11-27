@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\Team;
 use App\Models\TeamUser;
 use App\Models\User;
+use App\Services\ActivityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,13 +21,8 @@ class AdvertiserJdController extends Controller
 {
     public function index(Request $request): Response
     {
-        $activeTeamId = session('active_team_id');
-        if (!$activeTeamId || $activeTeamId === 'all') {
-            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
-            $activeTeamId = $azizTeam ? (string) $azizTeam->id : null;
-        }
-        $selectedTeamId = $request->query('team_id', ($activeTeamId === 'all' || !$activeTeamId) ? null : (int) $activeTeamId);
-        $selectedTeamId = $selectedTeamId ? (int) $selectedTeamId : null;
+        $user = $request->user();
+        $selectedTeamId = $this->resolveScopedTeamId($request, $request->query('team_id'));
 
         $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
         $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
@@ -34,10 +30,15 @@ class AdvertiserJdController extends Controller
         $shippingStatus = $request->query('shipping_status', '');
         $payoutStatus = $request->query('payout_status', '');
 
-        $teams = Team::where('is_active', true)->with('activeMembers')->get();
-        $scopedTeams = $selectedTeamId
-            ? $teams->where('id', $selectedTeamId)->values()
-            : $teams;
+        $teams = $user->canAccessAllTeams()
+            ? Team::where('is_active', true)->with('activeMembers')->get()
+            : Team::whereIn('id', $user->activeTeamIds())->where('is_active', true)->with('activeMembers')->get();
+
+        $scopedTeams = match (true) {
+            $selectedTeamId === -1 => collect(),
+            $selectedTeamId !== null => $teams->where('id', $selectedTeamId)->values(),
+            default => $teams,
+        };
 
         // Build directory for non-leader team advertisers: includes both JD (modal sendiri) & Advertiser biasa (modal tim).
         // Ketua Tim (leader) excluded from this menu.
@@ -74,7 +75,8 @@ class AdvertiserJdController extends Controller
 
         // Fetch Ad Spend metrics for non-leader Advertisers & JDs
         $adQuery = AdDailyMetric::withoutGlobalScopes()
-            ->when($selectedTeamId, fn ($q) => $q->where('team_id', $selectedTeamId))
+            ->when($selectedTeamId === -1, fn ($q) => $q->whereRaw('1 = 0'))
+            ->when($selectedTeamId !== null && $selectedTeamId > 0, fn ($q) => $q->where('team_id', $selectedTeamId))
             ->when(!empty($monitorUserIds), fn ($q) => $q->whereIn('advertiser_user_id', $monitorUserIds), fn ($q) => $q->whereRaw('1 = 0'))
             ->when($startDate && $endDate, fn ($q) => $q->whereBetween('metric_date', [$startDate, $endDate]));
         $allAds = $adQuery->get();
@@ -92,7 +94,8 @@ class AdvertiserJdController extends Controller
                 'jdPayoutRequest:id,request_code,status',
                 'jdTransferredBy:id,name',
             ])
-            ->when($selectedTeamId, fn ($q) => $q->where('team_id', $selectedTeamId))
+            ->when($selectedTeamId === -1, fn ($q) => $q->whereRaw('1 = 0'))
+            ->when($selectedTeamId !== null && $selectedTeamId > 0, fn ($q) => $q->where('team_id', $selectedTeamId))
             ->when(!empty($monitorUserIds), fn ($q) => $q->whereIn('advertiser_user_id', $monitorUserIds), fn ($q) => $q->whereRaw('1 = 0'))
             ->when($startDate && $endDate, fn ($q) => $q->whereBetween('order_date', [$startDate, $endDate]));
 
@@ -267,15 +270,14 @@ class AdvertiserJdController extends Controller
                 'orders:id,order_number,order_date,gross_revenue,gross_profit,shipping_status,jd_payout_status,jd_payout_request_id',
             ])
             ->where('status', 'transferred')
-            ->when($selectedTeamId, fn ($q) => $q->where('team_id', $selectedTeamId))
+            ->when($selectedTeamId === -1, fn ($q) => $q->whereRaw('1 = 0'))
+            ->when($selectedTeamId !== null && $selectedTeamId > 0, fn ($q) => $q->where('team_id', $selectedTeamId))
             ->when(!empty($jdUserIds), fn ($q) => $q->whereIn('advertiser_user_id', $jdUserIds), fn ($q) => $q->whereRaw('1 = 0'))
             ->when($selectedAdvertiserId, fn ($q) => $q->where('advertiser_user_id', $selectedAdvertiserId))
             ->latest('transferred_at')
             ->latest('id')
             ->limit(100)
             ->get();
-
-        $user = $request->user();
 
         return Inertia::render('AdvertiserJd/Index', [
             'summary' => $summary,
@@ -287,14 +289,15 @@ class AdvertiserJdController extends Controller
             'filters' => [
                 'start_date' => $startDate,
                 'end_date' => $endDate,
-                'team_id' => $selectedTeamId,
+                'team_id' => $selectedTeamId !== null && $selectedTeamId > 0 ? $selectedTeamId : null,
                 'advertiser_id' => $selectedAdvertiserId ?: '',
                 'shipping_status' => $shippingStatus,
                 'payout_status' => $payoutStatus,
                 'per_page' => $perPage,
             ],
             'permissions' => [
-                'canManagePayouts' => $this->canManagePayouts($user),
+                'canManagePayouts' => $this->canManagePayouts($user, $selectedTeamId),
+                'canManageOrders' => $user->canManageTeamData($selectedTeamId),
                 'currentUserId' => $user->id,
             ],
         ]);
@@ -303,12 +306,12 @@ class AdvertiserJdController extends Controller
     /**
      * Langsung catat pencairan dana JD (Sudah Dicairkan / TF) per order atau batch order tanpa alur Minta Cair.
      * Hanya berlaku untuk order anggota bertipe Junior Dealer (JD / is_junior_dealer = true) yang paketnya sudah Terkirim.
-     * Advertiser biasa (modal tim) dan Ketua Tim tidak dapat dicairkan.
+     * Advertiser biasa (modal tim) dan Dealer tidak dapat dicairkan.
      */
     public function markTransferred(Request $request): RedirectResponse
     {
         if (!$this->canManagePayouts($request->user())) {
-            abort(403, 'Hanya Owner, Akuntansi, atau Ketua Tim yang dapat menandai pencairan dana (Sudah TF).');
+            abort(403, 'Hanya Owner, Akuntansi, Finance tim, atau Dealer yang dapat menandai pencairan dana (Sudah TF).');
         }
 
         $validated = $request->validate([
@@ -319,6 +322,13 @@ class AdvertiserJdController extends Controller
         ]);
 
         $orders = Order::withoutGlobalScopes()->whereIn('id', $validated['order_ids'])->get();
+        if (!$request->user()->canAccessAllTeams()) {
+            foreach ($orders->pluck('team_id')->filter()->unique() as $ordTeamId) {
+                if (!$this->canManagePayouts($request->user(), (int) $ordTeamId)) {
+                    abort(403, 'Anda hanya dapat mencairkan dana JD untuk tim Anda sendiri.');
+                }
+            }
+        }
         $this->ensureAllOrdersDelivered($orders);
 
         $ordersToTransfer = $orders->where('jd_payout_status', '!=', 'sudah_tf')->values();
@@ -390,28 +400,55 @@ class AdvertiserJdController extends Controller
                         'jd_transfer_reference' => $ref ?: $order->jd_transfer_reference,
                     ]);
                 }
+
+                app(ActivityLogger::class)->log(
+                    'finance',
+                    'jd_payout_transferred',
+                    "Mencatat pencairan JD {$code} untuk {$groupOrders->count()} order (Rp " . number_format($grossProfitAmount, 0, ',', '.') . ")",
+                    [
+                        'team_id' => (int) $firstOrder->team_id,
+                        'subject' => $payoutLog,
+                        'subject_label' => $code,
+                        'after' => [
+                            'request_code' => $code,
+                            'orders_count' => $groupOrders->count(),
+                            'gross_profit_amount' => $grossProfitAmount,
+                            'transfer_reference' => $ref,
+                        ],
+                        'request' => $request,
+                    ]
+                );
             }
         });
 
         return back()->with('success', $ordersToTransfer->count() . ' order JD berhasil dicatat Sudah Dicairkan (TF).');
     }
 
-    protected function canManagePayouts(User $user): bool
+    protected function canManagePayouts(User $user, ?int $teamId = null): bool
     {
         if ($user->isOwner() || $user->isAccounting()) {
             return true;
         }
 
-        return TeamUser::where('user_id', $user->id)
-            ->where('team_role', 'leader')
+        $query = TeamUser::where('user_id', $user->id)
             ->where('is_active', true)
-            ->exists();
+            ->where(function ($q) {
+                $q->where('team_role', 'leader')
+                    ->orWhere('team_role', 'finance')
+                    ->orWhere('is_finance', true);
+            });
+
+        if ($teamId !== null) {
+            $query->where('team_id', $teamId);
+        }
+
+        return $query->exists();
     }
 
     protected function ensureAllOrdersDelivered($orders): void
     {
         // Hanya anggota bertipe Junior Dealer (JD / is_junior_dealer = true) yang bisa dicairkan;
-        // Advertiser biasa (modal tim) & Ketua Tim ditolak.
+        // Advertiser biasa (modal tim) & Dealer ditolak.
         $teamIds = $orders->pluck('team_id')->filter()->unique()->values();
         $jdKeys = TeamUser::whereIn('team_id', $teamIds)
             ->where('is_active', true)
@@ -434,7 +471,7 @@ class AdvertiserJdController extends Controller
         if ($nonJd->isNotEmpty()) {
             $sampleList = $nonJd->take(3)->pluck('order_number')->implode(', ');
             throw ValidationException::withMessages([
-                'order_ids' => "Order {$sampleList} milik Advertiser (Modal Tim) / Ketua Tim, bukan Junior Dealer (JD). Hanya order JD yang dapat dicairkan.",
+                'order_ids' => "Order {$sampleList} milik Advertiser Modal Tim / Dealer, bukan Junior Dealer. Hanya order JD yang dapat dicairkan.",
             ]);
         }
 

@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\ActivityLogger;
+use Closure;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,6 +25,7 @@ class RegisteredUserController extends Controller
     {
         return Inertia::render('Auth/Register', [
             'googleEnabled' => filled(config('services.google.client_id')) && filled(config('services.google.client_secret')),
+            'firebaseEnabled' => filled(config('services.firebase.project_id')),
         ]);
     }
 
@@ -34,14 +37,25 @@ class RegisteredUserController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255|unique:'.User::class,
+            'name' => 'required|string|max:120',
+            'email' => [
+                'required',
+                'string',
+                'email',
+                'max:150',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    $normalized = strtolower(trim((string) $value));
+                    if (User::whereRaw('LOWER(email) = ?', [$normalized])->exists()) {
+                        $fail('Email ini sudah terdaftar. Silakan masuk ke akun Anda.');
+                    }
+                },
+            ],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
         ]);
 
         $user = User::create([
-            'name' => $request->name,
-            'email' => $request->email,
+            'name' => trim((string) $request->name),
+            'email' => strtolower(trim((string) $request->email)),
             'password' => Hash::make($request->password),
             'global_role' => 'member',
             'is_active' => true,
@@ -50,6 +64,13 @@ class RegisteredUserController extends Controller
         event(new Registered($user));
 
         Auth::login($user);
+
+        app(ActivityLogger::class)->log('auth', 'user_registered', "Akun baru terdaftar: {$user->name} ({$user->email})", [
+            'user' => $user,
+            'subject' => $user,
+            'subject_label' => $user->email,
+            'request' => $request,
+        ]);
 
         return redirect(route('dashboard', absolute: false));
     }

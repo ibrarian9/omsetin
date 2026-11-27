@@ -69,8 +69,8 @@ const roleWorkflows: Record<GuideRoleKey, {
         desc: 'Tugas harian: menerima chat closing dari WA, mencatat orderan, lalu update status resi & CRM.',
         steps: [
             {
-                title: '1. Buka Input Order (Paste Chat WA)',
-                detail: 'Salin chat closing WhatsApp pelanggan lalu tempel sekaligus ke kotak input. Untuk format rapi pakai Ekstrak Otomatis (Cepat).',
+                title: '1. Buka Input Order — Paste Chat WA',
+                detail: 'Salin chat closing WhatsApp pelanggan lalu tempel sekaligus ke kotak input. Untuk format rapi pakai Ekstrak Otomatis.',
                 routeName: 'orders.ai-import',
                 cta: 'Buka Input Order',
             },
@@ -95,14 +95,14 @@ const roleWorkflows: Record<GuideRoleKey, {
         ],
     },
     advertiser: {
-        label: 'Advertiser & Junior Dealer (JD)',
-        desc: 'Tugas harian: mencatat budget iklan & jumlah chat masuk, lalu memantau ROAS serta pencairan khusus JD.',
+        label: 'Advertiser & Junior Dealer',
+        desc: 'Tugas harian: mencatat spend iklan & jumlah chat masuk, lalu memantau ROAS serta pencairan khusus JD.',
         steps: [
             {
-                title: '1. Input Budget Iklan & Jumlah Chat Harian',
+                title: '1. Input Spend Iklan & Jumlah Chat Harian',
                 detail: 'Masukkan spend iklan sebelum pajak (PPN 1% otomatis) dan jumlah chat/lead masuk tiap hari agar CPL & ROAS langsung terhitung.',
                 routeName: 'ads.daily-analysis',
-                cta: 'Buka Budget Iklan',
+                cta: 'Buka Spend Iklan',
             },
             {
                 title: '2. Cek Performa Iklan vs Orderan Anda',
@@ -111,7 +111,7 @@ const roleWorkflows: Record<GuideRoleKey, {
                 cta: 'Buka Portal JD & Adv',
             },
             {
-                title: '3. Khusus JD (Modal Sendiri): Pantau Saldo Siap Cair',
+                title: '3. Khusus JD Modal Sendiri: Pantau Saldo Siap Cair',
                 detail: 'Order JD yang statusnya sudah Terkirim otomatis masuk ke kolom "Bisa Dicairkan" agar bisa ditransfer oleh bagian keuangan.',
                 routeName: 'advertiser-jd.index',
                 cta: 'Cek Status Cair JD',
@@ -126,13 +126,13 @@ const roleWorkflows: Record<GuideRoleKey, {
     },
     finance: {
         label: 'Keuangan / Akuntansi',
-        desc: 'Tugas harian: verifikasi budget iklan, rekonsiliasi dana COD dari ekspedisi, dan mencairkan profit JD.',
+        desc: 'Tugas harian: verifikasi spend iklan, rekonsiliasi dana COD dari ekspedisi, dan mencairkan profit JD.',
         steps: [
             {
                 title: '1. Verifikasi Spend Iklan Harian',
                 detail: 'Cocokkan nominal spend Meta/TikTok yang diinput Advertiser dengan tagihan kartu/rekening iklan, lalu klik Verifikasi.',
                 routeName: 'ads.daily-analysis',
-                cta: 'Cek Budget Iklan',
+                cta: 'Cek Spend Iklan',
             },
             {
                 title: '2. Rekonsiliasi Dana COD Masuk',
@@ -155,7 +155,7 @@ const roleWorkflows: Record<GuideRoleKey, {
         ],
     },
     owner: {
-        label: 'Owner & Ketua Tim',
+        label: 'Owner & Dealer',
         desc: 'Fokus kontrol bisnis: memantau profit bersih tim, efisiensi CPL/ROAS, dan mengatur peran Advertiser vs JD.',
         steps: [
             {
@@ -165,14 +165,14 @@ const roleWorkflows: Record<GuideRoleKey, {
                 cta: 'Buka Dashboard',
             },
             {
-                title: '2. Atur Advertiser (Modal Tim) vs JD (Modal Sendiri)',
-                detail: 'Masuk ke Kelola Tim -> Detail Tim untuk menentukan apakah seorang advertiser memakai Modal Tim (Entry Dealer) atau JD Modal Sendiri.',
+                title: '2. Atur Advertiser Modal Tim vs JD Modal Sendiri',
+                detail: 'Masuk ke Kelola Tim -> Detail Tim untuk menentukan apakah seorang advertiser memakai Modal Tim Entry Dealer atau JD Modal Sendiri.',
                 routeName: 'teams.index',
                 cta: 'Buka Kelola Tim',
             },
             {
                 title: '3. Evaluasi Kinerja Antar Tim & Advertiser',
-                detail: 'Gunakan Komparasi Tim (klik tombol Detail pada baris advertiser) untuk melihat ROAS, CPL, tingkat retur, dan breakdown CS.',
+                detail: 'Gunakan Komparasi Tim lalu klik tombol Detail pada baris advertiser untuk melihat ROAS, CPL, tingkat retur, dan breakdown CS.',
                 routeName: 'performance.teams',
                 cta: 'Buka Komparasi Tim',
             },
@@ -201,13 +201,13 @@ const faqCategories = [
 const faqs = [
     {
         category: 'input',
-        q: 'Apa bedanya "Ekstrak Otomatis (Cepat)" dan "Analisa dengan AI" saat Input Order?',
-        a: 'Ekstrak Otomatis (Cepat) memproses format chat WA standar (memakai label ✨Nama, ✨No HP, ✨Pesanan, dll) secara instan di server tanpa memotong kuota AI, kuat hingga ratusan order sekaligus. Sementara Analisa dengan AI berguna kalau format chat berantakan atau tidak beraturan karena AI akan menebak struktur teksnya.',
+        q: 'Apa bedanya "Ekstrak Otomatis" dan "Analisa dengan AI" saat Input Order?',
+        a: 'Ekstrak Otomatis memproses format chat WA standar secara instan di server tanpa memotong kuota AI, kuat hingga ratusan order sekaligus. Sementara Analisa dengan AI berguna kalau format chat berantakan atau tidak beraturan karena AI akan menebak struktur teksnya.',
     },
     {
         category: 'input',
         q: 'Berapa maksimal order yang aman dimasukkan dalam 1 kali tempel pada Mode AI?',
-        a: 'Berdasarkan stress testing sistem ini, jumlah paling aman untuk Mode AI adalah 15 – 25 order per sekali tempel agar jawaban JSON AI tidak terpotong batas output LLM atau terkena batas waktu 30 detik server. Jika punya 50 – 500 chat berformat rapi, gunakan tombol Ekstrak Otomatis (Cepat).',
+        a: 'Berdasarkan stress testing sistem ini, jumlah paling aman untuk Mode AI adalah 15 – 25 order per sekali tempel agar jawaban JSON AI tidak terpotong batas output LLM atau terkena batas waktu 30 detik server. Jika punya 50 – 500 chat berformat rapi, gunakan tombol Ekstrak Otomatis.',
     },
     {
         category: 'input',
@@ -221,13 +221,13 @@ const faqs = [
     },
     {
         category: 'jd',
-        q: 'Mengapa Advertiser biasa mendapat tarif Entry Dealer sama seperti Ketua Tim, bukan Junior Dealer?',
-        a: 'Karena Advertiser biasa masih menggunakan modal Dealer / Ketua Tim untuk beriklan dan berbelanja produk, sehingga harga modalnya tetap tarif Entry Dealer dan tidak berhak atas pencairan profit terpisah. Hanya anggota berstatus Junior Dealer (JD) dengan modal sendiri yang dikenakan tarif Junior Dealer dan mendapat hak pencairan profit.',
+        q: 'Mengapa Advertiser biasa mendapat tarif Entry Dealer sama seperti Dealer, bukan Junior Dealer?',
+        a: 'Karena Advertiser biasa masih menggunakan modal Dealer untuk beriklan dan berbelanja produk, sehingga harga modalnya tetap tarif Entry Dealer dan tidak berhak atas pencairan profit terpisah. Hanya anggota berstatus Junior Dealer (JD) dengan modal sendiri yang dikenakan tarif Junior Dealer dan mendapat hak pencairan profit.',
     },
     {
         category: 'jd',
         q: 'Bagaimana cara mengubah Advertiser biasa menjadi Junior Dealer (Modal Sendiri)?',
-        a: 'Owner, Akuntansi, atau Ketua Tim bisa masuk ke menu Kelola Tim -> pilih tim terkait -> klik tombol ubah status menjadi "Jadikan JD (Bisa Cair)". Setelah aktif, order baru miliknya otomatis memakai tarif Junior Dealer dan order yang sudah Terkirim bisa ditandai cair di Portal JD.',
+        a: 'Owner, Akuntansi, atau Dealer bisa masuk ke menu Kelola Tim -> pilih tim terkait -> klik tombol ubah status menjadi "Jadikan JD • Bisa Cair". Setelah aktif, order baru miliknya otomatis memakai tarif Junior Dealer dan order yang sudah Terkirim bisa ditandai cair di Portal JD.',
     },
     {
         category: 'keuangan',
@@ -369,7 +369,7 @@ function formatRp(val: number | string | undefined) {
                     <div>
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
                             <ClipboardList class="w-4 h-4 text-emerald-600" />
-                            <span>2. Cara Input Order (Pilih yang Paling Nyaman)</span>
+                            <span>2. Cara Input Order — Pilih yang Paling Nyaman</span>
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Ada 3 cara input di satu menu Input Order — semuanya langsung menghitung Omset, Tagihan, dan Profit otomatis
@@ -382,17 +382,17 @@ function formatRp(val: number | string | undefined) {
                         <div class="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 space-y-2">
                             <div class="flex items-center gap-2 text-xs font-extrabold text-indigo-900">
                                 <Sparkles class="w-4 h-4 text-indigo-600" />
-                                <span>A. Paste Chat WA (Paling Cepat)</span>
+                                <span>A. Paste Chat WA — Paling Cepat</span>
                             </div>
                             <p class="text-xs text-slate-600 leading-relaxed">
-                                Cocok kalau CS sudah punya format closing WhatsApp. Tempel sekaligus lalu pilih <strong>Ekstrak Otomatis (Cepat)</strong> untuk format standar (muat hingga ratusan order), atau <strong>Analisa AI</strong> untuk chat berantakan (disarankan 15–25 order per proses).
+                                Cocok kalau CS sudah punya format closing WhatsApp. Tempel sekaligus lalu pilih <strong>Ekstrak Otomatis</strong> untuk format standar, atau <strong>Analisa AI</strong> untuk chat berantakan.
                             </p>
                         </div>
 
                         <div class="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-2">
                             <div class="flex items-center gap-2 text-xs font-extrabold text-emerald-900">
                                 <Layers class="w-4 h-4 text-emerald-600" />
-                                <span>B. Tabel Banyak (Batch Grid)</span>
+                                <span>B. Tabel Banyak — Batch Grid</span>
                             </div>
                             <p class="text-xs text-slate-600 leading-relaxed">
                                 Cocok kalau admin mengetik banyak order manual mirip Excel sekaligus. Gunakan fitur <strong>Atur Default</strong> agar Tim, Tanggal, Kurir, dan Metode Bayar otomatis terisi di baris baru.
@@ -402,7 +402,7 @@ function formatRp(val: number | string | undefined) {
                         <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/80 space-y-2">
                             <div class="flex items-center gap-2 text-xs font-extrabold text-slate-900">
                                 <Plus class="w-4 h-4 text-slate-700" />
-                                <span>C. Form Satuan (1 Transaksi)</span>
+                                <span>C. Form Satuan — 1 Transaksi</span>
                             </div>
                             <p class="text-xs text-slate-600 leading-relaxed">
                                 Cocok saat mencatat 1 order masuk mendadak. Di sebelah kanan form langsung tampil rincian lengkap hitungan uangnya sebelum Anda klik Simpan.
@@ -415,7 +415,7 @@ function formatRp(val: number | string | undefined) {
                         <div class="px-4 py-2.5 bg-slate-800/90 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2">
                             <div class="flex items-center gap-2 text-xs font-bold text-white">
                                 <MessageSquare class="w-3.5 h-3.5 text-emerald-400" />
-                                <span>Contoh Format Chat WA yang Bisa Diproses Otomatis (Gratis &amp; Instan)</span>
+                                <span>Contoh Format Chat WA — Ekstrak Otomatis Gratis &amp; Instan</span>
                             </div>
                             <button
                                 type="button"
@@ -438,21 +438,21 @@ function formatRp(val: number | string | undefined) {
                     <div class="om-panel-header border-l-4 border-l-amber-500">
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
                             <CircleDollarSign class="w-4 h-4 text-amber-600" />
-                            <span>3. Beda Ketua Tim, Advertiser &amp; Junior Dealer (JD)</span>
+                            <span>3. Beda Dealer, Advertiser &amp; Junior Dealer</span>
                         </h3>
                     </div>
                     <div class="p-5 space-y-3 text-xs">
                         <div class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
-                            <div class="font-extrabold text-amber-900">Ketua Tim &amp; Advertiser (Modal Tim) → Tarif Entry Dealer</div>
+                            <div class="font-extrabold text-amber-900">Dealer &amp; Advertiser Modal Tim → Tarif Entry Dealer</div>
                             <p class="text-slate-700 mt-1 leading-relaxed">
-                                Baik Ketua Tim maupun Advertiser biasa memakai modal tim/dealer untuk iklan dan belanja produk. Karena itu keduanya mendapat harga modal lebih rendah (<strong>Entry Dealer</strong>
-                                <span v-if="sampleBundle">, misal {{ formatRp(sampleBundle.entry_dealer_cogs) }} pada {{ sampleBundle.code }}</span>)
+                                Baik Dealer maupun Advertiser biasa memakai modal tim/dealer untuk iklan dan belanja produk. Karena itu keduanya mendapat harga modal lebih rendah <strong>Entry Dealer</strong>
+                                <span v-if="sampleBundle"> • misal {{ formatRp(sampleBundle.entry_dealer_cogs) }} pada {{ sampleBundle.code }}</span>
                                 dan <strong>tidak memiliki pencairan dana JD</strong>.
                             </p>
                         </div>
 
                         <div class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                            <div class="font-extrabold text-emerald-900">Junior Dealer / JD (Modal Sendiri) → Tarif Junior Dealer</div>
+                            <div class="font-extrabold text-emerald-900">Junior Dealer Modal Sendiri → Tarif Junior Dealer</div>
                             <p class="text-slate-700 mt-1 leading-relaxed">
                                 Khusus anggota yang diaktifkan status JD-nya (iklan &amp; modal sendiri), ordernya dikenakan tarif <strong>Junior Dealer</strong>
                                 (<span v-if="sampleBundle">misal {{ formatRp(sampleBundle.junior_dealer_cogs) }} pada {{ sampleBundle.code }}</span>).

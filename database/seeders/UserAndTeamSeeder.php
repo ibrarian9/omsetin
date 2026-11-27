@@ -14,34 +14,35 @@ class UserAndTeamSeeder extends Seeder
     {
         $defaultPassword = Hash::make('password');
 
-        // Hapus akun dummy lama bila ada (saat db:seed tanpa migrate:fresh)
-        User::whereIn('email', [
-            'dimas.ads@example.com',
-            'fajar.ads@example.com',
-            'raka.ads@example.com',
-            'bagas.ads@example.com',
-            'nabilla@example.com',
-            'vio@example.com',
-            'ega@example.com',
-        ])->delete();
+        // Hapus akun lama berakhiran @example.com agar migrasi email profesional bersih saat db:seed
+        User::where('email', 'like', '%@example.com')->delete();
+
+        // Upgrade email Dealer Abdul Aziz jika database sebelumnya masih memakai adv-aziz@gmail.com
+        if (
+            ($legacyAziz = User::where('email', 'adv-aziz@gmail.com')->first())
+            && ! User::whereRaw('LOWER(email) = ?', ['de-aziz@gmail.com'])->where('id', '!=', $legacyAziz->id)->exists()
+        ) {
+            $legacyAziz->update(['email' => 'de-aziz@gmail.com']);
+        }
 
         // 1. Akun Eksekutif & Akuntansi Sistem
         User::updateOrCreate(
-            ['email' => 'owner@example.com'],
+            ['email' => 'owner@gmail.com'],
             ['name' => 'Owner Utama', 'password' => $defaultPassword, 'global_role' => 'owner', 'cs_code' => 'OWNER', 'is_active' => true]
         );
 
         User::updateOrCreate(
-            ['email' => 'accounting@example.com'],
+            ['email' => 'accounting@gmail.com'],
             ['name' => 'Tim Akuntansi', 'password' => $defaultPassword, 'global_role' => 'accounting', 'cs_code' => 'ACC', 'is_active' => true]
         );
 
         Team::where('code', '!=', 'TIM-AZIZ')->update(['is_active' => false]);
 
-        // 2. Ketua Tim / Dealer Utama: Abdul Aziz (Tarif: Entry Dealer, memakai 3 CS aktif: Viona, Via, Yolan)
+        // 2. Dealer Utama: Abdul Aziz (Tarif: Entry Dealer, memakai 3 CS aktif: Viona, Via, Yolan)
         $azizUser = User::updateOrCreate(
-            ['email' => 'aziz@example.com'],
+            ['email' => 'de-aziz@gmail.com'],
             [
+                'email' => 'de-aziz@gmail.com',
                 'name' => 'Abdul Aziz',
                 'password' => $defaultPassword,
                 'global_role' => 'member',
@@ -82,7 +83,7 @@ class UserAndTeamSeeder extends Seeder
         $advertisers = [
             [
                 'name' => 'Mela',
-                'email' => 'mela@example.com',
+                'email' => 'adv-mela@gmail.com',
                 'code' => 'MELA',
                 'aliases' => ['mela', 'Mela'],
                 'is_junior_dealer' => true, // JD (Modal Sendiri, pakai CS khusus Dinda)
@@ -92,8 +93,8 @@ class UserAndTeamSeeder extends Seeder
                 'box_target' => 5.00,
             ],
             [
-                'name' => 'Nabila (DVN Main)',
-                'email' => 'nabila@example.com',
+                'name' => 'Nabila • DVN Main',
+                'email' => 'adv-nabila@gmail.com',
                 'code' => 'NABILA',
                 'aliases' => ['nabila', 'Nabila', 'nabila dvn', 'dvn main', 'nabilla'],
                 'is_junior_dealer' => false, // Advertiser Modal Tim + CS Mandiri
@@ -103,8 +104,8 @@ class UserAndTeamSeeder extends Seeder
                 'box_target' => 5.00,
             ],
             [
-                'name' => 'Raden (Coffiy Main)',
-                'email' => 'raden@example.com',
+                'name' => 'Raden • Coffiy Main',
+                'email' => 'adv-raden@gmail.com',
                 'code' => 'RADEN',
                 'aliases' => ['raden', 'Raden', 'raden coffiy', 'coffiy main'],
                 'is_junior_dealer' => false, // Advertiser Modal Tim + CS Mandiri
@@ -114,8 +115,8 @@ class UserAndTeamSeeder extends Seeder
                 'box_target' => 5.00,
             ],
             [
-                'name' => 'Ibra (Erojan Main)',
-                'email' => 'ibra@example.com',
+                'name' => 'Ibra • Erojan Main',
+                'email' => 'adv-ibra@gmail.com',
                 'code' => 'IBRA',
                 'aliases' => ['ibra', 'Ibra', 'ibra erojan', 'erojan main'],
                 'is_junior_dealer' => false, // Advertiser Modal Tim + CS Mandiri
@@ -125,8 +126,8 @@ class UserAndTeamSeeder extends Seeder
                 'box_target' => 5.00,
             ],
             [
-                'name' => 'Lembayung (DVN Main)',
-                'email' => 'lembayung@example.com',
+                'name' => 'Lembayung • DVN Main',
+                'email' => 'adv-lembayung@gmail.com',
                 'code' => 'LEMBAYUNG',
                 'aliases' => ['lembayung', 'Lembayung', 'lembayung dvn'],
                 'is_junior_dealer' => false, // Advertiser Modal Tim + CS Mandiri
@@ -168,11 +169,11 @@ class UserAndTeamSeeder extends Seeder
         //    - CS Mela (dedicated_cs, aktif): Dinda
         //    - CS Historis sheet November2026 (non-aktif di dropdown): Vira (12 transaksi di Excel November2026)
         $csList = [
-            ['name' => 'Viona', 'email' => 'viona@example.com', 'code' => 'VIONA', 'aliases' => ['viona', 'Viona'], 'daily_target' => 6, 'box_target' => 6.00, 'handling_mode' => 'shared_cs', 'is_active' => true],
-            ['name' => 'Via', 'email' => 'via@example.com', 'code' => 'VIA', 'aliases' => ['via', 'Via'], 'daily_target' => 6, 'box_target' => 6.00, 'handling_mode' => 'shared_cs', 'is_active' => true],
-            ['name' => 'Yolan', 'email' => 'yolan@example.com', 'code' => 'YOLAN', 'aliases' => ['yolan', 'Yolan'], 'daily_target' => 6, 'box_target' => 6.00, 'handling_mode' => 'shared_cs', 'is_active' => true],
-            ['name' => 'Dinda', 'email' => 'dinda@example.com', 'code' => 'DINDA', 'aliases' => ['dinda', 'Dinda'], 'daily_target' => 5, 'box_target' => 5.00, 'handling_mode' => 'dedicated_cs', 'is_active' => true],
-            ['name' => 'Vira', 'email' => 'vira@example.com', 'code' => 'VIRA', 'aliases' => ['vira', 'Vira'], 'daily_target' => 0, 'box_target' => 0.00, 'handling_mode' => 'shared_cs', 'is_active' => false],
+            ['name' => 'Viona', 'email' => 'cs-viona@gmail.com', 'code' => 'VIONA', 'aliases' => ['viona', 'Viona'], 'daily_target' => 6, 'box_target' => 6.00, 'handling_mode' => 'shared_cs', 'is_active' => true],
+            ['name' => 'Via', 'email' => 'cs-via@gmail.com', 'code' => 'VIA', 'aliases' => ['via', 'Via'], 'daily_target' => 6, 'box_target' => 6.00, 'handling_mode' => 'shared_cs', 'is_active' => true],
+            ['name' => 'Yolan', 'email' => 'cs-yolan@gmail.com', 'code' => 'YOLAN', 'aliases' => ['yolan', 'Yolan'], 'daily_target' => 6, 'box_target' => 6.00, 'handling_mode' => 'shared_cs', 'is_active' => true],
+            ['name' => 'Dinda', 'email' => 'cs-dinda@gmail.com', 'code' => 'DINDA', 'aliases' => ['dinda', 'Dinda'], 'daily_target' => 5, 'box_target' => 5.00, 'handling_mode' => 'dedicated_cs', 'is_active' => true],
+            ['name' => 'Vira', 'email' => 'cs-vira@gmail.com', 'code' => 'VIRA', 'aliases' => ['vira', 'Vira'], 'daily_target' => 0, 'box_target' => 0.00, 'handling_mode' => 'shared_cs', 'is_active' => false],
         ];
 
         foreach ($csList as $csItem) {
@@ -201,9 +202,43 @@ class UserAndTeamSeeder extends Seeder
             ];
         }
 
+        // 5. Akun Finance Khusus Per-Tim (scope terbatas pada TIM-AZIZ)
+        $financeUser = User::updateOrCreate(
+            ['email' => 'finance-aziz@gmail.com'],
+            [
+                'name' => 'Amel',
+                'password' => $defaultPassword,
+                'global_role' => 'member',
+                'cs_code' => 'AMEL',
+                'aliases_json' => ['amel', 'Amel', 'finance amel', 'finance aziz'],
+                'is_active' => true,
+            ]
+        );
+
+        $membersSync[$financeUser->id] = [
+            'team_role' => 'finance',
+            'is_advertiser' => false,
+            'is_junior_dealer' => false,
+            'is_cs' => false,
+            'is_finance' => true,
+            'daily_order_target' => 0,
+            'daily_box_target' => 0.00,
+            'handling_mode' => 'finance',
+            'joined_at' => '2025-03-01',
+            'is_active' => true,
+        ];
+
         // Replace seluruh keanggotaan TIM-AZIZ agar tidak ada sisa anggota dummy
         DB::transaction(function () use ($team, $membersSync) {
             $team->members()->sync($membersSync);
         });
+
+        // Pastikan seluruh akun internal hasil seeder bertanda email terverifikasi
+        User::whereIn('id', array_merge(
+            array_keys($membersSync),
+            User::whereIn('email', ['owner@gmail.com', 'accounting@gmail.com'])->pluck('id')->all()
+        ))
+            ->whereNull('email_verified_at')
+            ->update(['email_verified_at' => now()]);
     }
 }

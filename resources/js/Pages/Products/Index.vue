@@ -50,16 +50,16 @@ function entryPrice(b: any): number {
 </script>
 
 <template>
-    <Head title="Katalog Produk & Paket Bundling (Produkv2)" />
+    <Head title="Katalog Produk &amp; Paket Bundling" />
 
     <AuthenticatedLayout>
         <template #header>
             <div>
                 <h2 class="text-xl font-bold leading-tight text-slate-900">
-                    Master Katalog Produk &amp; Paket Bundling (Produkv2)
+                    Master Katalog Produk &amp; Paket Bundling
                 </h2>
                 <p class="text-xs text-slate-500 mt-1">
-                    Daftar {{ bundles.length }} paket aktif dengan tarif Tagihan Junior Dealer (JD Modal Sendiri) &amp; Entry Dealer (Ketua Tim &amp; Advertiser Modal Tim)
+                    Daftar {{ bundles.length }} paket aktif dengan tarif Tagihan Junior Dealer untuk JD Modal Sendiri &amp; Entry Dealer untuk Dealer dan Advertiser Modal Tim
                 </p>
             </div>
         </template>
@@ -74,10 +74,10 @@ function entryPrice(b: any): number {
                         </div>
                         <div>
                             <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                                Daftar Paket Produk ({{ filteredBundles.length }} / {{ bundles.length }} Paket)
+                                Daftar Paket Produk &bull; {{ filteredBundles.length }} dari {{ bundles.length }} Paket
                             </h3>
                             <p class="text-xs text-slate-500">
-                                Tagihan <strong>Junior Dealer</strong> khusus order JD (modal sendiri); <strong>Entry Dealer</strong> berlaku untuk Ketua Tim &amp; Advertiser (modal tim)
+                                Tagihan <strong>Junior Dealer</strong> khusus order JD modal sendiri; <strong>Entry Dealer</strong> berlaku untuk Dealer &amp; Advertiser modal tim
                             </p>
                         </div>
                     </div>
@@ -99,10 +99,10 @@ function entryPrice(b: any): number {
                             <tr>
                                 <th class="px-4 py-3.5">Nama Paket &amp; SKU</th>
                                 <th class="px-4 py-3.5 text-center">Box &amp; PV</th>
-                                <th class="px-4 py-3.5 text-right">Harga Jual (Omset)</th>
-                                <th class="px-4 py-3.5 text-right">Junior Dealer (JD)</th>
-                                <th class="px-4 py-3.5 text-right">Entry Dealer (Tim/Ketua)</th>
-                                <th class="px-4 py-3.5 text-right">Margin Kotor (JD / Tim)</th>
+                                <th class="px-4 py-3.5 text-right">Harga Jual / Omset</th>
+                                <th class="px-4 py-3.5 text-right">Junior Dealer</th>
+                                <th class="px-4 py-3.5 text-right">Entry Dealer</th>
+                                <th class="px-4 py-3.5 text-right">Margin Kotor</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -118,7 +118,7 @@ function entryPrice(b: any): number {
                                 <td class="px-4 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">{{ formatCurrency(b.selling_price) }}</td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <span class="font-bold text-indigo-700">{{ formatCurrency(juniorPrice(b)) }}</span>
-                                    <div class="text-[11px] text-slate-400 font-sans">Tarif JD (Modal Sendiri)</div>
+                                    <div class="text-[11px] text-slate-400 font-sans">Tarif JD &bull; Modal Sendiri</div>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <span class="font-bold text-amber-700">{{ formatCurrency(entryPrice(b)) }}</span>

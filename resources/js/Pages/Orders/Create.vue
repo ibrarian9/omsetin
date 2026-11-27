@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import OrderInputModeTabs from '@/Components/OrderInputModeTabs.vue';
-import { Head, useForm, Link } from '@inertiajs/vue3';
+import { Head, useForm, Link, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
-import { ArrowLeft, Sparkles, ChevronDown, ChevronUp, HelpCircle } from 'lucide-vue-next';
+import { ArrowLeft, Sparkles, ChevronDown, ChevronUp, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo, modalRoleLabel } from '@/utils/performance';
 
 const props = defineProps<{
@@ -12,9 +12,17 @@ const props = defineProps<{
     paymentMethods: any[];
     teams: any[];
     activeTeamId: string;
+    permissions?: any;
 }>();
 
-const initialTeamId = props.activeTeamId !== 'all' ? Number(props.activeTeamId) : (props.teams[0]?.id || '');
+const page = usePage();
+const currentUserId = computed<number>(() => Number((page.props as any).auth?.user?.id || 0));
+const effectivePermissions = computed(() => props.permissions || (page.props as any).auth?.permissions || {});
+const lockAdvToSelf = computed(() => Boolean(effectivePermissions.value?.lock_advertiser_to_self));
+const lockCsToSelf = computed(() => Boolean(effectivePermissions.value?.lock_cs_to_self));
+const canInputOrder = computed(() => effectivePermissions.value?.can_input_order !== false);
+
+const initialTeamId = props.activeTeamId && props.activeTeamId !== 'all' ? Number(props.activeTeamId) : (props.teams[0]?.id || '');
 
 const form = useForm({
     team_id: initialTeamId,
@@ -22,8 +30,8 @@ const form = useForm({
     customer_name: '',
     customer_phone: '',
     customer_address: '',
-    advertiser_user_id: '' as string | number,
-    cs_user_id: '' as string | number,
+    advertiser_user_id: (lockAdvToSelf.value ? currentUserId.value : '') as string | number,
+    cs_user_id: (lockCsToSelf.value ? currentUserId.value : '') as string | number,
     closing_type: 'O',
     lead_source_code: 'IKLAN',
     product_bundle_id: props.bundles[0]?.id || '',
@@ -42,14 +50,45 @@ const selectedTeam = computed(() => props.teams.find(t => t.id === Number(form.t
 
 const availableAdvertisers = computed(() => {
     const members = selectedTeam.value?.active_members || [];
-    return members.filter((m: any) => m.pivot?.is_advertiser || ['advertiser', 'leader'].includes(m.pivot?.team_role));
+    const list = members.filter((m: any) => m.pivot?.is_advertiser || ['advertiser', 'leader'].includes(m.pivot?.team_role));
+    if (lockAdvToSelf.value) {
+        return list.filter((m: any) => Number(m.id) === currentUserId.value);
+    }
+    return list;
 });
 
 const availableCs = computed(() => {
     const members = selectedTeam.value?.active_members || [];
     const csList = members.filter((m: any) => m.pivot?.is_cs || m.pivot?.team_role === 'cs');
-    return csList.length > 0 ? csList : members;
+    const resolved = csList.length > 0 ? csList : members;
+    if (lockCsToSelf.value) {
+        return resolved.filter((m: any) => Number(m.id) === currentUserId.value);
+    }
+    return resolved;
 });
+
+// Default CS / Advertiser automatically based on user role portion
+watch(
+    () => [selectedTeam.value?.id, lockAdvToSelf.value, lockCsToSelf.value],
+    () => {
+        if (lockAdvToSelf.value && currentUserId.value) {
+            form.advertiser_user_id = currentUserId.value;
+        }
+        if (lockCsToSelf.value && currentUserId.value) {
+            form.cs_user_id = currentUserId.value;
+        }
+        if (!lockAdvToSelf.value && lockCsToSelf.value && !form.advertiser_user_id && availableAdvertisers.value.length > 0) {
+            const handlingMode = effectivePermissions.value?.handling_mode;
+            const preferred = handlingMode === 'dedicated_cs'
+                ? availableAdvertisers.value.find((a: any) => a.pivot?.is_junior_dealer)
+                : availableAdvertisers.value.find((a: any) => a.pivot?.team_role === 'leader');
+            if (preferred) {
+                form.advertiser_user_id = preferred.id;
+            }
+        }
+    },
+    { immediate: true }
+);
 
 const selectedAdvertiser = computed(() =>
     availableAdvertisers.value.find((a: any) => a.id === Number(form.advertiser_user_id))
@@ -168,7 +207,7 @@ function submit() {
                             <div>
                                 <label class="block text-xs font-semibold text-slate-700 mb-1">Tim *</label>
                                 <select v-model="form.team_id" class="w-full text-xs rounded-lg border-slate-300 py-2">
-                                    <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }} ({{ t.code }})</option>
+                                    <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }} — {{ t.code }}</option>
                                 </select>
                             </div>
                             <div>
@@ -184,11 +223,20 @@ function submit() {
                                 <input type="text" v-model="form.customer_phone" placeholder="cth: 08123456789" class="w-full text-xs rounded-lg border-slate-300 py-2" required />
                             </div>
                             <div>
-                                <label class="block text-xs font-semibold text-slate-700 mb-1">Advertiser (Iklan)</label>
-                                <select v-model="form.advertiser_user_id" class="w-full text-xs rounded-lg border-slate-300 py-2">
-                                    <option value="">Umum / Tanpa Advertiser</option>
+                                <label class="block text-xs font-semibold text-slate-700 mb-1">
+                                    Advertiser • Iklan
+                                    <span v-if="lockAdvToSelf" class="inline-flex items-center gap-0.5 text-[10px] text-indigo-600 font-bold ml-1">
+                                        <Lock class="w-3 h-3" /> Porsi Akun Anda
+                                    </span>
+                                </label>
+                                <select
+                                    v-model="form.advertiser_user_id"
+                                    :disabled="lockAdvToSelf"
+                                    class="w-full text-xs rounded-lg border-slate-300 py-2 disabled:bg-slate-100 disabled:text-slate-700"
+                                >
+                                    <option v-if="!lockAdvToSelf" value="">Umum / Tanpa Advertiser</option>
                                     <option v-for="adv in availableAdvertisers" :key="adv.id" :value="adv.id">
-                                        {{ adv.name }} ({{ modalRoleLabel(adv.pivot?.team_role === 'leader', adv.pivot?.is_junior_dealer) }})
+                                        {{ adv.name }} — {{ modalRoleLabel(adv.pivot?.team_role === 'leader', adv.pivot?.is_junior_dealer) }}
                                     </option>
                                 </select>
                                 <p class="text-[10px] text-slate-500 mt-1">
@@ -196,11 +244,21 @@ function submit() {
                                 </p>
                             </div>
                             <div>
-                                <label class="block text-xs font-semibold text-slate-700 mb-1">CS Closing *</label>
-                                <select v-model="form.cs_user_id" class="w-full text-xs rounded-lg border-slate-300 py-2" required>
-                                    <option value="" disabled>Pilih CS...</option>
+                                <label class="block text-xs font-semibold text-slate-700 mb-1">
+                                    CS Closing *
+                                    <span v-if="lockCsToSelf" class="inline-flex items-center gap-0.5 text-[10px] text-indigo-600 font-bold ml-1">
+                                        <Lock class="w-3 h-3" /> Porsi Akun Anda
+                                    </span>
+                                </label>
+                                <select
+                                    v-model="form.cs_user_id"
+                                    :disabled="lockCsToSelf"
+                                    class="w-full text-xs rounded-lg border-slate-300 py-2 disabled:bg-slate-100 disabled:text-slate-700"
+                                    required
+                                >
+                                    <option v-if="!lockCsToSelf" value="" disabled>Pilih CS...</option>
                                     <option v-for="cs in availableCs" :key="cs.id" :value="cs.id">
-                                        {{ cs.name }} {{ cs.pivot?.is_advertiser ? '(Adv + CS)' : '' }}
+                                        {{ cs.name }} {{ cs.pivot?.is_advertiser ? '• Adv + CS Mandiri' : '' }}
                                     </option>
                                 </select>
                             </div>
@@ -242,7 +300,7 @@ function submit() {
                                     </p>
                                 </div>
                                 <div>
-                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Ongkir (Rp) *</label>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Ongkir • Rp *</label>
                                     <input type="number" v-model="form.shipping_cost" min="0" class="w-full text-xs rounded-lg border-slate-300 py-2 font-mono" />
                                 </div>
                             </div>
@@ -259,7 +317,7 @@ function submit() {
                             <ChevronUp v-if="showOptionalFields" class="w-3.5 h-3.5" />
                             <ChevronDown v-else class="w-3.5 h-3.5" />
                             <span>
-                                {{ showOptionalFields ? 'Sembunyikan Detail Tambahan' : 'Detail Tambahan (Alamat Lengkap, No. Resi, Tipe Closing & Promo)' }}
+                                {{ showOptionalFields ? 'Sembunyikan Detail Tambahan' : 'Detail Tambahan: Alamat Lengkap, No. Resi, Tipe Closing & Promo' }}
                             </span>
                         </button>
 
@@ -272,11 +330,11 @@ function submit() {
                                 <div>
                                     <label class="block text-xs font-semibold text-slate-700 mb-1">Tipe Closing *</label>
                                     <select v-model="form.closing_type" class="w-full text-xs rounded-lg border-slate-300 py-2">
-                                        <option value="O">Order Baru (O)</option>
-                                        <option value="F">Follow Up (F)</option>
-                                        <option value="R">Repeat Order (R)</option>
-                                        <option value="F_DB">FU Database (F_DB)</option>
-                                        <option value="R_DB">Repeat Database (R_DB)</option>
+                                        <option value="O">Order Baru — O</option>
+                                        <option value="F">Follow Up — F</option>
+                                        <option value="R">Repeat Order — R</option>
+                                        <option value="F_DB">FU Database — F-DB</option>
+                                        <option value="R_DB">Repeat Database — R-DB</option>
                                     </select>
                                 </div>
                                 <div>
@@ -284,7 +342,7 @@ function submit() {
                                     <input type="text" v-model="form.lead_source_code" placeholder="IKLAN / DM IG" class="w-full text-xs rounded-lg border-slate-300 py-2" />
                                 </div>
                                 <div>
-                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Nomor Resi (AWB)</label>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Nomor Resi • AWB</label>
                                     <input type="text" v-model="form.tracking_number" placeholder="Opsional..." class="w-full text-xs rounded-lg border-slate-300 py-2" />
                                 </div>
                                 <div>
@@ -309,11 +367,11 @@ function submit() {
                                 <span class="font-semibold">{{ selectedBundle?.name || '-' }}</span>
                             </div>
                             <div class="flex justify-between">
-                                <span class="text-slate-400">Omset (Harga Jual):</span>
+                                <span class="text-slate-400">Omset • Harga Jual:</span>
                                 <span class="font-bold text-white">{{ formatCurrency(grossRevenue) }}</span>
                             </div>
                             <div class="flex justify-between">
-                                <span class="text-slate-400">Tagihan ({{ activeTierShort }}):</span>
+                                <span class="text-slate-400">Tagihan • {{ activeTierShort }}:</span>
                                 <span class="text-slate-300">- {{ formatCurrency(cogsTotal) }}</span>
                             </div>
                             <div class="flex justify-between">
@@ -322,10 +380,10 @@ function submit() {
                             </div>
                             <div class="flex justify-between">
                                 <span class="text-slate-400">
-                                    {{ isCodPayment ? 'Tagihan COD (3,33% Produk):' : isTransferPayment ? 'Tagihan COD (Transfer 0%):' : 'Biaya Pembayaran:' }}
+                                    {{ isCodPayment ? 'Tagihan COD 3,33% Produk:' : isTransferPayment ? 'Tagihan COD Transfer 0%:' : 'Biaya Pembayaran:' }}
                                 </span>
                                 <span :class="isTransferPayment ? 'text-emerald-300 font-semibold' : 'text-slate-300'">
-                                    {{ isTransferPayment ? 'Rp 0 (Gratis)' : `- ${formatCurrency(codFee)}` }}
+                                    {{ isTransferPayment ? 'Rp 0 • Gratis' : `- ${formatCurrency(codFee)}` }}
                                 </span>
                             </div>
                             <div class="flex justify-between">
@@ -348,10 +406,10 @@ function submit() {
 
                         <button
                             type="submit"
-                            :disabled="form.processing"
+                            :disabled="form.processing || !canInputOrder"
                             class="w-full bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 text-white font-bold py-3 rounded-xl shadow-lg transition text-sm text-center"
                         >
-                            {{ form.processing ? 'Menyimpan Order...' : 'Simpan Transaksi Order' }}
+                            {{ form.processing ? 'Menyimpan Order...' : (!canInputOrder ? 'Akun Belum Terhubung Tim' : 'Simpan Transaksi Order') }}
                         </button>
                     </div>
                 </div>

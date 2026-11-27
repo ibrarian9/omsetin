@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import OrderInputModeTabs from '@/Components/OrderInputModeTabs.vue';
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
 import axios from 'axios';
 import {
     Sparkles, Zap, Settings2, RefreshCw, CheckCircle2, AlertTriangle,
-    Trash2, Save, ArrowLeft, Loader2, ClipboardPaste, Cpu, Server, KeyRound, X, ChevronDown, ChevronUp, HelpCircle
+    Trash2, Save, ArrowLeft, Loader2, ClipboardPaste, Cpu, Server, KeyRound, X, ChevronDown, ChevronUp, HelpCircle, Lock
 } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo } from '@/utils/performance';
 
@@ -55,6 +55,7 @@ const props = defineProps<{
     teams: any[];
     csUsers: any[];
     activeTeamId: string | number | null;
+    permissions?: any;
     aiConfig: {
         provider: string;
         base_url: string;
@@ -64,6 +65,14 @@ const props = defineProps<{
         curated_models: AiModelItem[];
     };
 }>();
+
+const page = usePage();
+const currentUserId = computed<number>(() => Number((page.props as any).auth?.user?.id || 0));
+const effectivePermissions = computed(() => props.permissions || (page.props as any).auth?.permissions || {});
+const lockAdvToSelf = computed(() => Boolean(effectivePermissions.value?.lock_advertiser_to_self));
+const lockCsToSelf = computed(() => Boolean(effectivePermissions.value?.lock_cs_to_self));
+const canInputOrder = computed(() => effectivePermissions.value?.can_input_order !== false);
+const canManageAiSettings = computed(() => Boolean(effectivePermissions.value?.can_manage_ai_settings));
 
 const SAMPLE_CHAT_TEXT = `INPUT KE ID AZIZ
 
@@ -95,7 +104,9 @@ const initialTeamId = props.activeTeamId && props.activeTeamId !== 'all'
     : (props.teams[0]?.id || '');
 
 const selectedTeamId = ref<number | string>(initialTeamId);
-const defaultCsUserId = ref<number | string>(props.csUsers[0]?.id || '');
+const defaultCsUserId = ref<number | string>(
+    lockCsToSelf.value ? currentUserId.value : (props.csUsers[0]?.id || '')
+);
 const rawText = ref('');
 
 // 9Router & Antigravity IDE Config state
@@ -156,7 +167,11 @@ const selectedTeamMembers = computed(() => {
 
 const headerCsUsers = computed(() => {
     const filtered = selectedTeamMembers.value.filter((m: any) => m.pivot?.is_cs || m.pivot?.team_role === 'cs');
-    return filtered.length > 0 ? filtered : props.csUsers;
+    const resolved = filtered.length > 0 ? filtered : props.csUsers;
+    if (lockCsToSelf.value) {
+        return resolved.filter((m: any) => Number(m.id) === currentUserId.value);
+    }
+    return resolved;
 });
 
 function getTeamMembers(teamId: number | string) {
@@ -165,14 +180,22 @@ function getTeamMembers(teamId: number | string) {
 }
 
 function getAdvertisersForRow(teamId: number | string) {
-    return getTeamMembers(teamId).filter(
+    const list = getTeamMembers(teamId).filter(
         (m: any) => m.pivot?.is_advertiser || ['advertiser', 'leader'].includes(m.pivot?.team_role)
     );
+    if (lockAdvToSelf.value) {
+        return list.filter((m: any) => Number(m.id) === currentUserId.value);
+    }
+    return list;
 }
 
 function getCsForRow(teamId: number | string) {
     const filtered = getTeamMembers(teamId).filter((m: any) => m.pivot?.is_cs || m.pivot?.team_role === 'cs');
-    return filtered.length > 0 ? filtered : props.csUsers;
+    const resolved = filtered.length > 0 ? filtered : props.csUsers;
+    if (lockCsToSelf.value) {
+        return resolved.filter((m: any) => Number(m.id) === currentUserId.value);
+    }
+    return resolved;
 }
 
 function getBundle(bundleId: number | string) {
@@ -330,7 +353,8 @@ async function runParse(mode: 'ai' | 'local') {
         drafts.value = (data.orders || []).map((item: any) => ({
             ...item,
             team_id: item.team_id || selectedTeamId.value,
-            cs_user_id: item.cs_user_id || defaultCsUserId.value || '',
+            advertiser_user_id: lockAdvToSelf.value ? currentUserId.value : (item.advertiser_user_id || ''),
+            cs_user_id: lockCsToSelf.value ? currentUserId.value : (item.cs_user_id || defaultCsUserId.value || ''),
             shipping_cost: Number(item.shipping_cost || 0),
             promo_other_cost: Number(item.promo_other_cost || 0),
             customer_age: item.customer_age ? Number(item.customer_age) : null,
@@ -411,7 +435,7 @@ function saveDraftOrders() {
 </script>
 
 <template>
-    <Head title="Input Order (Paste Chat WA & AI)" />
+    <Head title="Input Order • Paste Chat WA &amp; AI" />
 
     <AuthenticatedLayout>
         <template #header>
@@ -483,6 +507,7 @@ function saveDraftOrders() {
                             <span>{{ fetchingModels ? 'Memuat...' : 'Muat Model' }}</span>
                         </button>
                         <button
+                            v-if="canManageAiSettings"
                             type="button"
                             @click="showSettings = !showSettings"
                             class="px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition flex items-center gap-1 cursor-pointer"
@@ -604,7 +629,7 @@ function saveDraftOrders() {
                             <span>Langkah 1: Tempel Chat Closing WhatsApp</span>
                         </h3>
                         <p class="text-[11px] text-slate-500 mt-0.5">
-                            Bisa 1 order atau beberapa sekaligus (pisahkan dengan baris kosong / <code>INPUT KE ID ...</code>). Untuk AI disarankan 15–25 order per proses.
+                            Bisa 1 order atau beberapa sekaligus. Untuk mode AI disarankan 15–25 order per proses.
                         </p>
                     </div>
 
@@ -612,10 +637,14 @@ function saveDraftOrders() {
                         <select v-model="selectedTeamId" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 font-medium">
                             <option v-for="t in teams" :key="t.id" :value="t.id">Tim: {{ t.name }}</option>
                         </select>
-                        <select v-model="defaultCsUserId" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 font-medium">
-                            <option value="">CS Default: Otomatis</option>
+                        <select
+                            v-model="defaultCsUserId"
+                            :disabled="lockCsToSelf"
+                            class="text-xs rounded-xl border-slate-300 py-1.5 px-3 font-medium disabled:bg-slate-100 disabled:text-slate-700"
+                        >
+                            <option v-if="!lockCsToSelf" value="">CS Default: Otomatis</option>
                             <option v-for="cs in headerCsUsers" :key="cs.id" :value="cs.id">
-                                CS: {{ cs.name }} ({{ cs.cs_code || 'CS' }})
+                                CS: {{ cs.name }} &bull; {{ cs.cs_code || 'CS' }}
                             </option>
                         </select>
                         <button
@@ -637,7 +666,7 @@ function saveDraftOrders() {
 
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div class="text-[11px] text-slate-500">
-                        <strong>Tips:</strong> Format WA rapi pakai <strong>Ekstrak Otomatis</strong> (instan &amp; gratis). Chat bebas/acak pakai <strong>Analisa AI</strong>.
+                        <strong>Tips:</strong> Format WA rapi pakai <strong>Ekstrak Otomatis</strong> agar instan &amp; gratis. Chat bebas/acak pakai <strong>Analisa AI</strong>.
                     </div>
 
                     <div class="flex items-center gap-2">
@@ -648,7 +677,7 @@ function saveDraftOrders() {
                             class="px-4 py-2 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
                             <Zap class="w-3.5 h-3.5" />
-                            <span>Ekstrak Otomatis (Cepat)</span>
+                            <span>Ekstrak Otomatis</span>
                         </button>
 
                         <button
@@ -661,6 +690,18 @@ function saveDraftOrders() {
                             <Sparkles v-else class="w-4 h-4" />
                             <span>{{ parsing ? 'Sedang Menganalisa...' : 'Analisa dengan AI' }}</span>
                         </button>
+                    </div>
+                </div>
+
+                <!-- Inline Loading Indicator During Extract/AI Parsing -->
+                <div
+                    v-if="parsing"
+                    class="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 flex items-center gap-3 text-xs"
+                >
+                    <Loader2 class="w-5 h-5 text-indigo-600 animate-spin shrink-0" />
+                    <div>
+                        <div class="font-bold text-indigo-950">Sedang memproses dan membaca data order...</div>
+                        <div class="text-[11px] text-indigo-700">Mohon tunggu sebentar, hasil ekstrak akan langsung tampil di bawah.</div>
                     </div>
                 </div>
             </div>
@@ -752,23 +793,32 @@ function saveDraftOrders() {
                             <div>
                                 <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">
                                     Advertiser
-                                    <span v-if="row.advertiser_hint" class="text-indigo-600 font-normal">({{ row.advertiser_hint }})</span>
+                                    <span v-if="lockAdvToSelf" class="text-indigo-600 font-bold">(Akun Anda)</span>
+                                    <span v-else-if="row.advertiser_hint" class="text-indigo-600 font-normal">({{ row.advertiser_hint }})</span>
                                 </label>
-                                <select v-model="row.advertiser_user_id" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2">
-                                    <option value="">Umum / Default Tim</option>
+                                <select
+                                    v-model="row.advertiser_user_id"
+                                    :disabled="lockAdvToSelf"
+                                    class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2 disabled:bg-slate-100 disabled:text-slate-700"
+                                >
+                                    <option v-if="!lockAdvToSelf" value="">Umum / Default Tim</option>
                                     <option v-for="adv in getAdvertisersForRow(row.team_id)" :key="adv.id" :value="adv.id">
-                                        {{ adv.name }} ({{ adv.pivot?.team_role === 'leader' ? 'Ketua Tim' : (adv.pivot?.is_junior_dealer ? 'JD' : 'Modal Tim') }})
+                                        {{ adv.name }} • {{ adv.pivot?.team_role === 'leader' ? 'Dealer' : (adv.pivot?.is_junior_dealer ? 'JD' : 'Modal Tim') }}
                                     </option>
                                 </select>
                             </div>
                             <div>
-                                <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">CS Closing *</label>
+                                <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                                    CS Closing *
+                                    <span v-if="lockCsToSelf" class="text-indigo-600 font-bold">(Akun Anda)</span>
+                                </label>
                                 <select
                                     v-model="row.cs_user_id"
-                                    class="w-full text-xs rounded-lg py-1.5 px-2"
+                                    :disabled="lockCsToSelf"
+                                    class="w-full text-xs rounded-lg py-1.5 px-2 disabled:bg-slate-100 disabled:text-slate-700"
                                     :class="!row.cs_user_id ? 'border-amber-400 bg-amber-50' : 'border-slate-300'"
                                 >
-                                    <option value="" disabled>Pilih CS...</option>
+                                    <option v-if="!lockCsToSelf" value="" disabled>Pilih CS...</option>
                                     <option v-for="cs in getCsForRow(row.team_id)" :key="cs.id" :value="cs.id">
                                         {{ cs.name }} ({{ cs.cs_code || 'CS' }})
                                     </option>
@@ -864,11 +914,11 @@ function saveDraftOrders() {
                             <div>
                                 <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tipe Closing *</label>
                                 <select v-model="row.closing_type" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2">
-                                    <option value="O">O (Order Baru)</option>
-                                    <option value="F">F (Follow Up)</option>
-                                    <option value="R">R (Repeat Order)</option>
-                                    <option value="F_DB">F (DB) - FU Database</option>
-                                    <option value="R_DB">R (DB) - Repeat Database</option>
+                                    <option value="O">O — Order Baru</option>
+                                    <option value="F">F — Follow Up</option>
+                                    <option value="R">R — Repeat Order</option>
+                                    <option value="F_DB">F-DB — FU Database</option>
+                                    <option value="R_DB">R-DB — Repeat Database</option>
                                 </select>
                             </div>
                             <div>
@@ -876,7 +926,7 @@ function saveDraftOrders() {
                                 <input type="text" v-model="row.lead_source_code" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2 font-mono" />
                             </div>
                             <div>
-                                <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Usia (Thn)</label>
+                                <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Usia • Thn</label>
                                 <input type="number" v-model.number="row.customer_age" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2" />
                             </div>
                             <div>
@@ -919,7 +969,7 @@ function saveDraftOrders() {
                             <span class="font-bold text-slate-900 font-mono">{{ formatCurrency(summary.totalRevenue) }}</span>
                         </div>
                         <div class="bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
-                            <span class="text-slate-400 mr-1.5">Total Tagihan COD (3,33%):</span>
+                            <span class="text-slate-400 mr-1.5">Total Tagihan COD 3,33%:</span>
                             <span class="font-bold text-amber-700 font-mono">{{ formatCurrency(summary.totalCodFee) }}</span>
                         </div>
                         <div class="bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
@@ -931,7 +981,7 @@ function saveDraftOrders() {
                     <button
                         type="button"
                         @click="saveDraftOrders"
-                        :disabled="submitting || drafts.length === 0"
+                        :disabled="submitting || drafts.length === 0 || !canInputOrder"
                         class="px-6 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow transition flex items-center gap-2 cursor-pointer self-end sm:self-auto"
                     >
                         <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" />

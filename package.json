@@ -27,6 +27,7 @@
     "dependencies": {
         "axios": "^1.21.1",
         "chart.js": "^4.6.2",
+        "firebase": "^13.4.0",
         "lucide-vue-next": "^1.0.0"
     }
 }

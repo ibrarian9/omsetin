@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\Team;
 use App\Models\TeamUser;
 use App\Models\User;
+use App\Services\ActivityLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,12 +30,27 @@ class TeamController extends Controller
                 abort(403, 'Akses terbatas untuk melihat seluruh tim.');
             }
             session(['active_team_id' => 'all']);
+
+            app(ActivityLogger::class)->log('team', 'team_switched', "{$user->name} mengubah konteks tim ke Semua Tim (Konsolidasi)", [
+                'team_id' => null,
+                'user' => $user,
+                'subject_label' => 'Semua Tim',
+                'request' => $request,
+            ]);
         } else {
             $team = Team::findOrFail($targetTeamId);
             if (!$user->canAccessAllTeams() && !$user->teams()->where('teams.id', $team->id)->exists()) {
                 abort(403, 'Anda bukan anggota tim ini.');
             }
             session(['active_team_id' => (string) $team->id]);
+
+            app(ActivityLogger::class)->log('team', 'team_switched', "{$user->name} berpindah ke konteks tim {$team->name}", [
+                'team_id' => $team->id,
+                'user' => $user,
+                'subject' => $team,
+                'subject_label' => "{$team->name} • {$team->code}",
+                'request' => $request,
+            ]);
         }
 
         return back();
@@ -42,22 +58,29 @@ class TeamController extends Controller
 
     public function index(Request $request): Response
     {
-        $teams = Team::with(['leader', 'activeMembers'])
-            ->withCount('orders')
-            ->get();
+        $user = $request->user();
+        $teamsQuery = Team::with(['leader', 'activeMembers'])->withCount('orders');
+        if (!$user->canAccessAllTeams()) {
+            $teamsQuery->whereIn('id', $user->activeTeamIds() ?: [-1]);
+        }
 
         return Inertia::render('Teams/Index', [
-            'teams' => $teams,
+            'teams' => $teamsQuery->get(),
         ]);
     }
 
     public function show(Request $request, Team $team): Response
     {
-        $team->load(['leader', 'activeMembers']);
         $authUser = $request->user();
+        if (!$authUser->canAccessAllTeams() && !in_array((int) $team->id, $authUser->activeTeamIds(), true)) {
+            abort(403, 'Anda tidak memiliki akses melihat detail tim ini.');
+        }
+
+        $team->load(['leader', 'activeMembers']);
         $canManageMembers = $authUser->isOwner()
             || $authUser->isAccounting()
-            || (int) $team->leader_user_id === (int) $authUser->id;
+            || (int) $team->leader_user_id === (int) $authUser->id
+            || $authUser->isTeamLeader((int) $team->id);
 
         return Inertia::render('Teams/Show', [
             'team' => $team,
@@ -77,7 +100,7 @@ class TeamController extends Controller
             || (int) $team->leader_user_id === (int) $authUser->id;
 
         if (!$canManage) {
-            abort(403, 'Hanya Owner, Akuntansi, atau Ketua Tim yang dapat mengubah status JD anggota.');
+            abort(403, 'Hanya Owner, Akuntansi, atau Dealer yang dapat mengubah status JD anggota.');
         }
 
         $validated = $request->validate([
@@ -91,7 +114,7 @@ class TeamController extends Controller
 
         if ($membership->team_role === 'leader' || (int) $team->leader_user_id === (int) $user->id) {
             throw ValidationException::withMessages([
-                'is_junior_dealer' => 'Ketua Tim menggunakan Entry Dealer dan tidak dapat diubah menjadi JD pencairan.',
+                'is_junior_dealer' => 'Dealer menggunakan Entry Dealer dan tidak dapat diubah menjadi JD pencairan.',
             ]);
         }
 
@@ -102,6 +125,7 @@ class TeamController extends Controller
         }
 
         $isJd = (bool) $validated['is_junior_dealer'];
+        $beforeIsJd = (bool) $membership->is_junior_dealer;
 
         DB::transaction(function () use ($membership, $team, $user, $isJd, $authUser) {
             $membership->update(['is_junior_dealer' => $isJd]);
@@ -133,6 +157,22 @@ class TeamController extends Controller
         });
 
         $label = $isJd ? 'Junior Dealer / JD (Bisa Cairkan Profit)' : 'Advertiser Biasa (Modal Tim - Tanpa Pencairan)';
+
+        app(ActivityLogger::class)->log(
+            'team',
+            'jd_status_toggled',
+            "{$authUser->name} mengubah status {$user->name} menjadi {$label}",
+            [
+                'team_id' => $team->id,
+                'user' => $authUser,
+                'subject' => $user,
+                'subject_label' => "{$user->name} • {$team->code}",
+                'before' => ['is_junior_dealer' => $beforeIsJd],
+                'after' => ['is_junior_dealer' => $isJd],
+                'request' => $request,
+            ]
+        );
+
         return back()->with('success', "Status {$user->name} berhasil diubah menjadi {$label}.");
     }
 }

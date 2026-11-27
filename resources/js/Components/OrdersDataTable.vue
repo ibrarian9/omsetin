@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Link, router } from '@inertiajs/vue3';
-import { ExternalLink, CheckCircle2 } from 'lucide-vue-next';
+import { Link, router, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
+import { ExternalLink, CheckCircle2, Pencil, Trash2 } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox } from '@/utils/number';
 
@@ -9,16 +10,29 @@ const props = withDefaults(defineProps<{
     paymentMethods: any[];
     showDate?: boolean;
     emptyText?: string;
+    canManage?: boolean;
 }>(), {
     showDate: false,
     emptyText: 'Belum ada data order pada filter ini.',
+    canManage: false,
 });
+
+const emit = defineEmits<{
+    (e: 'edit', order: any): void;
+    (e: 'delete', order: any): void;
+}>();
+
+const page = usePage();
+const isManager = computed(() =>
+    Boolean(props.canManage || (page.props as any).auth?.permissions?.can_manage_all_data)
+);
 
 function formatCurrency(val: number): string {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val || 0);
 }
 
 function updateOrderStatus(orderId: number, e: Event) {
+    if (!isManager.value) return;
     const target = e.target as HTMLSelectElement;
     router.patch(route('orders.update-status', orderId), {
         shipping_status: target.value,
@@ -29,6 +43,7 @@ function updateOrderStatus(orderId: number, e: Event) {
 }
 
 function updateOrderPaymentMethod(orderId: number, e: Event) {
+    if (!isManager.value) return;
     const target = e.target as HTMLSelectElement;
     router.patch(route('orders.update-payment-method', orderId), {
         payment_method_id: Number(target.value),
@@ -39,6 +54,7 @@ function updateOrderPaymentMethod(orderId: number, e: Event) {
 }
 
 function toggleChecklist(orderId: number, field: 'crm_order' | 'crm_repeat' | 'crm_fu' | 'crm_fu_db', currentValue: boolean) {
+    if (!isManager.value) return;
     router.patch(route('orders.update-checklist', orderId), {
         field,
         value: !currentValue,
@@ -48,18 +64,29 @@ function toggleChecklist(orderId: number, field: 'crm_order' | 'crm_repeat' | 'c
     });
 }
 
+function shippingStatusLabel(status: string): string {
+    switch (status) {
+        case 'terkirim': return 'Terkirim';
+        case 'dalam_proses': return 'Dalam Proses';
+        case 'proses_cair': return 'Proses Cair';
+        case 'return': return 'Return';
+        case 'bermasalah': return 'Bermasalah';
+        default: return status;
+    }
+}
+
 function disbursementBadge(order: any) {
     if (order.advertiser_is_jd && order.advertiser_user_id) {
         if (order.jd_payout_status === 'sudah_tf') {
             return { label: 'Sudah Dicairkan', cls: 'bg-emerald-600 text-white shadow-2xs' };
         }
         if (order.shipping_status === 'terkirim') {
-            return { label: 'Siap Cair (JD)', cls: 'bg-teal-50 text-teal-800 ring-1 ring-inset ring-teal-500/30' };
+            return { label: 'Siap Cair • JD', cls: 'bg-teal-50 text-teal-800 ring-1 ring-inset ring-teal-500/30' };
         }
         if (order.shipping_status === 'return') {
-            return { label: 'Return (Tdk Cair)', cls: 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-500/20' };
+            return { label: 'Return • Tdk Cair', cls: 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-500/20' };
         }
-        return { label: 'Belum Sampai (JD)', cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-300' };
+        return { label: 'Belum Sampai • JD', cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-300' };
     }
 
     if (String(order.payment_method?.code || '').toUpperCase() === 'COD' && order.reconciliation_status === 'matched') {
@@ -68,7 +95,7 @@ function disbursementBadge(order: any) {
     if (String(order.payment_method?.code || '').toUpperCase() === 'COD' && order.reconciliation_status === 'discrepancy') {
         return { label: 'COD Selisih', cls: 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-500/20' };
     }
-    return { label: 'Non-JD (Tdk Cair)', cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200' };
+    return { label: 'Non-JD • Tdk Cair', cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200' };
 }
 </script>
 
@@ -84,6 +111,7 @@ function disbursementBadge(order: any) {
                     <th class="px-4 py-3.5 text-right">Gross Profit</th>
                     <th class="px-4 py-3.5">Status &amp; Pencairan</th>
                     <th class="px-4 py-3.5 text-center">Checklist CRM</th>
+                    <th v-if="isManager" class="px-4 py-3.5 text-center">Aksi</th>
                 </tr>
             </thead>
             <tbody>
@@ -143,6 +171,7 @@ function disbursementBadge(order: any) {
                                 {{ order.courier?.code }}
                             </span>
                             <select
+                                v-if="isManager"
                                 :value="order.payment_method_id"
                                 @change="updateOrderPaymentMethod(order.id, $event)"
                                 title="Ubah Metode Bayar (COD 3,33% / Transfer Rp 0)"
@@ -157,6 +186,17 @@ function disbursementBadge(order: any) {
                                     {{ pm.code }}
                                 </option>
                             </select>
+                            <span
+                                v-else
+                                class="inline-flex items-center text-[11px] uppercase font-bold rounded-lg py-0.5 px-2 ring-1 ring-inset"
+                                :class="String(order.payment_method?.code || '').toUpperCase() === 'COD'
+                                    ? 'bg-amber-50 text-amber-800 ring-amber-600/30'
+                                    : String(order.payment_method?.code || '').toUpperCase() === 'TRANSFER'
+                                        ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/30'
+                                        : 'bg-indigo-50 text-indigo-700 ring-indigo-200/80'"
+                            >
+                                {{ order.payment_method?.code }}
+                            </span>
                         </div>
                         <div class="text-xs text-slate-500 font-medium mt-1.5">
                             Qty: <strong class="text-slate-800">{{ formatBox(order.total_box) }} Box</strong>
@@ -173,7 +213,7 @@ function disbursementBadge(order: any) {
                                 class="ml-1 px-1.5 py-0 rounded text-[10px] font-bold"
                                 :class="order.cogs_tier === 'entry_dealer' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-50 text-indigo-700'"
                             >
-                                {{ order.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer (JD)' }}
+                                {{ order.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer' }}
                             </span>
                         </div>
                         <div class="text-[11px] text-slate-500 font-sans mt-0.5">
@@ -195,6 +235,7 @@ function disbursementBadge(order: any) {
                     <!-- 6. Status Pengiriman + Pencairan Dana -->
                     <td class="px-4 py-3.5 align-top whitespace-nowrap">
                         <select
+                            v-if="isManager"
                             :value="order.shipping_status"
                             @change="updateOrderStatus(order.id, $event)"
                             class="w-full min-w-[130px] text-xs rounded-xl py-1.5 pl-2.5 pr-7 font-bold transition-all shadow-2xs cursor-pointer ring-1 ring-inset"
@@ -212,6 +253,19 @@ function disbursementBadge(order: any) {
                             <option value="return">Return</option>
                             <option value="bermasalah">Bermasalah</option>
                         </select>
+                        <span
+                            v-else
+                            class="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold ring-1 ring-inset"
+                            :class="{
+                                'bg-emerald-50 text-emerald-800 ring-emerald-600/30': order.shipping_status === 'terkirim',
+                                'bg-amber-50 text-amber-800 ring-amber-600/30': order.shipping_status === 'dalam_proses',
+                                'bg-sky-50 text-sky-800 ring-sky-600/30': order.shipping_status === 'proses_cair',
+                                'bg-rose-50 text-rose-800 ring-rose-600/30': order.shipping_status === 'return',
+                                'bg-orange-50 text-orange-800 ring-orange-600/30': order.shipping_status === 'bermasalah',
+                            }"
+                        >
+                            {{ shippingStatusLabel(order.shipping_status) }}
+                        </span>
 
                         <div class="mt-1.5 flex flex-col items-start gap-0.5">
                             <span
@@ -239,11 +293,11 @@ function disbursementBadge(order: any) {
 
                     <!-- 7. Checklist CRM -->
                     <td class="px-4 py-3.5 text-center whitespace-nowrap align-top">
-                        <div class="inline-flex items-center gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/90">
+                        <div v-if="isManager" class="inline-flex items-center gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/90">
                             <button
                                 @click="toggleChecklist(order.id, 'crm_order', !!order.checklist?.crm_order_at)"
                                 type="button"
-                                title="O (Order)"
+                                title="O — Order"
                                 class="px-2 py-1 text-[11px] rounded-lg font-extrabold transition cursor-pointer"
                                 :class="order.checklist?.crm_order_at ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'"
                             >
@@ -252,7 +306,7 @@ function disbursementBadge(order: any) {
                             <button
                                 @click="toggleChecklist(order.id, 'crm_repeat', !!order.checklist?.crm_repeat_at)"
                                 type="button"
-                                title="R (Repeat)"
+                                title="R — Repeat"
                                 class="px-2 py-1 text-[11px] rounded-lg font-extrabold transition cursor-pointer"
                                 :class="order.checklist?.crm_repeat_at ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'"
                             >
@@ -261,7 +315,7 @@ function disbursementBadge(order: any) {
                             <button
                                 @click="toggleChecklist(order.id, 'crm_fu', !!order.checklist?.crm_fu_at)"
                                 type="button"
-                                title="F (Follow up)"
+                                title="F — Follow up"
                                 class="px-2 py-1 text-[11px] rounded-lg font-extrabold transition cursor-pointer"
                                 :class="order.checklist?.crm_fu_at ? 'bg-amber-500 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'"
                             >
@@ -270,17 +324,57 @@ function disbursementBadge(order: any) {
                             <button
                                 @click="toggleChecklist(order.id, 'crm_fu_db', !!order.checklist?.crm_fu_db_at)"
                                 type="button"
-                                title="F (DB) - Follow up Database"
+                                title="F DB — Follow up Database"
                                 class="px-2 py-1 text-[11px] rounded-lg font-extrabold transition cursor-pointer"
                                 :class="order.checklist?.crm_fu_db_at ? 'bg-purple-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'"
                             >
-                                F(DB)
+                                F-DB
+                            </button>
+                        </div>
+                        <div v-else class="inline-flex items-center gap-1 bg-slate-100/70 p-1 rounded-xl border border-slate-200/70">
+                            <span
+                                class="px-2 py-1 text-[11px] rounded-lg font-extrabold"
+                                :class="order.checklist?.crm_order_at ? 'bg-blue-600 text-white' : 'text-slate-400'"
+                            >O</span>
+                            <span
+                                class="px-2 py-1 text-[11px] rounded-lg font-extrabold"
+                                :class="order.checklist?.crm_repeat_at ? 'bg-emerald-600 text-white' : 'text-slate-400'"
+                            >R</span>
+                            <span
+                                class="px-2 py-1 text-[11px] rounded-lg font-extrabold"
+                                :class="order.checklist?.crm_fu_at ? 'bg-amber-500 text-white' : 'text-slate-400'"
+                            >F</span>
+                            <span
+                                class="px-2 py-1 text-[11px] rounded-lg font-extrabold"
+                                :class="order.checklist?.crm_fu_db_at ? 'bg-purple-600 text-white' : 'text-slate-400'"
+                            >F-DB</span>
+                        </div>
+                    </td>
+
+                    <!-- 8. Edit / Delete Actions (Finance Tim, Ketua Tim, Accounting, Owner) -->
+                    <td v-if="isManager" class="px-4 py-3.5 text-center whitespace-nowrap align-top">
+                        <div class="inline-flex items-center gap-1">
+                            <button
+                                type="button"
+                                @click="emit('edit', order)"
+                                title="Ubah Detail Order"
+                                class="p-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
+                            >
+                                <Pencil class="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                                type="button"
+                                @click="emit('delete', order)"
+                                title="Hapus Order"
+                                class="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 transition cursor-pointer"
+                            >
+                                <Trash2 class="w-3.5 h-3.5" />
                             </button>
                         </div>
                     </td>
                 </tr>
                 <tr v-if="!orders || orders.length === 0">
-                    <td colspan="7" class="text-center py-12 text-slate-400">
+                    <td :colspan="isManager ? 8 : 7" class="text-center py-12 text-slate-400">
                         {{ emptyText }}
                     </td>
                 </tr>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
-import { Link } from '@inertiajs/vue3';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { Link, router } from '@inertiajs/vue3';
 import TeamSwitcher from '@/Components/TeamSwitcher.vue';
 import {
     LayoutGrid,
@@ -20,16 +20,59 @@ import {
     LogOut,
     BookOpen,
     HelpCircle,
+    Loader2,
+    UserCog,
+    ShieldCheck,
+    KeyRound,
+    ChevronDown,
+    User as UserIcon,
+    History,
 } from 'lucide-vue-next';
 
 const isSidebarOpen = ref(true);
 const isMobileMenuOpen = ref(false);
+const isUserMenuOpen = ref(false);
+const userMenuRef = ref<HTMLElement | null>(null);
+const isPageLoading = ref(false);
+
+let removeStartListener: (() => void) | null = null;
+let removeFinishListener: (() => void) | null = null;
+
+function handleDocumentClick(event: MouseEvent) {
+    if (isUserMenuOpen.value && userMenuRef.value && !userMenuRef.value.contains(event.target as Node)) {
+        isUserMenuOpen.value = false;
+    }
+}
+
+function formatGlobalRole(role?: string, isTeamFinance?: boolean, roleSummary?: string): string {
+    if (role === 'owner') return 'Owner';
+    if (role === 'accounting') return 'Akuntansi Pusat';
+    if (roleSummary) return roleSummary;
+    if (isTeamFinance) return 'Finance Tim';
+    return 'Anggota Tim';
+}
 
 onMounted(() => {
     const savedState = localStorage.getItem('sidebar_expanded');
     if (savedState !== null) {
         isSidebarOpen.value = savedState === 'true';
     }
+
+    document.addEventListener('click', handleDocumentClick);
+
+    removeStartListener = router.on('start', () => {
+        isPageLoading.value = true;
+        isUserMenuOpen.value = false;
+    });
+    removeFinishListener = router.on('finish', () => {
+        isPageLoading.value = false;
+    });
+});
+
+onBeforeUnmount(() => {
+    document.removeEventListener('click', handleDocumentClick);
+    removeStartListener?.();
+    removeFinishListener?.();
 });
 
 function toggleSidebar() {
@@ -62,7 +105,7 @@ const navGroups = [
             {
                 label: 'Input Order',
                 routeName: 'orders.ai-import',
-                title: 'Input Order (AI, Batch Tabel, Satuan)',
+                title: 'Input Order: Paste Chat, Batch & Satuan',
                 active: () =>
                     route().current('orders.ai-import*') ||
                     route().current('orders.batch-create') ||
@@ -75,9 +118,9 @@ const navGroups = [
         label: 'Iklan & Keuangan',
         items: [
             {
-                label: 'Budget Iklan',
+                label: 'Spend Iklan',
                 routeName: 'ads.daily-analysis',
-                title: 'Budget Iklan Harian & Batch',
+                title: 'Spend Iklan Harian & Batch',
                 active: () => route().current('ads.*'),
                 icon: PieChart,
             },
@@ -128,17 +171,31 @@ const navGroups = [
                 active: () => route().current('products.*'),
                 icon: Package,
             },
+            {
+                label: 'Log Aktivitas',
+                routeName: 'activity-logs.index',
+                title: 'Log Aktivitas Input, Login & Perubahan Data per Tim',
+                active: () => route().current('activity-logs.*'),
+                icon: History,
+            },
         ],
     },
     {
-        label: 'Bantuan',
+        label: 'Bantuan & Akun',
         items: [
             {
                 label: 'Tutorial & FAQ',
                 routeName: 'guide.tutorial',
-                title: 'Panduan Pemula, Cara Input Order & Tanya Jawab (FAQ)',
+                title: 'Panduan Pemula, Cara Input Order & FAQ',
                 active: () => route().current('guide.tutorial'),
                 icon: BookOpen,
+            },
+            {
+                label: 'Profil & Keamanan',
+                routeName: 'profile.edit',
+                title: 'Informasi Profil, Password, Google & Sesi Login',
+                active: () => route().current('profile.*'),
+                icon: UserCog,
             },
         ],
     },
@@ -219,36 +276,43 @@ const navGroups = [
                 </div>
             </nav>
 
-            <!-- Sidebar Footer: User Profile -->
+            <!-- Sidebar Footer: User Profile & Quick Actions -->
             <div class="p-3 border-t border-slate-800 bg-slate-950/60">
-                <div class="flex items-center gap-3 overflow-hidden" :class="{ 'justify-center': !isSidebarOpen }">
-                    <img
-                        v-if="$page.props.auth.user.avatar"
-                        :src="$page.props.auth.user.avatar"
-                        :alt="$page.props.auth.user.name"
-                        referrerpolicy="no-referrer"
-                        class="h-9 w-9 shrink-0 rounded-full object-cover border border-slate-700"
-                    />
-                    <div
-                        v-else
-                        class="h-9 w-9 shrink-0 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-xs text-white"
-                    >
-                        {{ $page.props.auth.user.name.charAt(0) }}
-                    </div>
-                    <div v-if="isSidebarOpen" class="flex-1 min-w-0">
-                        <div class="text-xs font-bold text-white truncate">{{ $page.props.auth.user.name }}</div>
-                        <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-slate-800 text-indigo-300 ring-1 ring-inset ring-indigo-500/30 mt-0.5">
-                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                            <span>{{ $page.props.auth.user.global_role }}</span>
-                        </div>
-                    </div>
+                <div class="flex items-center gap-2.5 overflow-hidden" :class="{ 'flex-col justify-center gap-2': !isSidebarOpen }">
                     <Link
-                        v-if="isSidebarOpen"
+                        :href="route('profile.edit')"
+                        @click="isMobileMenuOpen = false"
+                        class="flex items-center gap-3 min-w-0 flex-1 rounded-xl p-1 -m-1 hover:bg-slate-800/70 transition"
+                        :class="{ 'justify-center flex-none': !isSidebarOpen }"
+                        title="Buka Profil & Keamanan"
+                    >
+                        <img
+                            v-if="$page.props.auth.user.avatar"
+                            :src="$page.props.auth.user.avatar"
+                            :alt="$page.props.auth.user.name"
+                            referrerpolicy="no-referrer"
+                            class="h-9 w-9 shrink-0 rounded-full object-cover border border-slate-700"
+                        />
+                        <div
+                            v-else
+                            class="h-9 w-9 shrink-0 rounded-full bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center font-bold text-xs text-indigo-200"
+                        >
+                            {{ $page.props.auth.user.name.charAt(0).toUpperCase() }}
+                        </div>
+                        <div v-if="isSidebarOpen" class="flex-1 min-w-0">
+                            <div class="text-xs font-bold text-white truncate">{{ $page.props.auth.user.name }}</div>
+                            <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-slate-800 text-indigo-300 ring-1 ring-inset ring-indigo-500/30 mt-0.5">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                                <span>{{ formatGlobalRole($page.props.auth.user.global_role, $page.props.auth.is_team_finance, $page.props.auth.permissions?.role_summary) }}</span>
+                            </div>
+                        </div>
+                    </Link>
+                    <Link
                         :href="route('logout')"
                         method="post"
                         as="button"
-                        class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition cursor-pointer"
-                        title="Keluar"
+                        class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition cursor-pointer shrink-0"
+                        title="Keluar Akun"
                     >
                         <LogOut class="h-4 w-4" />
                     </Link>
@@ -286,8 +350,8 @@ const navGroups = [
                     </div>
                 </div>
 
-                <!-- Subtle Help Shortcut (mencegah tombol Input Order dobel di header) -->
-                <div class="flex items-center">
+                <!-- Top Navbar Right: Help Shortcut & User Account Menu -->
+                <div class="flex items-center gap-2.5">
                     <Link
                         :href="route('guide.tutorial')"
                         class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition"
@@ -299,6 +363,120 @@ const navGroups = [
                         <HelpCircle class="h-4 w-4 shrink-0" />
                         <span class="hidden sm:inline">Tutorial &amp; FAQ</span>
                     </Link>
+
+                    <!-- User Account Dropdown Menu -->
+                    <div ref="userMenuRef" class="relative">
+                        <button
+                            type="button"
+                            @click.stop="isUserMenuOpen = !isUserMenuOpen"
+                            class="inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl border transition cursor-pointer"
+                            :class="isUserMenuOpen || route().current('profile.*')
+                                ? 'bg-indigo-50 border-indigo-300 text-indigo-900 shadow-2xs'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'"
+                        >
+                            <img
+                                v-if="$page.props.auth.user.avatar"
+                                :src="$page.props.auth.user.avatar"
+                                :alt="$page.props.auth.user.name"
+                                referrerpolicy="no-referrer"
+                                class="h-7 w-7 rounded-lg object-cover border border-slate-200 shrink-0"
+                            />
+                            <div
+                                v-else
+                                class="h-7 w-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-xs font-extrabold shrink-0"
+                            >
+                                {{ $page.props.auth.user.name.charAt(0).toUpperCase() }}
+                            </div>
+                            <div class="hidden md:flex flex-col items-start text-left max-w-[140px]">
+                                <span class="text-xs font-bold leading-tight truncate w-full">{{ $page.props.auth.user.name }}</span>
+                                <span class="text-[10px] font-medium text-slate-500 leading-tight">{{ formatGlobalRole($page.props.auth.user.global_role, $page.props.auth.is_team_finance, $page.props.auth.permissions?.role_summary) }}</span>
+                            </div>
+                            <ChevronDown class="w-3.5 h-3.5 text-slate-400 transition-transform" :class="{ 'rotate-180': isUserMenuOpen }" />
+                        </button>
+
+                        <Transition
+                            enter-active-class="transition ease-out duration-150"
+                            enter-from-class="opacity-0 scale-95 -translate-y-1"
+                            enter-to-class="opacity-100 scale-100 translate-y-0"
+                            leave-active-class="transition ease-in duration-100"
+                            leave-from-class="opacity-100 scale-100"
+                            leave-to-class="opacity-0 scale-95"
+                        >
+                            <div
+                                v-if="isUserMenuOpen"
+                                class="absolute right-0 mt-2 w-72 rounded-2xl bg-white border border-slate-200 shadow-xl ring-1 ring-slate-900/5 overflow-hidden z-50"
+                            >
+                                <div class="px-4 py-3.5 bg-slate-50/90 border-b border-slate-200">
+                                    <div class="flex items-center gap-3">
+                                        <img
+                                            v-if="$page.props.auth.user.avatar"
+                                            :src="$page.props.auth.user.avatar"
+                                            :alt="$page.props.auth.user.name"
+                                            referrerpolicy="no-referrer"
+                                            class="h-10 w-10 rounded-xl object-cover border border-slate-200 shrink-0"
+                                        />
+                                        <div
+                                            v-else
+                                            class="h-10 w-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-sm font-black shrink-0"
+                                        >
+                                            {{ $page.props.auth.user.name.charAt(0).toUpperCase() }}
+                                        </div>
+                                        <div class="min-w-0 flex-1">
+                                            <div class="text-xs font-extrabold text-slate-900 truncate">{{ $page.props.auth.user.name }}</div>
+                                            <div class="text-[11px] text-slate-500 truncate">{{ $page.props.auth.user.email }}</div>
+                                            <div class="mt-1 flex flex-wrap items-center gap-1">
+                                                <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                                                    {{ formatGlobalRole($page.props.auth.user.global_role, $page.props.auth.is_team_finance, $page.props.auth.permissions?.role_summary) }}
+                                                </span>
+                                                <span v-if="$page.props.auth.user.google_id" class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                                    Google Terhubung
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="p-1.5 space-y-0.5 text-xs">
+                                    <Link
+                                        :href="route('profile.edit')"
+                                        @click="isUserMenuOpen = false"
+                                        class="flex items-center gap-2.5 px-3 py-2 rounded-xl font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition"
+                                    >
+                                        <UserIcon class="w-4 h-4 text-slate-400" />
+                                        <span>Informasi Profil &amp; Tim</span>
+                                    </Link>
+                                    <Link
+                                        :href="route('profile.edit') + '#keamanan'"
+                                        @click="isUserMenuOpen = false"
+                                        class="flex items-center gap-2.5 px-3 py-2 rounded-xl font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition"
+                                    >
+                                        <KeyRound class="w-4 h-4 text-slate-400" />
+                                        <span>Keamanan &amp; Password</span>
+                                    </Link>
+                                    <Link
+                                        :href="route('profile.edit') + '#koneksi'"
+                                        @click="isUserMenuOpen = false"
+                                        class="flex items-center gap-2.5 px-3 py-2 rounded-xl font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition"
+                                    >
+                                        <ShieldCheck class="w-4 h-4 text-slate-400" />
+                                        <span>Akun Google &amp; Sesi Aktif</span>
+                                    </Link>
+                                </div>
+
+                                <div class="p-1.5 border-t border-slate-100">
+                                    <Link
+                                        :href="route('logout')"
+                                        method="post"
+                                        as="button"
+                                        class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                    >
+                                        <LogOut class="w-4 h-4" />
+                                        <span>Keluar Akun</span>
+                                    </Link>
+                                </div>
+                            </div>
+                        </Transition>
+                    </div>
                 </div>
             </header>
 
@@ -308,7 +486,37 @@ const navGroups = [
             </div>
 
             <!-- Page Body -->
-            <main class="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 max-w-full">
+            <main class="relative flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 max-w-full">
+                <!-- Global Inertia Loading Bar & Overlay -->
+                <div
+                    v-if="isPageLoading"
+                    class="fixed inset-x-0 top-0 z-50 h-1 bg-indigo-100 overflow-hidden pointer-events-none"
+                >
+                    <div class="h-full w-1/3 bg-indigo-600 animate-pulse rounded-r-full"></div>
+                </div>
+
+                <div
+                    v-if="isPageLoading"
+                    class="fixed inset-0 z-40 bg-slate-900/10 backdrop-blur-[1px] flex items-start justify-center pt-28 pointer-events-none"
+                >
+                    <div class="bg-white/95 border border-indigo-200/80 shadow-xl rounded-2xl px-5 py-3.5 flex items-center gap-3">
+                        <Loader2 class="w-5 h-5 text-indigo-600 animate-spin shrink-0" />
+                        <div>
+                            <div class="text-xs font-extrabold text-slate-900">Memuat data...</div>
+                            <div class="text-[11px] text-slate-500">Sedang mengambil data terbaru dari server</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div
+                    v-if="$page.props.auth.permissions && !$page.props.auth.permissions.has_active_team"
+                    class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-3"
+                >
+                    <span>
+                        <strong>Akun Anda belum tergabung ke tim aktif.</strong> Silakan hubungi Owner atau Dealer / Ketua Tim untuk dimasukkan ke tim sebelum menginput order atau memantau data.
+                    </span>
+                </div>
+
                 <slot />
             </main>
         </div>

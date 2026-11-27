@@ -15,8 +15,8 @@ class OrderFinancialCalculator
 
     /**
      * Resolve billing tagihan (COGS) tier based on role and capital ownership in team:
-     * - Ketua Tim (leader) / tanpa advertiser -> Harga Entry Dealer (Modal Tim)
-     * - Advertiser Biasa (is_junior_dealer = false) -> Harga Entry Dealer (masih memakai modal Dealer/Ketua Tim)
+     * - Dealer (leader) / tanpa advertiser -> Harga Entry Dealer (Modal Tim)
+     * - Advertiser Biasa (is_junior_dealer = false) -> Harga Entry Dealer (masih memakai modal Dealer)
      * - Junior Dealer / JD (is_junior_dealer = true, non-leader) -> Harga Junior Dealer (modal sendiri)
      */
     public function resolveBundleCogs(ProductBundle $bundle, ?Team $team = null, ?int $advertiserUserId = null): array
@@ -60,8 +60,8 @@ class OrderFinancialCalculator
         $juniorPrice = (float) ($bundle->junior_dealer_cogs > 0 ? $bundle->junior_dealer_cogs : $bundle->cogs_price);
 
         $tierLabel = $isJuniorDealer
-            ? 'Junior Dealer (Modal Sendiri)'
-            : ($isLeader ? 'Entry Dealer (Ketua Tim)' : 'Entry Dealer (Adv Modal Tim)');
+            ? 'Junior Dealer • Modal Sendiri'
+            : ($isLeader ? 'Entry Dealer • Dealer' : 'Entry Dealer • Adv Modal Tim');
 
         return [
             'tier' => $isJuniorDealer ? 'junior_dealer' : 'entry_dealer',

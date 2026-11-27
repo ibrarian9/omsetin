@@ -153,7 +153,7 @@ function initCharts() {
                 labels: props.chartData.advNames,
                 datasets: [
                     {
-                        label: 'Omset Penjualan (Rp)',
+                        label: 'Omset Penjualan • Rp',
                         data: props.chartData.revenue,
                         backgroundColor: 'rgba(79, 70, 229, 0.8)',
                         borderColor: '#4338ca',
@@ -162,7 +162,7 @@ function initCharts() {
                         maxBarThickness: 28,
                     },
                     {
-                        label: 'Spend Iklan + PPN (Rp)',
+                        label: 'Spend Iklan + PPN • Rp',
                         data: props.chartData.adSpend,
                         backgroundColor: 'rgba(245, 158, 11, 0.85)',
                         borderColor: '#d97706',
@@ -171,7 +171,7 @@ function initCharts() {
                         maxBarThickness: 28,
                     },
                     {
-                        label: 'Net Untung Bersih (Rp)',
+                        label: 'Net Untung Bersih • Rp',
                         data: props.chartData.netProfit,
                         backgroundColor: 'rgba(16, 185, 129, 0.85)',
                         borderColor: '#059669',
@@ -216,7 +216,7 @@ function initCharts() {
                         order: 2,
                     },
                     {
-                        label: 'Closing Order (Paket)',
+                        label: 'Closing Order • Paket',
                         data: props.chartData.orders,
                         backgroundColor: 'rgba(139, 92, 246, 0.82)',
                         borderColor: '#7c3aed',
@@ -227,7 +227,7 @@ function initCharts() {
                         order: 1,
                     },
                     {
-                        label: 'ROAS (x)',
+                        label: 'ROAS',
                         data: props.chartData.roas,
                         type: 'line',
                         borderColor: '#10b981',
@@ -301,10 +301,10 @@ watch(() => props.chartData, () => {
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Komparasi Tim &amp; Seluruh Advertiser (Termasuk Ketua Tim)
+                        Komparasi Tim &amp; Seluruh Advertiser
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Peringkat performa Tim Aziz beserta seluruh pengiklan berdasarkan Omset, Spend Iklan, ROAS, dan Profit Bersih
+                        Peringkat performa Tim Abdul Aziz beserta seluruh pengiklan berdasarkan Omset, Spend Iklan, ROAS, dan Profit Bersih
                     </p>
                 </div>
 
@@ -362,7 +362,7 @@ watch(() => props.chartData, () => {
 
                 <div class="om-kpi-card border-t-amber-500">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Spend (+PPN)</span>
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Spend + PPN</span>
                         <div class="p-2 rounded-xl bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200/70">
                             <Megaphone class="w-4 h-4" />
                         </div>
@@ -418,7 +418,7 @@ watch(() => props.chartData, () => {
                                 Komparasi Omset, Spend Iklan &amp; Net Profit
                             </h3>
                         </div>
-                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Termasuk Ketua Tim</span>
+                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Termasuk Dealer</span>
                     </div>
                     <div class="h-80 w-full">
                         <canvas ref="financialChartCanvas"></canvas>
@@ -452,7 +452,7 @@ watch(() => props.chartData, () => {
                         </div>
                         <div>
                             <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                                Peringkat Komparasi Advertiser (Termasuk Ketua Tim)
+                                Peringkat Komparasi Advertiser &amp; Dealer
                             </h3>
                             <p class="text-[11px] text-slate-500 mt-0.5">Menampilkan {{ advFrom }}-{{ advTo }} dari {{ advertisers?.length || 0 }} pengiklan; klik Detail untuk rincian performa &amp; CS penangan</p>
                         </div>
@@ -496,7 +496,7 @@ watch(() => props.chartData, () => {
                                                 class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold uppercase"
                                             >
                                                 <Crown class="w-2.5 h-2.5" />
-                                                <span>Ketua Tim</span>
+                                                <span>Dealer</span>
                                             </span>
                                         </div>
                                         <div class="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
@@ -553,7 +553,7 @@ watch(() => props.chartData, () => {
                                         <div class="text-[11px] text-slate-500 font-mono mt-0.5">GP: {{ formatCurrency(adv.gross_profit) }}</div>
                                     </div>
                                     <div class="om-card-tile">
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Spend (+PPN)</div>
+                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Spend + PPN</div>
                                         <div class="text-xs font-extrabold font-mono text-amber-700 mt-1">{{ formatCurrency(adv.ad_spend) }}</div>
                                         <div class="text-[11px] text-slate-500 font-mono mt-0.5">CPL: {{ formatCurrency(adv.cpl) }}</div>
                                     </div>
@@ -602,7 +602,7 @@ watch(() => props.chartData, () => {
                             <tr>
                                 <th class="px-4 py-3.5">Rank &amp; Pengiklan</th>
                                 <th class="px-4 py-3.5">Order &amp; Chat</th>
-                                <th class="px-4 py-3.5 text-right">Omset &amp; Spend (+PPN)</th>
+                                <th class="px-4 py-3.5 text-right">Omset &amp; Spend + PPN</th>
                                 <th class="px-4 py-3.5 text-center">ROAS &amp; Retur</th>
                                 <th class="px-4 py-3.5 text-right">Gross Profit</th>
                                 <th class="px-4 py-3.5 text-right">Net Untung/Buntung</th>
@@ -627,7 +627,7 @@ watch(() => props.chartData, () => {
                                                     class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold uppercase"
                                                 >
                                                     <Crown class="w-2.5 h-2.5" />
-                                                    <span>Ketua Tim</span>
+                                                    <span>Dealer</span>
                                                 </span>
                                             </div>
                                             <div class="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
@@ -765,7 +765,7 @@ watch(() => props.chartData, () => {
                                     </span>
                                     <div class="min-w-0">
                                         <div class="font-extrabold text-sm text-slate-900 truncate">{{ team.team_name }}</div>
-                                        <div class="text-xs text-slate-500 truncate">Leader: {{ team.leader_name }} ({{ team.team_code }})</div>
+                                        <div class="text-xs text-slate-500 truncate">Dealer: {{ team.leader_name }} • {{ team.team_code }}</div>
                                     </div>
                                 </div>
 
@@ -830,7 +830,7 @@ watch(() => props.chartData, () => {
                     <table class="om-table">
                         <thead>
                             <tr>
-                                <th class="px-4 py-3.5">Tim &amp; Ketua Tim</th>
+                                <th class="px-4 py-3.5">Tim &amp; Dealer</th>
                                 <th class="px-4 py-3.5 text-center">Order &amp; Box</th>
                                 <th class="px-4 py-3.5 text-right">Omset</th>
                                 <th class="px-4 py-3.5 text-right">Spend Iklan</th>
@@ -849,7 +849,7 @@ watch(() => props.chartData, () => {
                                         </span>
                                         <div>
                                             <div class="font-bold text-slate-900">{{ team.team_name }}</div>
-                                            <div class="text-xs text-slate-500">Leader: {{ team.leader_name }} ({{ team.team_code }})</div>
+                                            <div class="text-xs text-slate-500">Dealer: {{ team.leader_name }} • {{ team.team_code }}</div>
                                         </div>
                                     </div>
                                 </td>
@@ -933,7 +933,7 @@ watch(() => props.chartData, () => {
                                     class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/30 text-[10px] font-extrabold uppercase"
                                 >
                                     <Crown class="w-3 h-3" />
-                                    <span>Ketua Tim</span>
+                                    <span>Dealer</span>
                                 </span>
                                 <span
                                     v-else
@@ -1241,7 +1241,7 @@ watch(() => props.chartData, () => {
                                 </span>
                                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/30 text-[10px] font-extrabold">
                                     <Crown class="w-3 h-3" />
-                                    <span>Leader: {{ selectedTeamDetail.leader_name }}</span>
+                                    <span>Dealer: {{ selectedTeamDetail.leader_name }}</span>
                                 </span>
                             </div>
                             <p class="text-xs text-slate-300 mt-1.5">

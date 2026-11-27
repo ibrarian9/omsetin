@@ -44,7 +44,7 @@ class Team extends Model
     {
         return $this->belongsToMany(User::class, 'team_user')
             ->withPivot([
-                'id', 'team_role', 'is_advertiser', 'is_junior_dealer', 'is_cs',
+                'id', 'team_role', 'is_advertiser', 'is_junior_dealer', 'is_cs', 'is_finance',
                 'daily_order_target', 'daily_box_target',
                 'handling_mode', 'joined_at', 'left_at', 'is_active'
             ])
@@ -84,6 +84,11 @@ class Team extends Model
     public function expenses(): HasMany
     {
         return $this->hasMany(OperationalExpense::class);
+    }
+
+    public function activityLogs(): HasMany
+    {
+        return $this->hasMany(ActivityLog::class);
     }
 }
 

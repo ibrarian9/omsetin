@@ -29,11 +29,22 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        $user = $request->user();
+        $activeTeamId = $user?->currentTeamId();
+
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $request->user(),
-                'has_password' => filled($request->user()?->password),
+                'user' => $user,
+                'has_password' => filled($user?->password),
+                'is_team_finance' => $user?->isTeamFinance($activeTeamId) ?? false,
+                'is_team_leader' => $user?->isTeamLeader($activeTeamId) ?? false,
+                'permissions' => $user ? $user->teamPermissionProfile($activeTeamId) : null,
+            ],
+            'flash' => [
+                'success' => fn () => $request->session()->get('success'),
+                'error' => fn () => $request->session()->get('error'),
+                'status' => fn () => $request->session()->get('status'),
             ],
         ];
     }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, router } from '@inertiajs/vue3';
-import { ref, onMounted, watch } from 'vue';
+import { Head, router, usePage } from '@inertiajs/vue3';
+import { ref, computed, onMounted, watch } from 'vue';
 import Chart from 'chart.js/auto';
 import { CheckCircle2, AlertTriangle, Clock, Wallet, PieChart, Truck } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
@@ -45,7 +45,15 @@ const props = defineProps<{
         end_date?: string;
         per_page?: number;
     };
+    permissions?: {
+        can_reconcile_cod?: boolean;
+    };
 }>();
+
+const page = usePage();
+const canReconcile = computed(() =>
+    Boolean(props.permissions?.can_reconcile_cod ?? (page.props as any).auth?.permissions?.can_reconcile_cod)
+);
 
 const selectedOrderIds = ref<number[]>([]);
 const filterStatus = ref(props.filters.status || 'unreconciled');
@@ -112,7 +120,7 @@ function initCharts() {
         statusChart = new Chart(statusChartCanvas.value, {
             type: 'doughnut',
             data: {
-                labels: ['Sudah Cair (Matched)', 'Belum Cair (Tertahan)', 'Ada Selisih (Discrepancy)'],
+                labels: ['Sudah Cair', 'Belum Cair', 'Ada Selisih'],
                 datasets: [
                     {
                         data: [
@@ -150,7 +158,7 @@ function initCharts() {
                 labels: props.stats.courierBreakdown.map(c => c.code),
                 datasets: [
                     {
-                        label: 'Ekspektasi Cair (Rp)',
+                        label: 'Ekspektasi Cair Rp',
                         data: props.stats.courierBreakdown.map(c => c.total_amount),
                         backgroundColor: 'rgba(79, 70, 229, 0.82)',
                         borderColor: '#4f46e5',
@@ -198,7 +206,7 @@ watch(() => props.stats, () => {
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Rekonsiliasi Pencairan Dana COD (Akuntansi - Fokus Tim Aziz)
+                        Rekonsiliasi Pencairan Dana COD
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
                         Pencocokan dana cair dari kurir vs ekspektasi sistem, piutang COD tertahan, dan penyesuaian selisih
@@ -247,7 +255,7 @@ watch(() => props.stats, () => {
 
                 <div class="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Belum Cair (Tertahan)</span>
+                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Belum Cair • Tertahan</span>
                         <div class="p-2 rounded-xl bg-amber-50 text-amber-600">
                             <Clock class="w-4 h-4" />
                         </div>
@@ -262,7 +270,7 @@ watch(() => props.stats, () => {
 
                 <div class="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Ada Selisih (Koreksi)</span>
+                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Ada Selisih • Koreksi</span>
                         <div class="p-2 rounded-xl bg-rose-50 text-rose-600">
                             <AlertTriangle class="w-4 h-4" />
                         </div>
@@ -318,9 +326,9 @@ watch(() => props.stats, () => {
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="text-xs font-semibold text-slate-500">Filter Status:</span>
                     <select v-model="filterStatus" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
-                        <option value="unreconciled">Belum Rekonsiliasi (Unreconciled)</option>
-                        <option value="matched">Cocok (Matched)</option>
-                        <option value="discrepancy">Ada Selisih (Discrepancy)</option>
+                        <option value="unreconciled">Belum Rekonsiliasi • Unreconciled</option>
+                        <option value="matched">Cocok • Matched</option>
+                        <option value="discrepancy">Ada Selisih • Discrepancy</option>
                         <option value="all">Semua</option>
                     </select>
                     <MetaDateRangePicker
@@ -333,7 +341,7 @@ watch(() => props.stats, () => {
                     />
                 </div>
 
-                <div class="flex items-center gap-2" v-if="selectedOrderIds.length > 0">
+                <div class="flex items-center gap-2" v-if="canReconcile && selectedOrderIds.length > 0">
                     <span class="text-xs text-slate-500 font-semibold">{{ selectedOrderIds.length }} order dipilih:</span>
                     <button
                         @click="batchReconcile('matched')"
@@ -368,7 +376,7 @@ watch(() => props.stats, () => {
                     <table class="om-table">
                         <thead>
                             <tr>
-                                <th class="px-4 py-3.5 w-10 text-center">
+                                <th v-if="canReconcile" class="px-4 py-3.5 w-10 text-center">
                                     <input type="checkbox" @change="selectAll" class="rounded border-slate-300 text-indigo-600" />
                                 </th>
                                 <th class="px-4 py-3.5">No Order &amp; Resi</th>
@@ -385,7 +393,7 @@ watch(() => props.stats, () => {
                                 v-for="order in orders.data"
                                 :key="order.id"
                             >
-                                <td class="px-4 py-3.5 text-center">
+                                <td v-if="canReconcile" class="px-4 py-3.5 text-center">
                                     <input type="checkbox" :value="order.id" v-model="selectedOrderIds" class="rounded border-slate-300 text-indigo-600" />
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
@@ -451,7 +459,7 @@ watch(() => props.stats, () => {
                                 </td>
                             </tr>
                             <tr v-if="!orders.data || orders.data.length === 0">
-                                <td colspan="8" class="text-center py-12 text-slate-400">
+                                <td :colspan="canReconcile ? 8 : 7" class="text-center py-12 text-slate-400">
                                     Tidak ada tagihan COD untuk filter ini.
                                 </td>
                             </tr>

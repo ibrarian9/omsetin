@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, useForm, router } from '@inertiajs/vue3';
+import { Head, useForm, router, usePage } from '@inertiajs/vue3';
 import { ref, computed, onMounted, watch } from 'vue';
 import Chart from 'chart.js/auto';
 import { 
     Plus, Layers, Calendar, CheckCircle2, Clock, Trash2, X, Loader2, 
     Wallet, DollarSign, TrendingUp, MessageSquare, AlertCircle, BarChart3, Users,
-    Eye, Package, ShoppingBag, Percent, ChevronDown, ChevronRight
+    Eye, Package, ShoppingBag, Percent, ChevronDown, ChevronRight, Lock
 } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox } from '@/utils/number';
@@ -60,7 +60,36 @@ const props = defineProps<{
         team_id: any;
         advertiser_id?: any;
     };
+    permissions?: {
+        can_manage_all_data?: boolean;
+        can_input_ads?: boolean;
+        can_edit_ads?: boolean;
+        can_delete_ads?: boolean;
+        can_verify_ads?: boolean;
+        lock_advertiser_to_self?: boolean;
+        role_summary?: string;
+    };
 }>();
+
+const page = usePage();
+const currentUserId = computed<number>(() => Number((page.props as any).auth?.user?.id || 0));
+const effectivePermissions = computed(() => props.permissions || (page.props as any).auth?.permissions || {});
+const canInputAds = computed(() => Boolean(effectivePermissions.value?.can_input_ads));
+const canEditAds = computed(() => Boolean(effectivePermissions.value?.can_edit_ads));
+const canDeleteAds = computed(() => Boolean(effectivePermissions.value?.can_delete_ads));
+const canVerifyAds = computed(() => Boolean(effectivePermissions.value?.can_verify_ads));
+const lockAdvToSelf = computed(() => Boolean(effectivePermissions.value?.lock_advertiser_to_self));
+
+const selectableAdvertisers = computed(() => {
+    const list = props.advertisers || [];
+    if (lockAdvToSelf.value) {
+        const selfItem = list.filter((a: any) => Number(a.id) === currentUserId.value);
+        if (selfItem.length > 0) return selfItem;
+        const authUser = (page.props as any).auth?.user;
+        return authUser ? [{ id: authUser.id, name: authUser.name }] : [];
+    }
+    return list;
+});
 
 const trendChartCanvas = ref<HTMLCanvasElement | null>(null);
 let trendChart: Chart | null = null;
@@ -184,13 +213,21 @@ function getSnapshot(date: any) {
     return props.snapshots[dateStr] || props.snapshots[date] || null;
 }
 
+function resolveDefaultAdvertiserId(): any {
+    if (lockAdvToSelf.value && currentUserId.value) {
+        return currentUserId.value;
+    }
+    return selectedAdvertiserId.value || selectableAdvertisers.value[0]?.id || '';
+}
+
 function openBatchModal() {
+    if (!canInputAds.value) return;
     const defaultTeam = selectedTeamId.value || props.teams[0]?.id;
-    const defaultAdv = selectedAdvertiserId.value || props.advertisers?.[0]?.id || null;
+    const defaultAdv = resolveDefaultAdvertiserId() || null;
     const defaultPlatform = props.platforms[0]?.id || null;
     const today = new Date();
 
-    if (batchRows.value.length === 0) {
+    if (batchRows.value.length === 0 || lockAdvToSelf.value) {
         batchRows.value = [];
         for (let i = 0; i < 3; i++) {
             const d = new Date(today);
@@ -211,7 +248,7 @@ function openBatchModal() {
 
 function addBatchRow() {
     const defaultTeam = selectedTeamId.value || props.teams[0]?.id;
-    const defaultAdv = selectedAdvertiserId.value || props.advertisers?.[0]?.id || null;
+    const defaultAdv = resolveDefaultAdvertiserId() || null;
     const defaultPlatform = props.platforms[0]?.id || null;
     const lastDate = batchRows.value.length > 0 
         ? new Date(batchRows.value[batchRows.value.length - 1].metric_date)
@@ -235,7 +272,7 @@ function removeBatchRow(index: number) {
 
 function generateLastDays(days: number) {
     const defaultTeam = selectedTeamId.value || props.teams[0]?.id;
-    const defaultAdv = selectedAdvertiserId.value || props.advertisers?.[0]?.id || null;
+    const defaultAdv = resolveDefaultAdvertiserId() || null;
     const defaultPlatform = props.platforms[0]?.id || null;
     batchRows.value = [];
     const today = new Date();
@@ -320,6 +357,7 @@ function applyFilter() {
 
 function openCreateModal(dateStr?: string, metric?: any) {
     if (metric) {
+        if (!canEditAds.value) return;
         form.team_id = metric.team_id;
         form.advertiser_user_id = metric.advertiser_user_id || '';
         form.metric_date = typeof metric.metric_date === 'string' ? metric.metric_date.split('T')[0] : metric.metric_date;
@@ -328,14 +366,24 @@ function openCreateModal(dateStr?: string, metric?: any) {
         form.tax_percent = metric.tax_percent ?? 1;
         form.total_chats = metric.total_chats;
     } else {
+        if (!canInputAds.value) return;
         form.reset();
         form.team_id = selectedTeamId.value || props.teams[0]?.id;
-        const defaultAdv = selectedAdvertiserId.value || props.advertisers?.[0]?.id || '';
-        form.advertiser_user_id = defaultAdv;
+        form.advertiser_user_id = resolveDefaultAdvertiserId();
         form.tax_percent = 1;
         form.metric_date = dateStr || new Date().toISOString().split('T')[0];
     }
     showModal.value = true;
+}
+
+function deleteMetric(metric: any) {
+    if (!canDeleteAds.value) return;
+    const advLabel = metric.advertiser?.name || metric.team?.name || 'Umum Tim';
+    if (!confirm(`Hapus data spend iklan tanggal ${formatDate(metric.metric_date)} (${advLabel})?`)) return;
+
+    router.delete(route('ads.daily-analysis.destroy', metric.id), {
+        preserveScroll: true,
+    });
 }
 
 function submitMetric() {
@@ -361,8 +409,8 @@ function openDetailModal(item: any, mode: 'daily' | 'advertiser') {
         };
     } else {
         const tierText = item.cogs_tier === 'junior_dealer'
-            ? 'Junior Dealer (Modal Sendiri)'
-            : (item.team_role === 'leader' ? 'Entry Dealer (Ketua Tim)' : 'Entry Dealer (Adv Modal Tim)');
+            ? 'Junior Dealer • Modal Sendiri'
+            : (item.team_role === 'leader' ? 'Entry Dealer • Dealer' : 'Entry Dealer • Adv Modal Tim');
         detailPayload.value = {
             mode: 'advertiser',
             title: item.name,
@@ -380,6 +428,7 @@ function openDetailModal(item: any, mode: 'daily' | 'advertiser') {
 }
 
 function toggleVerify(metricId: number) {
+    if (!canVerifyAds.value) return;
     router.patch(route('ads.daily-analysis.verify', metricId), {}, {
         preserveScroll: true,
     });
@@ -397,7 +446,7 @@ function initCharts() {
                 labels: props.chartData.labels,
                 datasets: [
                     {
-                        label: 'Spend Iklan (+PPN)',
+                        label: 'Spend Iklan + PPN',
                         data: props.chartData.spend,
                         backgroundColor: 'rgba(79, 70, 229, 0.72)',
                         borderColor: '#4338ca',
@@ -473,35 +522,39 @@ watch(() => props.chartData, () => {
 </script>
 
 <template>
-    <Head title="Budget Iklan Harian & Analisa Chat" />
+    <Head title="Spend Iklan Harian & Analisa Chat" />
 
     <AuthenticatedLayout>
         <template #header>
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Input Budget Iklan Harian & Analisa Chat (Fokus Tim Aziz)
+                        Input Spend Iklan Harian &amp; Analisa Chat
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Input budget iklan harian per advertiser (PPN default 1%), penjualan, untung &amp; margin produk
+                        Input spend iklan harian per advertiser dengan PPN default 1%, penjualan, untung &amp; margin produk
                     </p>
                 </div>
 
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2" v-if="canInputAds">
                     <button
                         @click="openBatchModal()"
-                        class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow transition flex items-center gap-1.5"
+                        class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
                     >
                         <Layers class="w-4 h-4 shrink-0" />
                         <span>Input Batch Iklan</span>
                     </button>
                     <button
                         @click="openCreateModal()"
-                        class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow transition flex items-center gap-1.5"
+                        class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
                     >
                         <Plus class="w-4 h-4 shrink-0" />
                         <span>Input Metrik Iklan</span>
                     </button>
+                </div>
+                <div v-else class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-600 font-semibold">
+                    <Lock class="w-3.5 h-3.5 text-slate-500" />
+                    <span>Mode Lihat • Khusus Advertiser / Finance / Ketua Tim</span>
                 </div>
             </div>
         </template>
@@ -520,9 +573,9 @@ watch(() => props.chartData, () => {
                 <div>
                     <label class="block text-[10px] uppercase font-bold text-slate-400 mb-0.5">Advertiser</label>
                     <select v-model="selectedAdvertiserId" @change="applyFilter" class="text-xs rounded-lg border-slate-300 py-1.5 px-3">
-                        <option value="">Semua Advertiser ({{ advertisers?.length || 0 }})</option>
+                        <option value="">Semua Advertiser &bull; {{ advertisers?.length || 0 }}</option>
                         <option v-for="adv in (advertisers || [])" :key="adv.id" :value="adv.id">
-                            {{ adv.name }} ({{ adv.team_role === 'leader' ? 'Ketua Tim • Entry Dealer' : (adv.is_junior_dealer ? 'JD Modal Sendiri • Junior Dealer' : 'Adv Modal Tim • Entry Dealer') }})
+                            {{ adv.name }} — {{ adv.team_role === 'leader' ? 'Dealer • Entry Dealer' : (adv.is_junior_dealer ? 'JD Modal Sendiri • Junior Dealer' : 'Adv Modal Tim • Entry Dealer') }}
                         </option>
                     </select>
                 </div>
@@ -552,7 +605,7 @@ watch(() => props.chartData, () => {
                 <!-- Card 1: Total Budget Harian (Sebelum PPN) -->
                 <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Budget Harian</span>
+                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Spend Harian</span>
                         <div class="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
                             <Wallet class="w-4 h-4" />
                         </div>
@@ -570,7 +623,7 @@ watch(() => props.chartData, () => {
                 <!-- Card 2: Total Iklan (+PPN) -->
                 <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Iklan (+PPN)</span>
+                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Iklan + PPN</span>
                         <div class="p-1.5 bg-violet-50 text-violet-600 rounded-lg">
                             <TrendingUp class="w-4 h-4" />
                         </div>
@@ -667,9 +720,9 @@ watch(() => props.chartData, () => {
                         </div>
                         <div>
                             <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                                Rekap Budget Harian, Penjualan &amp; Rincian CS per Advertiser (Tim Aziz)
+                                Rekap Spend Harian, Penjualan &amp; Rincian CS per Advertiser • Tim Aziz
                             </h3>
-                            <p class="text-[11px] text-slate-500 mt-0.5">Klik tombol panah di kolom CS untuk membuka rincian CS penangan (default tertutup; &gt; 2 CS menampilkan Expand More)</p>
+                            <p class="text-[11px] text-slate-500 mt-0.5">Klik tombol panah di kolom CS untuk membuka rincian CS penangan</p>
                         </div>
                     </div>
                 </div>
@@ -679,10 +732,10 @@ watch(() => props.chartData, () => {
                             <tr>
                                 <th class="px-3 py-3 w-10 text-center">CS</th>
                                 <th class="px-3 py-3">Advertiser &amp; Pola CS</th>
-                                <th class="px-3 py-3 text-right">Budget Harian</th>
-                                <th class="px-3 py-3 text-right">Total Iklan (+PPN)</th>
+                                <th class="px-3 py-3 text-right">Spend Harian</th>
+                                <th class="px-3 py-3 text-right">Total Iklan + PPN</th>
                                 <th class="px-3 py-3 text-center">Chat & CPL</th>
-                                <th class="px-3 py-3 text-right">Penjualan (Omset)</th>
+                                <th class="px-3 py-3 text-right">Penjualan • Omset</th>
                                 <th class="px-3 py-3 text-right">Margin Produk</th>
                                 <th class="px-3 py-3 text-right">Untung Bersih</th>
                                 <th class="px-3 py-3 text-center">ROAS</th>
@@ -895,7 +948,7 @@ watch(() => props.chartData, () => {
                 <div class="om-panel-header border-l-4 border-l-indigo-600">
                     <div>
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                            Log Harian Budget Iklan, Penjualan &amp; Margin Produk
+                            Log Harian Spend Iklan, Penjualan &amp; Margin Produk
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Tampil {{ pageSize }} data per halaman (opsi 20 / 50 / 100 tersedia di bagian bawah tabel)
@@ -908,7 +961,7 @@ watch(() => props.chartData, () => {
                             <tr>
                                 <th class="px-4 py-3.5">Tanggal</th>
                                 <th class="px-4 py-3.5">Advertiser</th>
-                                <th class="px-4 py-3.5 text-right">Budget &amp; Total Iklan (+PPN)</th>
+                                <th class="px-4 py-3.5 text-right">Spend &amp; Total Iklan + PPN</th>
                                 <th class="px-4 py-3.5 text-center">Chat &amp; CPL</th>
                                 <th class="px-4 py-3.5 text-right">Omset &amp; Margin Produk</th>
                                 <th class="px-4 py-3.5 text-right">Gross &amp; Net Profit</th>
@@ -929,7 +982,7 @@ watch(() => props.chartData, () => {
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ formatCurrency(m.total_spend_with_tax) }}</div>
                                     <div class="text-xs text-slate-500 font-sans mt-0.5">
-                                        Budget: {{ formatCurrency(m.spend_before_tax) }} (+PPN {{ Number(m.tax_percent) }}%)
+                                        Spend: {{ formatCurrency(m.spend_before_tax) }} • +PPN {{ Number(m.tax_percent) }}%
                                     </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
@@ -953,6 +1006,7 @@ watch(() => props.chartData, () => {
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <button
+                                        v-if="canVerifyAds"
                                         @click="toggleVerify(m.id)"
                                         :title="m.verified_by_accounting_at ? 'Terverifikasi Akuntansi (Klik untuk batalkan)' : 'Belum Diverifikasi (Klik untuk verifikasi)'"
                                         class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full transition ring-1 ring-inset shadow-2xs cursor-pointer"
@@ -962,6 +1016,15 @@ watch(() => props.chartData, () => {
                                         <Clock v-else class="w-3.5 h-3.5 text-slate-400 shrink-0" />
                                         <span>{{ m.verified_by_accounting_at ? 'Verified' : 'Unverified' }}</span>
                                     </button>
+                                    <span
+                                        v-else
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full ring-1 ring-inset"
+                                        :class="m.verified_by_accounting_at ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/30' : 'bg-slate-100 text-slate-500 ring-slate-200'"
+                                    >
+                                        <CheckCircle2 v-if="m.verified_by_accounting_at" class="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                        <Clock v-else class="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                        <span>{{ m.verified_by_accounting_at ? 'Verified' : 'Unverified' }}</span>
+                                    </span>
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="inline-flex items-center gap-1.5">
@@ -973,10 +1036,19 @@ watch(() => props.chartData, () => {
                                             <span>Detail</span>
                                         </button>
                                         <button
+                                            v-if="canEditAds"
                                             @click="openCreateModal(m.metric_date, m)"
                                             class="px-2.5 py-1.5 text-xs text-slate-600 hover:text-indigo-700 hover:bg-slate-100 rounded-xl font-semibold transition cursor-pointer"
                                         >
                                             Edit
+                                        </button>
+                                        <button
+                                            v-if="canDeleteAds"
+                                            @click="deleteMetric(m)"
+                                            title="Hapus Spend Iklan"
+                                            class="p-1.5 text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                                        >
+                                            <Trash2 class="w-3.5 h-3.5" />
                                         </button>
                                     </div>
                                 </td>
@@ -1073,7 +1145,7 @@ watch(() => props.chartData, () => {
                                 {{ formatCurrency(detailPayload.total_spend_with_tax) }}
                             </div>
                             <div class="text-[10px] text-violet-600 mt-0.5">
-                                Budget: {{ formatCurrency(detailPayload.spend_before_tax) }} • PPN: {{ formatCurrency(detailPayload.tax_amount) }}
+                                Spend: {{ formatCurrency(detailPayload.spend_before_tax) }} • PPN: {{ formatCurrency(detailPayload.tax_amount) }}
                             </div>
                             <div class="text-[10px] text-violet-600">
                                 {{ detailPayload.total_chats }} Chat • CPL {{ formatCurrency(detailPayload.cpl) }}
@@ -1259,10 +1331,17 @@ watch(() => props.chartData, () => {
                             </select>
                         </div>
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Advertiser *</label>
-                            <select v-model="form.advertiser_user_id" class="w-full text-xs rounded-lg border-slate-300 py-2">
-                                <option value="">Umum / Tim</option>
-                                <option v-for="adv in (advertisers || [])" :key="adv.id" :value="adv.id">{{ adv.name }}</option>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">
+                                Advertiser *
+                                <span v-if="lockAdvToSelf" class="text-[10px] text-indigo-600 font-bold ml-1">(Akun Anda)</span>
+                            </label>
+                            <select
+                                v-model="form.advertiser_user_id"
+                                :disabled="lockAdvToSelf"
+                                class="w-full text-xs rounded-lg border-slate-300 py-2 disabled:bg-slate-100 disabled:text-slate-700"
+                            >
+                                <option v-if="!lockAdvToSelf" value="">Umum / Tim</option>
+                                <option v-for="adv in selectableAdvertisers" :key="adv.id" :value="adv.id">{{ adv.name }}</option>
                             </select>
                         </div>
                         <div>
@@ -1273,11 +1352,11 @@ watch(() => props.chartData, () => {
 
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Budget Harian (Rp) *</label>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Spend Harian • Rp *</label>
                             <input type="number" v-model="form.spend_before_tax" min="0" class="w-full text-xs rounded-lg border-slate-300 py-2 font-mono" required />
                         </div>
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">PPN Iklan (%) *</label>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">PPN Iklan • % *</label>
                             <input type="number" step="0.01" min="0" v-model="form.tax_percent" class="w-full text-xs rounded-lg border-slate-300 py-2 font-mono" required />
                         </div>
                         <div>
@@ -1289,11 +1368,11 @@ watch(() => props.chartData, () => {
                     <!-- Live Calculation Preview -->
                     <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs space-y-1">
                         <div class="flex justify-between text-slate-600">
-                            <span>PPN Iklan ({{ form.tax_percent }}%):</span>
+                            <span>PPN Iklan • {{ form.tax_percent }}%:</span>
                             <span class="font-semibold">{{ formatCurrency(previewTax) }}</span>
                         </div>
                         <div class="flex justify-between text-slate-900 font-bold">
-                            <span>Total Budget Iklan (+PPN):</span>
+                            <span>Total Spend Iklan + PPN:</span>
                             <span>{{ formatCurrency(previewTotalSpend) }}</span>
                         </div>
                         <div class="flex justify-between text-slate-600">
@@ -1325,7 +1404,7 @@ watch(() => props.chartData, () => {
                                 <Layers class="w-3 h-3 text-emerald-600" />
                                 <span>Batch Mode</span>
                             </span>
-                            <h3 class="text-base font-bold text-slate-900">Input Batch Budget Iklan & Metrik Chat</h3>
+                            <h3 class="text-base font-bold text-slate-900">Input Batch Spend Iklan & Metrik Chat</h3>
                         </div>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Input cepat banyak tanggal sekaligus untuk analisa performa harian & sinkronisasi snapshot finansial
@@ -1372,7 +1451,7 @@ watch(() => props.chartData, () => {
                                 <th class="p-2 min-w-[140px]">Advertiser</th>
                                 <th class="p-2 min-w-[130px]">Tanggal</th>
                                 <th class="p-2 min-w-[120px]">Platform</th>
-                                <th class="p-2 min-w-[150px] text-right">Budget Harian (Rp)</th>
+                                <th class="p-2 min-w-[150px] text-right">Spend Harian • Rp</th>
                                 <th class="p-2 w-24 text-center">PPN (%)</th>
                                 <th class="p-2 min-w-[130px] text-right">Total (+PPN)</th>
                                 <th class="p-2 w-24 text-center">Chat Leads</th>
@@ -1384,9 +1463,13 @@ watch(() => props.chartData, () => {
                             <tr v-for="(row, idx) in batchRows" :key="idx" class="hover:bg-slate-50 transition">
                                 <td class="p-2 text-center text-slate-400 font-mono">{{ idx + 1 }}</td>
                                 <td class="p-2">
-                                    <select v-model="row.advertiser_user_id" class="w-full text-xs rounded-lg border-slate-300 py-1 px-2">
-                                        <option :value="null">Umum / Tim</option>
-                                        <option v-for="adv in (advertisers || [])" :key="adv.id" :value="adv.id">{{ adv.name }}</option>
+                                    <select
+                                        v-model="row.advertiser_user_id"
+                                        :disabled="lockAdvToSelf"
+                                        class="w-full text-xs rounded-lg border-slate-300 py-1 px-2 disabled:bg-slate-100 disabled:text-slate-700"
+                                    >
+                                        <option v-if="!lockAdvToSelf" :value="null">Umum / Tim</option>
+                                        <option v-for="adv in selectableAdvertisers" :key="adv.id" :value="adv.id">{{ adv.name }}</option>
                                     </select>
                                 </td>
                                 <td class="p-2">
@@ -1441,7 +1524,7 @@ watch(() => props.chartData, () => {
                             <span class="font-bold text-slate-800">{{ batchRows.length }} Hari</span>
                         </div>
                         <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm">
-                            <span class="text-slate-400 mr-1.5">Total Budget Harian:</span>
+                            <span class="text-slate-400 mr-1.5">Total Spend Harian:</span>
                             <span class="font-bold text-slate-800 font-mono">{{ formatCurrency(batchSummary.totalBeforeTax) }}</span>
                         </div>
                         <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm">

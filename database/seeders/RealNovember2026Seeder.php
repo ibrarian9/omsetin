@@ -55,9 +55,9 @@ class RealNovember2026Seeder extends Seeder
         $rebuildSnapshot = app(RebuildDailySnapshotAction::class);
 
         $team = Team::where('code', 'TIM-AZIZ')->with('activeMembers')->firstOrFail();
-        $azizLeader = User::where('email', 'aziz@example.com')->firstOrFail();
+        $azizLeader = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
 
-        $csByName = User::whereIn('email', ['viona@example.com', 'via@example.com', 'yolan@example.com', 'vira@example.com'])
+        $csByName = User::whereIn('email', ['cs-viona@gmail.com', 'cs-via@gmail.com', 'cs-yolan@gmail.com', 'cs-vira@gmail.com'])
             ->get()
             ->keyBy(fn (User $u) => mb_strtolower(trim($u->name)));
 

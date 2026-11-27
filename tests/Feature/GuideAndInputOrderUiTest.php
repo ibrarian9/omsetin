@@ -18,7 +18,7 @@ class GuideAndInputOrderUiTest extends TestCase
             \Database\Seeders\UserAndTeamSeeder::class,
         ]);
 
-        $user = User::where('email', 'viona@example.com')->firstOrFail();
+        $user = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
 
         $this->actingAs($user)
             ->get('/tutorial')

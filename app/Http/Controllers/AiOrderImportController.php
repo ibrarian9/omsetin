@@ -8,6 +8,7 @@ use App\Models\PaymentMethod;
 use App\Models\ProductBundle;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\ActivityLogger;
 use App\Services\NineRouterOrderParserService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,22 +21,23 @@ class AiOrderImportController extends Controller
         protected NineRouterOrderParserService $parser
     ) {}
 
-    public function index(): Response
+    public function index(Request $request): Response
     {
+        $user = $request->user();
+        $activeTeamId = $this->resolveScopedTeamId($request);
+
         $bundles = ProductBundle::where('is_active', true)->orderBy('id')->get();
         $couriers = Courier::where('is_active', true)->get();
         $paymentMethods = PaymentMethod::all();
-        $teams = Team::where('is_active', true)->with('activeMembers')->get();
-
-        $activeTeamId = session('active_team_id');
-        if (!$activeTeamId || $activeTeamId === 'all') {
-            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
-            $activeTeamId = $azizTeam ? (string) $azizTeam->id : null;
-        }
+        $teams = $user->canAccessAllTeams()
+            ? Team::where('is_active', true)->with('activeMembers')->get()
+            : Team::whereIn('id', $user->activeTeamIds())->where('is_active', true)->with('activeMembers')->get();
 
         $csQuery = User::where('global_role', 'member');
-        if ($activeTeamId && $activeTeamId !== 'all') {
-            $csQuery->whereHas('teams', fn ($q) => $q->where('teams.id', (int) $activeTeamId)->where(function ($sub) {
+        if ($activeTeamId === -1) {
+            $csQuery->whereRaw('1 = 0');
+        } elseif ($activeTeamId !== null) {
+            $csQuery->whereHas('teams', fn ($q) => $q->where('teams.id', $activeTeamId)->where(function ($sub) {
                 $sub->where('team_user.is_cs', true)->orWhere('team_user.team_role', 'cs');
             }));
         }
@@ -49,7 +51,8 @@ class AiOrderImportController extends Controller
             'paymentMethods' => $paymentMethods,
             'teams' => $teams,
             'csUsers' => $csUsers,
-            'activeTeamId' => $activeTeamId,
+            'activeTeamId' => $activeTeamId && $activeTeamId > 0 ? (string) $activeTeamId : '',
+            'permissions' => $user->teamPermissionProfile($activeTeamId),
             'aiConfig' => [
                 'provider' => $resolved['provider'],
                 'base_url' => $resolved['base_url'],
@@ -73,14 +76,40 @@ class AiOrderImportController extends Controller
             'api_key' => 'nullable|string|max:500',
         ]);
 
+        $user = $request->user();
+        $scopedTeamId = $this->resolveScopedTeamId($request, $validated['team_id'] ?? null);
+        if ($scopedTeamId === -1) {
+            abort(403, 'Akun Anda belum terhubung ke tim aktif untuk melakukan impor order.');
+        }
+
+        $effectiveTeamId = $validated['team_id'] ?? $scopedTeamId;
+        $profile = $user->teamPermissionProfile((int) $effectiveTeamId);
+        if (!$profile['can_input_order']) {
+            abort(403, 'Akun Anda tidak memiliki izin menginput order di tim ini.');
+        }
+
         $result = $this->parser->parseOrdersText($validated['raw_text'], [
             'mode' => $validated['mode'] ?? 'ai',
             'model' => $validated['model'] ?? null,
-            'team_id' => $validated['team_id'] ?? null,
-            'default_cs_user_id' => $validated['default_cs_user_id'] ?? null,
+            'team_id' => $effectiveTeamId,
+            'default_cs_user_id' => $profile['lock_cs_to_self'] ? $user->id : ($validated['default_cs_user_id'] ?? null),
             'base_url' => $validated['base_url'] ?? null,
             'api_key' => $validated['api_key'] ?? null,
         ]);
+
+        // Clamp parsed drafts automatically to the user's allowed role portion for CS / Adv / JD
+        if (!$profile['is_manager'] && !empty($result['orders']) && is_array($result['orders'])) {
+            $result['orders'] = array_map(function (array $row) use ($profile, $user, $effectiveTeamId) {
+                $row['team_id'] = (int) $effectiveTeamId;
+                if ($profile['lock_advertiser_to_self']) {
+                    $row['advertiser_user_id'] = $user->id;
+                }
+                if ($profile['lock_cs_to_self']) {
+                    $row['cs_user_id'] = $user->id;
+                }
+                return $row;
+            }, $result['orders']);
+        }
 
         return response()->json($result);
     }
@@ -102,6 +131,11 @@ class AiOrderImportController extends Controller
 
     public function updateSettings(Request $request): JsonResponse
     {
+        $user = $request->user();
+        if (!$user->canManageTeamData($user->currentTeamId())) {
+            abort(403, 'Hanya Owner, Akuntansi, Ketua Tim (Dealer), atau Finance tim yang dapat mengubah pengaturan AI.');
+        }
+
         $validated = $request->validate([
             'base_url' => 'required|url|max:255',
             'default_model' => 'required|string|max:150',
@@ -130,6 +164,17 @@ class AiOrderImportController extends Controller
             ]
         );
 
+        app(ActivityLogger::class)->log('ai_setting', 'ai_settings_updated', 'Memperbarui konfigurasi endpoint & model 9Router AI', [
+            'subject' => $record,
+            'subject_label' => $record->default_model,
+            'after' => [
+                'base_url' => $record->base_url,
+                'default_model' => $record->default_model,
+                'has_api_key' => !empty($record->api_key),
+            ],
+            'request' => $request,
+        ]);
+
         return response()->json([
             'ok' => true,
             'message' => 'Konfigurasi 9Router & model Antigravity IDE berhasil disimpan.',
@@ -143,4 +188,3 @@ class AiOrderImportController extends Controller
         ]);
     }
 }
-

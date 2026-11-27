@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\BonusShipment;
 use App\Models\Order;
-use App\Models\Team;
+use App\Services\ActivityLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -14,22 +14,20 @@ class FinanceController extends Controller
 {
     public function codReconciliation(Request $request): Response
     {
-        $activeTeamId = session('active_team_id');
-        if (!$activeTeamId || $activeTeamId === 'all') {
-            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
-            $activeTeamId = $azizTeam ? (string)$azizTeam->id : null;
-        }
-        $teamId = ($activeTeamId === 'all' || !$activeTeamId) ? null : (int) $activeTeamId;
+        $user = $request->user();
+        $teamId = $this->resolveScopedTeamId($request);
 
         $status = $request->query('status', 'unreconciled');
         $startDate = $request->query('start_date');
         $endDate = $request->query('end_date');
 
         $baseQuery = Order::withoutGlobalScopes()
-            ->whereHas('paymentMethod', fn($q) => $q->where('requires_payout_reconciliation', true))
+            ->whereHas('paymentMethod', fn ($q) => $q->where('requires_payout_reconciliation', true))
             ->where('shipping_status', '!=', 'return');
 
-        if ($teamId) {
+        if ($teamId === -1) {
+            $baseQuery->whereRaw('1 = 0');
+        } elseif ($teamId !== null) {
             $baseQuery->where('team_id', $teamId);
         }
 
@@ -47,7 +45,6 @@ class FinanceController extends Controller
         $perPage = $this->resolvePerPage($request);
         $orders = $query->latest('order_date')->latest('id')->paginate($perPage)->withQueryString();
 
-        // Calculate detailed reconciliation stats for cards and charts
         $allCodOrders = (clone $baseQuery)->with('courier')->get();
 
         $totalUnreconciled = (float) $allCodOrders->where('reconciliation_status', 'unreconciled')->sum('pending_payout_amount');
@@ -58,14 +55,12 @@ class FinanceController extends Controller
         $totalCodFee = (float) $allCodOrders->sum('payment_fee_amount');
         $totalShippingCost = (float) $allCodOrders->sum('shipping_cost');
 
-        // Status Breakdown counts
         $statusCounts = [
             'unreconciled' => $allCodOrders->where('reconciliation_status', 'unreconciled')->count(),
             'matched' => $allCodOrders->where('reconciliation_status', 'matched')->count(),
             'discrepancy' => $allCodOrders->where('reconciliation_status', 'discrepancy')->count(),
         ];
 
-        // Courier Breakdown for chart
         $courierBreakdown = [];
         foreach ($allCodOrders->groupBy('courier.code') as $courierCode => $cOrders) {
             $courierBreakdown[] = [
@@ -96,14 +91,15 @@ class FinanceController extends Controller
                 'end_date' => $endDate ?? '',
                 'per_page' => $perPage,
             ],
+            'permissions' => $user->teamPermissionProfile($teamId),
         ]);
     }
 
     public function reconcileBatch(Request $request): RedirectResponse
     {
         $user = $request->user();
-        if (!$user->isAccounting() && !$user->isOwner()) {
-            abort(403, 'Hanya Akuntansi dan Owner yang dapat merekonsiliasi pembayaran COD.');
+        if (!$user->canManageTeamData()) {
+            abort(403, 'Hanya Finance tim, Ketua Tim (Dealer), Akuntansi, atau Owner yang dapat merekonsiliasi pembayaran COD.');
         }
 
         $validated = $request->validate([
@@ -112,6 +108,17 @@ class FinanceController extends Controller
             'status' => 'required|in:matched,discrepancy',
             'notes' => 'nullable|string',
         ]);
+
+        $targetOrders = Order::withoutGlobalScopes()
+            ->whereIn('id', $validated['order_ids'])
+            ->get(['id', 'team_id', 'order_number', 'reconciliation_status', 'pending_payout_amount']);
+
+        if (!$user->canAccessAllTeams()) {
+            $hasUnauthorized = $targetOrders->contains(fn ($o) => !$user->canManageTeamData((int) $o->team_id));
+            if ($hasUnauthorized) {
+                abort(403, 'Anda hanya dapat merekonsiliasi order milik tim Anda sendiri.');
+            }
+        }
 
         $updateData = [
             'reconciliation_status' => $validated['status'],
@@ -127,28 +134,65 @@ class FinanceController extends Controller
             ->whereIn('id', $validated['order_ids'])
             ->update($updateData);
 
+        $logger = app(ActivityLogger::class);
+        foreach ($targetOrders->groupBy('team_id') as $teamId => $teamOrders) {
+            $orderNumbers = $teamOrders->take(5)->pluck('order_number')->all();
+            $logger->log(
+                'finance',
+                'cod_reconciled',
+                "Rekonsiliasi COD {$teamOrders->count()} order ke status {$validated['status']}",
+                [
+                    'team_id' => (int) $teamId,
+                    'subject_type' => 'Order',
+                    'subject_label' => "{$teamOrders->count()} Order COD",
+                    'after' => [
+                        'status' => $validated['status'],
+                        'orders_count' => $teamOrders->count(),
+                        'sample_orders' => $orderNumbers,
+                        'notes' => $validated['notes'] ?? null,
+                    ],
+                    'request' => $request,
+                ]
+            );
+        }
+
         return back()->with('success', 'Rekonsiliasi pembayaran berhasil diperbarui.');
     }
 
     public function bonusShipments(Request $request): Response
     {
-        $shipments = BonusShipment::withoutGlobalScopes()
+        $teamId = $this->resolveScopedTeamId($request);
+
+        $query = BonusShipment::withoutGlobalScopes()
             ->with(['order', 'customer', 'product', 'team'])
-            ->latest()
-            ->paginate(20)
-            ->withQueryString();
+            ->latest();
+
+        if ($teamId === -1) {
+            $query->whereRaw('1 = 0');
+        } elseif ($teamId !== null) {
+            $query->where('team_id', $teamId);
+        }
+
+        $shipments = $query->paginate(20)->withQueryString();
 
         return Inertia::render('Finance/BonusShipments', [
             'shipments' => $shipments,
+            'permissions' => $request->user()->teamPermissionProfile($teamId),
         ]);
     }
 
     public function updateBonusStatus(Request $request, BonusShipment $shipment): RedirectResponse
     {
+        if (!$request->user()->canManageTeamData((int) $shipment->team_id)) {
+            abort(403, 'Hanya Finance tim, Ketua Tim (Dealer), Akuntansi, atau Owner yang dapat mengubah status pengiriman bonus.');
+        }
+
         $validated = $request->validate([
             'status' => 'required|in:pending,packed,shipped,delivered',
             'tracking_number' => 'nullable|string|max:100',
         ]);
+
+        $before = ['status' => $shipment->status, 'tracking_number' => $shipment->tracking_number];
 
         $shipment->update([
             'status' => $validated['status'],
@@ -156,7 +200,20 @@ class FinanceController extends Controller
             'shipped_at' => in_array($validated['status'], ['shipped', 'delivered']) ? ($shipment->shipped_at ?? now()) : null,
         ]);
 
+        app(ActivityLogger::class)->log(
+            'finance',
+            'bonus_status_updated',
+            "Memperbarui pengiriman bonus #{$shipment->id}: {$before['status']} → {$validated['status']}",
+            [
+                'team_id' => $shipment->team_id,
+                'subject' => $shipment,
+                'subject_label' => "Bonus #{$shipment->id}",
+                'before' => $before,
+                'after' => ['status' => $validated['status'], 'tracking_number' => $shipment->tracking_number],
+                'request' => $request,
+            ]
+        );
+
         return back()->with('success', 'Status pengiriman bonus diperbarui.');
     }
 }
-
