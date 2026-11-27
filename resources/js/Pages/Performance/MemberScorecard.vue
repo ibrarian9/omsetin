@@ -1,0 +1,921 @@
+<script setup lang="ts">
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
+import { Head, Link, router } from '@inertiajs/vue3';
+import { ref, computed, onMounted, watch } from 'vue';
+import Chart from 'chart.js/auto';
+import { Users, ShoppingBag, TrendingUp, Award, AlertTriangle, ArrowLeft, BarChart3, PieChart, Megaphone } from 'lucide-vue-next';
+import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
+import TablePaginationBar from '@/Components/TablePaginationBar.vue';
+import ViewModeToggle from '@/Components/ViewModeToggle.vue';
+import { formatBox } from '@/utils/number';
+import {
+    formatHandlingMode,
+    handlingModeBadgeClass,
+    roasBadgeClass,
+    cogsTierBadgeClass,
+    cogsTierLabel,
+    modalRoleLabel,
+    modalRoleBadgeClass,
+} from '@/utils/performance';
+import {
+    formatFullCurrency,
+    chartLegendOptions,
+    chartTooltipOptions,
+    currencyYAxisOptions,
+    countYAxisOptions,
+    categoryXAxisOptions,
+    baseChartLayoutPadding,
+} from '@/utils/chart';
+
+const advViewMode = ref<'card' | 'table'>('card');
+const csViewMode = ref<'card' | 'table'>('card');
+
+const props = defineProps<{
+    scorecard: any[];
+    advertiserScorecard?: any[];
+    summary: {
+        totalOrders: number;
+        totalBox: number;
+        totalRevenue: number;
+        totalProfit: number;
+        totalAdSpend?: number;
+        totalNetProfitAfterAds?: number;
+        totalReturn: number;
+        avgReturnRate: number;
+        closingBreakdown: Record<string, number>;
+        totalCsCount: number;
+        totalAdvCount?: number;
+    };
+    chartData: {
+        csNames: string[];
+        orders: number[];
+        profits: number[];
+        closing_O: number[];
+        closing_F: number[];
+        closing_R: number[];
+        advNames?: string[];
+        advSpend?: number[];
+        advRevenue?: number[];
+        advNetProfit?: number[];
+    };
+    teams: any[];
+    filters: {
+        team_id: any;
+        start_date: string;
+        end_date: string;
+    };
+}>();
+
+const startDate = ref(props.filters.start_date);
+const endDate = ref(props.filters.end_date);
+const selectedTeamId = ref(props.filters.team_id || '');
+
+// Client-side pagination (default 20, options 20 / 50 / 100) for CS & Advertiser tables
+const csPerPage = ref<number>(20);
+const csPage = ref<number>(1);
+const paginatedScorecard = computed(() => {
+    const start = (csPage.value - 1) * csPerPage.value;
+    return (props.scorecard || []).slice(start, start + csPerPage.value);
+});
+const csTotalPages = computed(() => Math.max(1, Math.ceil((props.scorecard?.length || 0) / csPerPage.value)));
+const csFrom = computed(() => (props.scorecard?.length ? (csPage.value - 1) * csPerPage.value + 1 : 0));
+const csTo = computed(() => Math.min(csPage.value * csPerPage.value, props.scorecard?.length || 0));
+
+const advPerPage = ref<number>(20);
+const advPage = ref<number>(1);
+const paginatedAdvertiserScorecard = computed(() => {
+    const list = props.advertiserScorecard || [];
+    const start = (advPage.value - 1) * advPerPage.value;
+    return list.slice(start, start + advPerPage.value);
+});
+const advTotalPages = computed(() => Math.max(1, Math.ceil((props.advertiserScorecard?.length || 0) / advPerPage.value)));
+const advFrom = computed(() => (props.advertiserScorecard?.length ? (advPage.value - 1) * advPerPage.value + 1 : 0));
+const advTo = computed(() => Math.min(advPage.value * advPerPage.value, props.advertiserScorecard?.length || 0));
+
+watch([() => props.scorecard, csPerPage], () => {
+    csPage.value = 1;
+});
+watch([() => props.advertiserScorecard, advPerPage], () => {
+    advPage.value = 1;
+});
+
+const profitChartCanvas = ref<HTMLCanvasElement | null>(null);
+const breakdownChartCanvas = ref<HTMLCanvasElement | null>(null);
+const advChartCanvas = ref<HTMLCanvasElement | null>(null);
+let profitChart: Chart | null = null;
+let breakdownChart: Chart | null = null;
+let advChart: Chart | null = null;
+
+const formatHandlingLabel = formatHandlingMode;
+
+function formatRoleLabel(item: any): string {
+    if (item.is_advertiser && item.is_cs) return 'Advertiser + CS Mandiri';
+    if (item.handling_mode === 'dedicated_cs') return 'CS Khusus Advertiser';
+    return 'CS Pool Tim Aziz';
+}
+
+function formatCurrency(val: number): string {
+    return formatFullCurrency(val);
+}
+
+function applyFilter() {
+    router.get(route('performance.members'), {
+        team_id: selectedTeamId.value || undefined,
+        start_date: startDate.value,
+        end_date: endDate.value,
+    }, {
+        preserveState: true,
+        preserveScroll: true,
+    });
+}
+
+function initCharts() {
+    if (!props.chartData) return;
+
+    if (profitChart) profitChart.destroy();
+    if (breakdownChart) breakdownChart.destroy();
+    if (advChart) advChart.destroy();
+
+    if (advChartCanvas.value && props.chartData.advNames?.length) {
+        advChart = new Chart(advChartCanvas.value, {
+            type: 'bar',
+            data: {
+                labels: props.chartData.advNames,
+                datasets: [
+                    {
+                        label: 'Omset Dihasilkan (Rp)',
+                        data: props.chartData.advRevenue || [],
+                        backgroundColor: 'rgba(79, 70, 229, 0.8)',
+                        borderColor: '#4338ca',
+                        borderWidth: 1.5,
+                        borderRadius: 6,
+                        maxBarThickness: 28,
+                    },
+                    {
+                        label: 'Spend Iklan + PPN (Rp)',
+                        data: props.chartData.advSpend || [],
+                        backgroundColor: 'rgba(245, 158, 11, 0.85)',
+                        borderColor: '#d97706',
+                        borderWidth: 1.5,
+                        borderRadius: 6,
+                        maxBarThickness: 28,
+                    },
+                    {
+                        label: 'Net Profit Setelah Iklan (Rp)',
+                        data: props.chartData.advNetProfit || [],
+                        backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                        borderColor: '#059669',
+                        borderWidth: 1.5,
+                        borderRadius: 6,
+                        maxBarThickness: 28,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                layout: baseChartLayoutPadding(),
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: chartLegendOptions('top'),
+                    tooltip: chartTooltipOptions(),
+                },
+                scales: {
+                    y: currencyYAxisOptions('left'),
+                    x: categoryXAxisOptions(),
+                },
+            },
+        });
+    }
+
+    if (!props.chartData.csNames?.length) return;
+
+    if (profitChartCanvas.value) {
+        profitChart = new Chart(profitChartCanvas.value, {
+            type: 'bar',
+            data: {
+                labels: props.chartData.csNames,
+                datasets: [
+                    {
+                        label: 'Gross Profit (Rp)',
+                        data: props.chartData.profits,
+                        backgroundColor: 'rgba(16, 185, 129, 0.82)',
+                        borderColor: '#059669',
+                        borderWidth: 1.5,
+                        borderRadius: 6,
+                        maxBarThickness: 32,
+                        yAxisID: 'yProfit',
+                        order: 2,
+                    },
+                    {
+                        label: 'Total Closing (Order)',
+                        data: props.chartData.orders,
+                        type: 'line',
+                        borderColor: '#4f46e5',
+                        backgroundColor: 'rgba(79, 70, 229, 0.2)',
+                        borderWidth: 2.5,
+                        pointRadius: 4.5,
+                        pointHoverRadius: 7,
+                        pointBackgroundColor: '#4f46e5',
+                        yAxisID: 'yOrders',
+                        order: 1,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                layout: baseChartLayoutPadding(),
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: chartLegendOptions('top'),
+                    tooltip: chartTooltipOptions((ctx) => {
+                        if (ctx.datasetIndex === 1) return ` Total Closing: ${ctx.raw} order`;
+                        return ` Gross Profit: ${formatCurrency(Number(ctx.raw))}`;
+                    }),
+                },
+                scales: {
+                    yProfit: currencyYAxisOptions('left'),
+                    yOrders: countYAxisOptions('right', ' ord'),
+                    x: categoryXAxisOptions(),
+                },
+            },
+        });
+    }
+
+    if (breakdownChartCanvas.value) {
+        breakdownChart = new Chart(breakdownChartCanvas.value, {
+            type: 'bar',
+            data: {
+                labels: props.chartData.csNames,
+                datasets: [
+                    {
+                        label: 'On The Spot (O)',
+                        data: props.chartData.closing_O,
+                        backgroundColor: '#3b82f6',
+                        borderRadius: 4,
+                        maxBarThickness: 34,
+                    },
+                    {
+                        label: 'Follow Up (F)',
+                        data: props.chartData.closing_F,
+                        backgroundColor: '#f59e0b',
+                        borderRadius: 4,
+                        maxBarThickness: 34,
+                    },
+                    {
+                        label: 'Repeat Order (R)',
+                        data: props.chartData.closing_R,
+                        backgroundColor: '#10b981',
+                        borderRadius: 4,
+                        maxBarThickness: 34,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                layout: baseChartLayoutPadding(),
+                interaction: { mode: 'index', intersect: false },
+                scales: {
+                    x: {
+                        ...categoryXAxisOptions(),
+                        stacked: true,
+                    },
+                    y: {
+                        ...countYAxisOptions('left', ''),
+                        stacked: true,
+                    },
+                },
+                plugins: {
+                    legend: chartLegendOptions('top'),
+                    tooltip: chartTooltipOptions((ctx) => ` ${ctx.dataset.label}: ${ctx.raw} order`),
+                },
+            },
+        });
+    }
+}
+
+onMounted(() => {
+    initCharts();
+});
+
+watch(() => props.chartData, () => {
+    initCharts();
+}, { deep: true });
+</script>
+
+<template>
+    <Head title="Scorecard Performa CS & Anggota Tim" />
+
+    <AuthenticatedLayout>
+        <template #header>
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                    <h2 class="text-xl font-bold leading-tight text-slate-900">
+                        Scorecard Anggota Tim &amp; CS (Fokus Tim Aziz)
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-1">
+                        Total Order, Total Box, Breakdown Closing (O, F, R), Rasio Return, dan Checklist CRM
+                    </p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <Link
+                        :href="route('performance.teams')"
+                        class="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-2xs"
+                    >
+                        <ArrowLeft class="w-3.5 h-3.5" />
+                        <span>Komparasi Tim</span>
+                    </Link>
+                    <select v-model="selectedTeamId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
+                        <option value="">Semua Tim</option>
+                        <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
+                    </select>
+                    <MetaDateRangePicker
+                        v-model:start-date="startDate"
+                        v-model:end-date="endDate"
+                        align="right"
+                        @apply="applyFilter"
+                    />
+                </div>
+            </div>
+        </template>
+
+        <div class="space-y-6">
+            <!-- 1. KPI Metric Summary Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                <div class="om-kpi-card border-t-indigo-500">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Closing</span>
+                        <div class="p-2 rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-200/70">
+                            <ShoppingBag class="w-4 h-4" />
+                        </div>
+                    </div>
+                    <div class="mt-2.5 flex items-baseline gap-2">
+                        <span class="text-2xl font-black text-slate-900">{{ summary?.totalOrders || 0 }}</span>
+                        <span class="text-xs text-slate-500 font-semibold">Order</span>
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100 font-medium">
+                        Setara <strong class="text-indigo-600">{{ formatBox(summary?.totalBox) }} Box</strong> produk
+                    </div>
+                </div>
+
+                <div class="om-kpi-card border-t-emerald-500">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Omset Closing</span>
+                        <div class="p-2 rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-200/70">
+                            <TrendingUp class="w-4 h-4" />
+                        </div>
+                    </div>
+                    <div class="mt-2.5 text-xl font-black text-slate-900 font-mono">
+                        {{ formatCurrency(summary?.totalRevenue || 0) }}
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100">
+                        Dari <strong class="text-slate-800">{{ summary?.totalCsCount || 0 }} CS aktif</strong> di tim
+                    </div>
+                </div>
+
+                <div class="om-kpi-card border-t-teal-500">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Gross Profit CS</span>
+                        <div class="p-2 rounded-xl bg-teal-50 text-teal-600 ring-1 ring-inset ring-teal-200/70">
+                            <Award class="w-4 h-4" />
+                        </div>
+                    </div>
+                    <div class="mt-2.5 text-xl font-black text-emerald-600 font-mono">
+                        {{ formatCurrency(summary?.totalProfit || 0) }}
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100">
+                        Laba kotor sebelum potong iklan
+                    </div>
+                </div>
+
+                <div class="om-kpi-card" :class="(summary?.avgReturnRate || 0) > 5 ? 'border-t-rose-500' : 'border-t-slate-400'">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Rasio Return CS</span>
+                        <div class="p-2 rounded-xl bg-rose-50 text-rose-600 ring-1 ring-inset ring-rose-200/70">
+                            <AlertTriangle class="w-4 h-4" />
+                        </div>
+                    </div>
+                    <div class="mt-2.5 flex items-baseline gap-2">
+                        <span class="text-2xl font-black" :class="(summary?.avgReturnRate || 0) > 5 ? 'text-rose-600' : 'text-slate-800'">
+                            {{ summary?.avgReturnRate || 0 }}%
+                        </span>
+                        <span class="text-xs text-slate-500 font-semibold font-mono">({{ summary?.totalReturn || 0 }} retur)</span>
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100">
+                        Target sehat di bawah 5.0%
+                    </div>
+                </div>
+
+                <div class="om-kpi-card border-t-amber-500">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Tipe Closing</span>
+                        <div class="p-2 rounded-xl bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200/70">
+                            <Users class="w-4 h-4" />
+                        </div>
+                    </div>
+                    <div class="mt-2.5 flex items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20" title="Order Baru">
+                            O: {{ summary?.closingBreakdown?.O || 0 }}
+                        </span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20" title="Follow Up">
+                            F: {{ summary?.closingBreakdown?.F || 0 }}
+                        </span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20" title="Repeat Order">
+                            R: {{ summary?.closingBreakdown?.R || 0 }}
+                        </span>
+                    </div>
+                    <div class="text-[10px] text-slate-500 mt-2 pt-2 border-t border-slate-100 font-mono">
+                        Database (F DB / R DB): <strong>{{ (summary?.closingBreakdown?.F_DB || 0) + (summary?.closingBreakdown?.R_DB || 0) }}</strong>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. Charts Section -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="om-panel p-6 space-y-3">
+                    <div class="flex items-center justify-between pb-3 border-b border-slate-200">
+                        <div class="flex items-center gap-2">
+                            <div class="p-1.5 rounded-lg bg-emerald-50 text-emerald-600">
+                                <BarChart3 class="w-4 h-4" />
+                            </div>
+                            <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                                Kontribusi Gross Profit &amp; Order per CS
+                            </h3>
+                        </div>
+                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Laba Kotor vs Order</span>
+                    </div>
+                    <div class="h-80 w-full">
+                        <canvas ref="profitChartCanvas"></canvas>
+                    </div>
+                </div>
+
+                <div class="om-panel p-6 space-y-3">
+                    <div class="flex items-center justify-between pb-3 border-b border-slate-200">
+                        <div class="flex items-center gap-2">
+                            <div class="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">
+                                <PieChart class="w-4 h-4" />
+                            </div>
+                            <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                                Komposisi Tipe Closing per CS (O / F / R)
+                            </h3>
+                        </div>
+                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Stacked Volume</span>
+                    </div>
+                    <div class="h-80 w-full">
+                        <canvas ref="breakdownChartCanvas"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2.5 Scorecard Pengiklan / Advertiser -->
+            <div v-if="advertiserScorecard && advertiserScorecard.length" class="space-y-6">
+                <div class="om-panel p-6 space-y-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-200">
+                        <div class="flex items-center gap-2">
+                            <div class="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">
+                                <Megaphone class="w-4 h-4" />
+                            </div>
+                            <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                                Komparasi Omset, Spend Iklan &amp; Net Profit per Advertiser
+                            </h3>
+                        </div>
+                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full w-fit">Termasuk Ketua Tim &amp; Advertiser</span>
+                    </div>
+                    <div class="h-80 w-full">
+                        <canvas ref="advChartCanvas"></canvas>
+                    </div>
+                </div>
+
+                <div class="om-panel">
+                    <div class="om-panel-header border-l-4 border-l-indigo-600">
+                        <div class="flex items-center gap-2.5">
+                            <div class="p-2 rounded-xl bg-indigo-100/80 text-indigo-700 shrink-0">
+                                <Megaphone class="w-4 h-4" />
+                            </div>
+                            <div>
+                                <div class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
+                                    Scorecard Pengiklan / Advertiser ({{ advertiserScorecard.length }} Pengiklan Aktif)
+                                </div>
+                                <div class="text-[11px] text-slate-500 font-medium mt-0.5">
+                                    Performa budget, leads chat, ROAS, dan CS penangan
+                                </div>
+                            </div>
+                        </div>
+                        <ViewModeToggle v-model="advViewMode" />
+                    </div>
+
+                    <!-- Default: Tampilan Kartu Advertiser -->
+                    <div v-if="advViewMode === 'card'" class="p-5 sm:p-6 bg-slate-200/45">
+                        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                            <div
+                                v-for="(adv, idx) in paginatedAdvertiserScorecard"
+                                :key="adv.user_id"
+                                class="om-card"
+                            >
+                                <div
+                                    class="h-1.5 w-full"
+                                    :class="idx === 0 && advPage === 1
+                                        ? 'bg-gradient-to-r from-amber-400 to-amber-500'
+                                        : (adv.net_profit >= 0 ? 'bg-emerald-500' : 'bg-rose-500')"
+                                ></div>
+
+                                <div class="om-card-header">
+                                    <div class="flex items-start gap-2.5 min-w-0">
+                                        <span class="h-7 w-7 rounded-lg bg-indigo-100 text-indigo-800 ring-1 ring-indigo-200 flex items-center justify-center text-xs font-black shrink-0">
+                                            #{{ (advPage - 1) * advPerPage + idx + 1 }}
+                                        </span>
+                                        <div class="min-w-0">
+                                            <div class="font-extrabold text-sm text-slate-900 flex flex-wrap items-center gap-1.5">
+                                                <span>{{ adv.name }}</span>
+                                                <span v-if="adv.team_role === 'leader'" class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800">LEADER</span>
+                                                <span
+                                                    v-else
+                                                    class="px-1.5 py-0.5 text-[10px] font-bold rounded"
+                                                    :class="modalRoleBadgeClass(false, adv.is_junior_dealer)"
+                                                >
+                                                    {{ modalRoleLabel(false, adv.is_junior_dealer) }}
+                                                </span>
+                                            </div>
+                                            <div class="mt-1.5 flex flex-wrap items-center gap-1">
+                                                <span
+                                                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ring-1 ring-inset"
+                                                    :class="handlingModeBadgeClass(adv.handling_mode)"
+                                                >
+                                                    {{ formatHandlingLabel(adv.handling_mode) }}
+                                                </span>
+                                                <span
+                                                    class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold"
+                                                    :class="cogsTierBadgeClass(adv.cogs_tier)"
+                                                >
+                                                    {{ cogsTierLabel(adv.cogs_tier) }}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <span
+                                        class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold ring-1 ring-inset shrink-0"
+                                        :class="roasBadgeClass(adv.roas)"
+                                    >
+                                        ROAS {{ adv.roas }}x
+                                    </span>
+                                </div>
+
+                                <div class="om-card-body">
+                                    <div class="grid grid-cols-2 gap-2.5">
+                                        <div class="om-card-tile">
+                                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Omset Closing</div>
+                                            <div class="text-xs font-extrabold font-mono text-slate-900 mt-1">{{ formatCurrency(adv.gross_revenue) }}</div>
+                                            <div class="text-[11px] text-slate-500 mt-0.5">{{ adv.total_orders }} Order ({{ formatBox(adv.total_box) }} Box)</div>
+                                        </div>
+                                        <div
+                                            class="rounded-xl border p-3"
+                                            :class="adv.net_profit >= 0 ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50/70 border-rose-200'"
+                                        >
+                                            <div class="text-[10px] font-bold uppercase tracking-wider" :class="adv.net_profit >= 0 ? 'text-emerald-700' : 'text-rose-700'">Net Profit</div>
+                                            <div class="text-xs font-black font-mono mt-1" :class="adv.net_profit >= 0 ? 'text-emerald-700' : 'text-rose-700'">
+                                                {{ formatCurrency(adv.net_profit) }}
+                                            </div>
+                                        </div>
+                                        <div class="om-card-tile">
+                                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Spend (+PPN)</div>
+                                            <div class="text-xs font-extrabold font-mono text-amber-700 mt-1">{{ formatCurrency(adv.ad_spend) }}</div>
+                                            <div class="text-[11px] text-slate-500 font-mono mt-0.5">Harian: {{ formatCurrency(adv.ad_spend_before_tax || 0) }}</div>
+                                        </div>
+                                        <div class="om-card-tile">
+                                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Chat &amp; CPL</div>
+                                            <div class="text-xs font-extrabold text-sky-700 mt-1">{{ adv.total_chats }} Chat</div>
+                                            <div class="text-[11px] text-slate-500 font-mono mt-0.5">CPL: {{ formatCurrency(adv.cpl) }}</div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div v-if="adv.cs_breakdown && Object.keys(adv.cs_breakdown).length" class="om-card-footer flex-wrap justify-start gap-1.5">
+                                    <span class="text-[10px] font-bold text-slate-500 uppercase mr-1">CS:</span>
+                                    <span
+                                        v-for="(cnt, csName) in adv.cs_breakdown"
+                                        :key="csName"
+                                        class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 text-[10px] font-semibold"
+                                    >
+                                        {{ csName }}: {{ cnt }}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Opsional: Tampilan Tabel Advertiser -->
+                    <div v-else class="overflow-x-auto">
+                        <table class="om-table">
+                            <thead>
+                                <tr>
+                                    <th class="px-4 py-3.5">Advertiser &amp; Pola CS</th>
+                                    <th class="px-4 py-3.5 text-right">Budget &amp; Spend (+PPN)</th>
+                                    <th class="px-4 py-3.5 text-center">Chat &amp; CPL</th>
+                                    <th class="px-4 py-3.5 text-center">Closing &amp; CS Penangan</th>
+                                    <th class="px-4 py-3.5 text-right">Omset Closing</th>
+                                    <th class="px-4 py-3.5 text-right">Net Profit</th>
+                                    <th class="px-4 py-3.5 text-center">ROAS</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="adv in paginatedAdvertiserScorecard" :key="adv.user_id">
+                                    <td class="px-4 py-3.5">
+                                        <div class="font-bold text-slate-900 flex items-center gap-1.5">
+                                            <span>{{ adv.name }}</span>
+                                            <span v-if="adv.team_role === 'leader'" class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800">LEADER</span>
+                                            <span
+                                                v-else
+                                                class="px-1.5 py-0.5 text-[10px] font-bold rounded"
+                                                :class="modalRoleBadgeClass(false, adv.is_junior_dealer)"
+                                            >
+                                                {{ modalRoleLabel(false, adv.is_junior_dealer) }}
+                                            </span>
+                                        </div>
+                                        <div class="mt-1 flex flex-wrap items-center gap-1">
+                                            <span
+                                                class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ring-1 ring-inset"
+                                                :class="handlingModeBadgeClass(adv.handling_mode)"
+                                            >
+                                                {{ formatHandlingLabel(adv.handling_mode) }}
+                                            </span>
+                                            <span
+                                                class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold"
+                                                :class="cogsTierBadgeClass(adv.cogs_tier)"
+                                            >
+                                                {{ cogsTierLabel(adv.cogs_tier) }}
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
+                                        <div class="font-bold text-slate-900">{{ formatCurrency(adv.ad_spend) }}</div>
+                                        <div class="text-xs text-slate-400">Harian: {{ formatCurrency(adv.ad_spend_before_tax || 0) }}</div>
+                                    </td>
+                                    <td class="px-4 py-3.5 text-center whitespace-nowrap">
+                                        <div class="font-bold text-sky-700">{{ adv.total_chats }} Chat</div>
+                                        <div class="text-xs text-slate-400 font-mono">CPL: {{ formatCurrency(adv.cpl) }}</div>
+                                    </td>
+                                    <td class="px-4 py-3.5 text-center">
+                                        <div class="font-bold text-slate-900">{{ adv.total_orders }} Order ({{ formatBox(adv.total_box) }} Box)</div>
+                                        <div class="flex flex-wrap justify-center gap-1 mt-1">
+                                            <span
+                                                v-for="(cnt, csName) in adv.cs_breakdown"
+                                                :key="csName"
+                                                class="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700 text-[10px] font-medium"
+                                            >
+                                                {{ csName }}: {{ cnt }}
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-3.5 text-right font-mono font-semibold text-slate-900 whitespace-nowrap">
+                                        {{ formatCurrency(adv.gross_revenue) }}
+                                    </td>
+                                    <td class="px-4 py-3.5 text-right font-mono font-bold whitespace-nowrap" :class="adv.net_profit >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                                        {{ formatCurrency(adv.net_profit) }}
+                                    </td>
+                                    <td class="px-4 py-3.5 text-center whitespace-nowrap">
+                                        <span
+                                            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold ring-1 ring-inset"
+                                            :class="roasBadgeClass(adv.roas)"
+                                        >
+                                            {{ adv.roas }}x
+                                        </span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <TablePaginationBar
+                        mode="client"
+                        :from="advFrom"
+                        :to="advTo"
+                        :total="advertiserScorecard.length"
+                        :per-page="advPerPage"
+                        :current-page="advPage"
+                        :total-pages="advTotalPages"
+                        item-label="pengiklan"
+                        @update:current-page="advPage = $event"
+                        @update:per-page="advPerPage = $event"
+                    />
+                </div>
+            </div>
+
+            <!-- 3. Detail Scorecard CS (Default Card + Toggle Tabel & paginated 20/50/100) -->
+            <div class="om-panel">
+                <div class="om-panel-header border-l-4 border-l-emerald-600">
+                    <div class="flex items-center gap-2.5">
+                        <div class="p-2 rounded-xl bg-emerald-100/80 text-emerald-700 shrink-0">
+                            <Users class="w-4 h-4" />
+                        </div>
+                        <div>
+                            <span class="text-sm font-extrabold text-slate-900 uppercase tracking-wide block">Rincian Performa Individu CS ({{ scorecard.length }} Anggota)</span>
+                            <span class="text-xs text-slate-500 font-medium">Diurutkan berdasarkan ranking omset &amp; kontribusi profit</span>
+                        </div>
+                    </div>
+                    <ViewModeToggle v-model="csViewMode" />
+                </div>
+
+                <!-- Default: Tampilan Kartu CS -->
+                <div v-if="csViewMode === 'card'" class="p-5 sm:p-6 bg-slate-200/45">
+                    <div v-if="paginatedScorecard.length > 0" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                        <div
+                            v-for="(cs, idx) in paginatedScorecard"
+                            :key="cs.user_id"
+                            class="om-card"
+                        >
+                            <div
+                                class="h-1.5 w-full"
+                                :class="idx === 0 && csPage === 1
+                                    ? 'bg-gradient-to-r from-amber-400 to-amber-500'
+                                    : (cs.return_rate > 5 ? 'bg-rose-500' : 'bg-gradient-to-r from-sky-500 to-indigo-500')"
+                            ></div>
+
+                            <!-- Card Header -->
+                            <div class="om-card-header">
+                                <div class="flex items-start gap-2.5 min-w-0">
+                                    <span
+                                        class="h-8 w-8 rounded-xl flex items-center justify-center font-black text-xs shrink-0"
+                                        :class="idx === 0 && csPage === 1 ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300' : 'bg-indigo-100 text-indigo-700 ring-1 ring-indigo-200'"
+                                    >
+                                        #{{ (csPage - 1) * csPerPage + idx + 1 }}
+                                    </span>
+                                    <div class="min-w-0">
+                                        <div class="font-extrabold text-sm text-slate-900 truncate">{{ cs.name }}</div>
+                                        <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                                            <span class="text-[11px] text-indigo-700 font-bold font-mono">{{ cs.cs_code }}</span>
+                                            <span
+                                                class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                                :class="cs.is_advertiser && cs.is_cs ? 'bg-purple-50 text-purple-700 ring-1 ring-purple-200' : (cs.handling_mode === 'dedicated_cs' ? 'bg-cyan-50 text-cyan-700 ring-1 ring-cyan-200' : 'bg-slate-200/70 text-slate-700')"
+                                            >
+                                                {{ formatRoleLabel(cs) }}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <span
+                                    class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ring-1 ring-inset shrink-0"
+                                    :class="cs.return_rate > 5 ? 'bg-rose-50 text-rose-700 ring-rose-600/20' : 'bg-white text-slate-700 ring-slate-300'"
+                                >
+                                    Retur {{ cs.return_rate }}% ({{ cs.return_orders }})
+                                </span>
+                            </div>
+
+                            <!-- Card Metrics & Breakdown -->
+                            <div class="om-card-body">
+                                <div class="grid grid-cols-3 gap-2">
+                                    <div class="om-card-tile">
+                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Closing</div>
+                                        <div class="text-xs font-extrabold text-slate-900 mt-1">{{ cs.total_orders }} Ord</div>
+                                        <div class="text-[11px] font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box</div>
+                                    </div>
+                                    <div class="om-card-tile">
+                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Omset</div>
+                                        <div class="text-xs font-extrabold font-mono text-slate-900 mt-1">{{ formatCurrency(cs.gross_revenue) }}</div>
+                                    </div>
+                                    <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+                                        <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Gross Profit</div>
+                                        <div class="text-xs font-black font-mono text-emerald-700 mt-1">{{ formatCurrency(cs.gross_profit) }}</div>
+                                    </div>
+                                </div>
+
+                                <div class="space-y-2 pt-1">
+                                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                                        <span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Tipe Closing</span>
+                                        <div class="inline-flex items-center gap-1.5 font-mono">
+                                            <span class="bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20 px-2 py-0.5 rounded-full font-bold">O: {{ cs.closing_breakdown.O }}</span>
+                                            <span class="bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20 px-2 py-0.5 rounded-full font-bold">F: {{ cs.closing_breakdown.F }}</span>
+                                            <span class="bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20 px-2 py-0.5 rounded-full font-bold">R: {{ cs.closing_breakdown.R }}</span>
+                                        </div>
+                                    </div>
+
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Checklist CRM</span>
+                                        <div class="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-xl border border-slate-200">
+                                            <span class="text-blue-700">O:{{ cs.fu_compliance.crm_order ?? 0 }}</span>
+                                            <span class="text-slate-300">&bull;</span>
+                                            <span class="text-emerald-700">R:{{ cs.fu_compliance.crm_repeat ?? 0 }}</span>
+                                            <span class="text-slate-300">&bull;</span>
+                                            <span class="text-amber-700">F:{{ cs.fu_compliance.crm_fu ?? 0 }}</span>
+                                            <span class="text-slate-300">&bull;</span>
+                                            <span class="text-purple-700">DB:{{ cs.fu_compliance.crm_fu_db ?? 0 }}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div v-if="cs.by_advertiser && Object.keys(cs.by_advertiser).length" class="om-card-footer flex-wrap justify-start gap-1">
+                                <span class="text-[10px] font-bold text-slate-500 uppercase mr-1">Sumber Adv:</span>
+                                <span
+                                    v-for="(cnt, advName) in cs.by_advertiser"
+                                    :key="advName"
+                                    class="text-[10px] bg-white border border-slate-200 px-2 py-0.5 rounded-md text-slate-700 font-semibold"
+                                >
+                                    {{ advName }}: {{ cnt }}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div v-else class="text-center py-12 text-sm text-slate-400 bg-white rounded-xl border border-slate-200">
+                        Belum ada aktivitas closing CS pada periode ini.
+                    </div>
+                </div>
+
+                <!-- Opsional: Tampilan Tabel CS -->
+                <div v-else class="overflow-x-auto">
+                    <table class="om-table">
+                        <thead>
+                            <tr>
+                                <th class="px-4 py-3.5">Nama CS / Inisial</th>
+                                <th class="px-4 py-3.5 text-center">Closing &amp; Box</th>
+                                <th class="px-4 py-3.5 text-right">Omset &amp; Gross Profit</th>
+                                <th class="px-4 py-3.5 text-center">Breakdown O / F / R</th>
+                                <th class="px-4 py-3.5 text-center">Rasio Return</th>
+                                <th class="px-4 py-3.5 text-center">Checklist CRM (O / R / F / DB)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="cs in paginatedScorecard" :key="cs.user_id">
+                                <td class="px-4 py-3.5">
+                                    <div class="font-bold text-slate-900">{{ cs.name }}</div>
+                                    <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                        <span class="text-xs text-indigo-600 font-semibold font-mono">{{ cs.cs_code }}</span>
+                                        <span
+                                            class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                            :class="cs.is_advertiser && cs.is_cs ? 'bg-purple-50 text-purple-700' : (cs.handling_mode === 'dedicated_cs' ? 'bg-cyan-50 text-cyan-700' : 'bg-slate-200/70 text-slate-700')"
+                                        >
+                                            {{ formatRoleLabel(cs) }}
+                                        </span>
+                                    </div>
+                                    <div v-if="cs.by_advertiser && Object.keys(cs.by_advertiser).length" class="flex flex-wrap gap-1 mt-1.5">
+                                        <span
+                                            v-for="(cnt, advName) in cs.by_advertiser"
+                                            :key="advName"
+                                            class="text-[10px] bg-white border border-slate-200 px-1.5 py-0.5 rounded text-slate-600"
+                                        >
+                                            Adv {{ advName }}: {{ cnt }}
+                                        </span>
+                                    </div>
+                                </td>
+                                <td class="px-4 py-3.5 text-center whitespace-nowrap">
+                                    <div class="font-bold text-slate-900">{{ cs.total_orders }} Order</div>
+                                    <div class="text-xs font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box</div>
+                                </td>
+                                <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
+                                    <div class="font-semibold text-slate-900">{{ formatCurrency(cs.gross_revenue) }}</div>
+                                    <div class="text-xs font-bold text-emerald-600 mt-0.5">GP: {{ formatCurrency(cs.gross_profit) }}</div>
+                                </td>
+                                <td class="px-4 py-3.5 text-center whitespace-nowrap">
+                                    <div class="inline-flex items-center gap-1.5 text-[11px] font-mono">
+                                        <span class="bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20 px-2 py-0.5 rounded-full font-bold" title="On The Spot (Order Baru)">O: {{ cs.closing_breakdown.O }}</span>
+                                        <span class="bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20 px-2 py-0.5 rounded-full font-bold" title="Follow Up">F: {{ cs.closing_breakdown.F }}</span>
+                                        <span class="bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20 px-2 py-0.5 rounded-full font-bold" title="Repeat">R: {{ cs.closing_breakdown.R }}</span>
+                                    </div>
+                                </td>
+                                <td class="px-4 py-3.5 text-center whitespace-nowrap">
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ring-1 ring-inset" :class="cs.return_rate > 5 ? 'bg-rose-50 text-rose-700 ring-rose-600/20' : 'bg-slate-100 text-slate-700 ring-slate-300'">
+                                        {{ cs.return_rate }}% ({{ cs.return_orders }})
+                                    </span>
+                                </td>
+                                <td class="px-4 py-3.5 text-center whitespace-nowrap">
+                                    <div class="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-slate-600 bg-white px-3 py-1 rounded-xl border border-slate-200">
+                                        <span class="text-blue-700">O:{{ cs.fu_compliance.crm_order ?? 0 }}</span>
+                                        <span class="text-slate-300">•</span>
+                                        <span class="text-emerald-700">R:{{ cs.fu_compliance.crm_repeat ?? 0 }}</span>
+                                        <span class="text-slate-300">•</span>
+                                        <span class="text-amber-700">F:{{ cs.fu_compliance.crm_fu ?? 0 }}</span>
+                                        <span class="text-slate-300">•</span>
+                                        <span class="text-purple-700">DB:{{ cs.fu_compliance.crm_fu_db ?? 0 }}</span>
+                                    </div>
+                                </td>
+                            </tr>
+                            <tr v-if="paginatedScorecard.length === 0">
+                                <td colspan="6" class="text-center py-12 text-slate-400">
+                                    Belum ada aktivitas closing CS pada periode ini.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <TablePaginationBar
+                    mode="client"
+                    :from="csFrom"
+                    :to="csTo"
+                    :total="scorecard.length"
+                    :per-page="csPerPage"
+                    :current-page="csPage"
+                    :total-pages="csTotalPages"
+                    item-label="CS"
+                    @update:current-page="csPage = $event"
+                    @update:per-page="csPerPage = $event"
+                />
+            </div>
+        </div>
+    </AuthenticatedLayout>
+</template>

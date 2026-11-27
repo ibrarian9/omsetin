@@ -1,0 +1,162 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Team;
+use App\Services\TeamPerformanceService;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class TeamPerformanceController extends Controller
+{
+    public function __construct(
+        protected TeamPerformanceService $performanceService
+    ) {}
+
+    public function teams(Request $request): Response
+    {
+        $activeTeamId = session('active_team_id');
+        if (!$activeTeamId || $activeTeamId === 'all') {
+            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
+            $activeTeamId = $azizTeam ? (string)$azizTeam->id : null;
+        }
+        $selectedTeamId = $request->query('team_id', ($activeTeamId === 'all' || !$activeTeamId) ? null : (int) $activeTeamId);
+
+        $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
+        $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
+
+        $comparison = $this->performanceService->getTeamsComparison($startDate, $endDate);
+        $advertisers = $this->performanceService->getAdvertisersScorecard($selectedTeamId, $startDate, $endDate);
+
+        $advCollection = collect($advertisers);
+        $totalOrders = (int) $advCollection->sum('total_orders');
+        $totalBox = round((float) $advCollection->sum('total_box'), 2);
+        $totalRevenue = round((float) $advCollection->sum('gross_revenue'), 2);
+        $totalAdSpend = (float) $advCollection->sum('ad_spend');
+        $totalChats = (int) $advCollection->sum('total_chats');
+        $totalReturn = (int) $advCollection->sum('return_orders');
+        $totalGrossProfit = (float) $advCollection->sum('gross_profit');
+        $totalNetProfit = round($totalGrossProfit - $totalAdSpend, 2);
+
+        $avgRoas = $totalAdSpend > 0 ? round($totalRevenue / $totalAdSpend, 2) : 0.00;
+        $avgCpl = $totalChats > 0 ? round($totalAdSpend / $totalChats, 2) : 0.00;
+        $avgReturnRate = $totalOrders > 0 ? round(($totalReturn / $totalOrders) * 100, 2) : 0.00;
+        $topAdvertiser = $advCollection->first();
+
+        $chartData = [
+            'advNames' => $advCollection->pluck('name')->toArray(),
+            'revenue' => $advCollection->pluck('gross_revenue')->toArray(),
+            'adSpend' => $advCollection->pluck('ad_spend')->toArray(),
+            'netProfit' => $advCollection->pluck('net_profit')->toArray(),
+            'orders' => $advCollection->pluck('total_orders')->toArray(),
+            'chats' => $advCollection->pluck('total_chats')->toArray(),
+            'roas' => $advCollection->pluck('roas')->toArray(),
+        ];
+
+        return Inertia::render('Performance/TeamsComparison', [
+            'comparison' => $comparison,
+            'advertisers' => $advertisers,
+            'summary' => [
+                'totalAdvertisers' => $advCollection->count(),
+                'totalOrders' => $totalOrders,
+                'totalBox' => $totalBox,
+                'totalRevenue' => $totalRevenue,
+                'totalAdSpend' => $totalAdSpend,
+                'totalChats' => $totalChats,
+                'avgCpl' => $avgCpl,
+                'totalReturn' => $totalReturn,
+                'avgReturnRate' => $avgReturnRate,
+                'totalGrossProfit' => $totalGrossProfit,
+                'totalNetProfit' => $totalNetProfit,
+                'avgRoas' => $avgRoas,
+                'topAdvertiserName' => $topAdvertiser['name'] ?? '-',
+                'topAdvertiserProfit' => $topAdvertiser['net_profit'] ?? 0,
+            ],
+            'chartData' => $chartData,
+            'filters' => [
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+            ],
+        ]);
+    }
+
+    public function members(Request $request): Response
+    {
+        $activeTeamId = session('active_team_id');
+        if (!$activeTeamId || $activeTeamId === 'all') {
+            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
+            $activeTeamId = $azizTeam ? (string)$azizTeam->id : null;
+        }
+        $selectedTeamId = $request->query('team_id', ($activeTeamId === 'all' || !$activeTeamId) ? null : (int) $activeTeamId);
+
+        $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
+        $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
+
+        $scorecard = $this->performanceService->getMembersScorecard($selectedTeamId, $startDate, $endDate);
+        $advertiserScorecard = $this->performanceService->getAdvertisersScorecard($selectedTeamId, $startDate, $endDate);
+
+        $scorecardCollection = collect($scorecard);
+        $advCollection = collect($advertiserScorecard);
+
+        $totalOrders = (int) $scorecardCollection->sum('total_orders');
+        $totalBox = round((float) $scorecardCollection->sum('total_box'), 2);
+        $totalRevenue = round((float) $scorecardCollection->sum('gross_revenue'), 2);
+        $totalProfit = (float) $scorecardCollection->sum('gross_profit');
+        $totalReturn = (int) $scorecardCollection->sum('return_orders');
+        $avgReturnRate = $totalOrders > 0 ? round(($totalReturn / $totalOrders) * 100, 2) : 0.00;
+
+        $totalAdSpend = (float) $advCollection->sum('ad_spend');
+        $totalNetProfitAfterAds = round($totalProfit - $totalAdSpend, 2);
+
+        $closingBreakdownTotal = [
+            'O' => $scorecardCollection->sum('closing_breakdown.O'),
+            'F' => $scorecardCollection->sum('closing_breakdown.F'),
+            'R' => $scorecardCollection->sum('closing_breakdown.R'),
+            'F_DB' => $scorecardCollection->sum('closing_breakdown.F_DB'),
+            'R_DB' => $scorecardCollection->sum('closing_breakdown.R_DB'),
+        ];
+
+        // Chart Data per CS
+        $chartData = [
+            'csNames' => $scorecardCollection->pluck('name')->toArray(),
+            'orders' => $scorecardCollection->pluck('total_orders')->toArray(),
+            'profits' => $scorecardCollection->pluck('gross_profit')->toArray(),
+            'closing_O' => $scorecardCollection->pluck('closing_breakdown.O')->toArray(),
+            'closing_F' => $scorecardCollection->pluck('closing_breakdown.F')->toArray(),
+            'closing_R' => $scorecardCollection->pluck('closing_breakdown.R')->toArray(),
+            'advNames' => $advCollection->pluck('name')->toArray(),
+            'advSpend' => $advCollection->pluck('ad_spend')->toArray(),
+            'advRevenue' => $advCollection->pluck('gross_revenue')->toArray(),
+            'advNetProfit' => $advCollection->pluck('net_profit')->toArray(),
+        ];
+
+        $teams = Team::where('is_active', true)->get(['id', 'code', 'name']);
+
+        return Inertia::render('Performance/MemberScorecard', [
+            'scorecard' => $scorecard,
+            'advertiserScorecard' => $advertiserScorecard,
+            'summary' => [
+                'totalOrders' => $totalOrders,
+                'totalBox' => $totalBox,
+                'totalRevenue' => $totalRevenue,
+                'totalProfit' => $totalProfit,
+                'totalAdSpend' => $totalAdSpend,
+                'totalNetProfitAfterAds' => $totalNetProfitAfterAds,
+                'totalReturn' => $totalReturn,
+                'avgReturnRate' => $avgReturnRate,
+                'closingBreakdown' => $closingBreakdownTotal,
+                'totalCsCount' => $scorecardCollection->count(),
+                'totalAdvCount' => $advCollection->count(),
+            ],
+            'chartData' => $chartData,
+            'teams' => $teams,
+            'filters' => [
+                'team_id' => $selectedTeamId,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+            ],
+        ]);
+    }
+}

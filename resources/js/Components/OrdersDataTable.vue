@@ -1,0 +1,290 @@
+<script setup lang="ts">
+import { Link, router } from '@inertiajs/vue3';
+import { ExternalLink, CheckCircle2 } from 'lucide-vue-next';
+import { formatDate, formatDayName } from '@/utils/date';
+import { formatBox } from '@/utils/number';
+
+const props = withDefaults(defineProps<{
+    orders: any[];
+    paymentMethods: any[];
+    showDate?: boolean;
+    emptyText?: string;
+}>(), {
+    showDate: false,
+    emptyText: 'Belum ada data order pada filter ini.',
+});
+
+function formatCurrency(val: number): string {
+    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val || 0);
+}
+
+function updateOrderStatus(orderId: number, e: Event) {
+    const target = e.target as HTMLSelectElement;
+    router.patch(route('orders.update-status', orderId), {
+        shipping_status: target.value,
+    }, {
+        preserveState: true,
+        preserveScroll: true,
+    });
+}
+
+function updateOrderPaymentMethod(orderId: number, e: Event) {
+    const target = e.target as HTMLSelectElement;
+    router.patch(route('orders.update-payment-method', orderId), {
+        payment_method_id: Number(target.value),
+    }, {
+        preserveState: true,
+        preserveScroll: true,
+    });
+}
+
+function toggleChecklist(orderId: number, field: 'crm_order' | 'crm_repeat' | 'crm_fu' | 'crm_fu_db', currentValue: boolean) {
+    router.patch(route('orders.update-checklist', orderId), {
+        field,
+        value: !currentValue,
+    }, {
+        preserveState: true,
+        preserveScroll: true,
+    });
+}
+
+function disbursementBadge(order: any) {
+    if (order.advertiser_is_jd && order.advertiser_user_id) {
+        if (order.jd_payout_status === 'sudah_tf') {
+            return { label: 'Sudah Dicairkan', cls: 'bg-emerald-600 text-white shadow-2xs' };
+        }
+        if (order.shipping_status === 'terkirim') {
+            return { label: 'Siap Cair (JD)', cls: 'bg-teal-50 text-teal-800 ring-1 ring-inset ring-teal-500/30' };
+        }
+        if (order.shipping_status === 'return') {
+            return { label: 'Return (Tdk Cair)', cls: 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-500/20' };
+        }
+        return { label: 'Belum Sampai (JD)', cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-300' };
+    }
+
+    if (String(order.payment_method?.code || '').toUpperCase() === 'COD' && order.reconciliation_status === 'matched') {
+        return { label: 'COD Cair Kurir', cls: 'bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-500/30' };
+    }
+    if (String(order.payment_method?.code || '').toUpperCase() === 'COD' && order.reconciliation_status === 'discrepancy') {
+        return { label: 'COD Selisih', cls: 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-500/20' };
+    }
+    return { label: 'Non-JD (Tdk Cair)', cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200' };
+}
+</script>
+
+<template>
+    <div class="bg-white rounded-xl border border-slate-300/90 shadow-sm overflow-x-auto">
+        <table class="om-table">
+            <thead>
+                <tr>
+                    <th class="px-4 py-3.5">{{ showDate ? 'Tgl & No. Order' : 'No. Order & Resi' }}</th>
+                    <th class="px-4 py-3.5">Pelanggan, CS &amp; Iklan</th>
+                    <th class="px-4 py-3.5">Ekspedisi &amp; Bayar</th>
+                    <th class="px-4 py-3.5 text-right">Omset &amp; Rincian Biaya</th>
+                    <th class="px-4 py-3.5 text-right">Gross Profit</th>
+                    <th class="px-4 py-3.5">Status &amp; Pencairan</th>
+                    <th class="px-4 py-3.5 text-center">Checklist CRM</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr
+                    v-for="order in orders"
+                    :key="order.id"
+                    class="border-l-4"
+                    :class="{
+                        'border-l-emerald-500': order.shipping_status === 'terkirim',
+                        'border-l-amber-400': order.shipping_status === 'dalam_proses',
+                        'border-l-sky-500': order.shipping_status === 'proses_cair',
+                        'border-l-rose-500': order.shipping_status === 'return',
+                        'border-l-orange-500': order.shipping_status === 'bermasalah',
+                    }"
+                >
+                    <!-- 1. Order / Tanggal / Resi -->
+                    <td class="px-4 py-3.5 whitespace-nowrap align-top">
+                        <div class="font-bold text-slate-900">{{ order.order_number }}</div>
+                        <div v-if="showDate" class="text-xs text-slate-500 mt-0.5">
+                            {{ formatDate(order.order_date) }} (<span class="capitalize">{{ formatDayName(order.order_date) }}</span>)
+                        </div>
+                        <a
+                            v-if="order.tracking_number"
+                            :href="order.tracking_url"
+                            target="_blank"
+                            class="text-indigo-600 hover:text-indigo-800 font-mono font-medium inline-flex items-center gap-1 mt-0.5 text-xs transition"
+                        >
+                            <span>{{ order.tracking_number }}</span>
+                            <ExternalLink class="w-3 h-3 shrink-0" />
+                        </a>
+                        <span v-else class="block text-slate-400 italic text-[11px] mt-0.5">Belum ada resi</span>
+                    </td>
+
+                    <!-- 2. Customer + CS + Advertiser/JD -->
+                    <td class="px-4 py-3.5 align-top">
+                        <div class="font-semibold text-slate-900">{{ order.customer?.name }}</div>
+                        <div class="text-xs text-slate-400 font-mono">{{ order.customer?.phone_normalized }}</div>
+                        <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span class="font-medium text-slate-700">CS: {{ order.cs?.name }}</span>
+                            <span
+                                v-if="order.advertiser"
+                                class="inline-flex items-center px-2 py-0.5 rounded-md font-semibold"
+                                :class="order.advertiser_is_jd ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200' : 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200'"
+                            >
+                                {{ order.advertiser_is_jd ? 'JD: ' + order.advertiser.name : 'Adv: ' + order.advertiser.name }}
+                            </span>
+                            <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono text-[10px]">
+                                {{ order.closing_type }}
+                            </span>
+                        </div>
+                    </td>
+
+                    <!-- 3. Ekspedisi, Pembayaran, Box -->
+                    <td class="px-4 py-3.5 whitespace-nowrap align-top">
+                        <div class="flex items-center gap-1.5">
+                            <span class="inline-flex items-center uppercase font-bold text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                                {{ order.courier?.code }}
+                            </span>
+                            <select
+                                :value="order.payment_method_id"
+                                @change="updateOrderPaymentMethod(order.id, $event)"
+                                title="Ubah Metode Bayar (COD 3,33% / Transfer Rp 0)"
+                                class="text-[11px] uppercase font-bold rounded-lg py-0.5 pl-2 pr-6 border-0 cursor-pointer ring-1 ring-inset transition"
+                                :class="String(order.payment_method?.code || '').toUpperCase() === 'COD'
+                                    ? 'bg-amber-50 text-amber-800 ring-amber-600/30 hover:bg-amber-100'
+                                    : String(order.payment_method?.code || '').toUpperCase() === 'TRANSFER'
+                                        ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/30 hover:bg-emerald-100'
+                                        : 'bg-indigo-50 text-indigo-700 ring-indigo-200/80 hover:bg-indigo-100'"
+                            >
+                                <option v-for="pm in paymentMethods" :key="pm.id" :value="pm.id">
+                                    {{ pm.code }}
+                                </option>
+                            </select>
+                        </div>
+                        <div class="text-xs text-slate-500 font-medium mt-1.5">
+                            Qty: <strong class="text-slate-800">{{ formatBox(order.total_box) }} Box</strong>
+                        </div>
+                    </td>
+
+                    <!-- 4. Omset, Tagihan Dealer, Ongkir, Biaya COD 3.33% -->
+                    <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap align-top">
+                        <div class="font-bold text-slate-900">{{ formatCurrency(order.gross_revenue) }}</div>
+                        <div class="text-[11px] text-slate-500 font-sans mt-0.5">
+                            Tagihan: <span class="font-mono text-slate-700">{{ formatCurrency(order.cogs_total) }}</span>
+                            <span
+                                v-if="order.cogs_tier"
+                                class="ml-1 px-1.5 py-0 rounded text-[10px] font-bold"
+                                :class="order.cogs_tier === 'entry_dealer' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-50 text-indigo-700'"
+                            >
+                                {{ order.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer (JD)' }}
+                            </span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 font-sans mt-0.5">
+                            Ongkir {{ formatCurrency(order.shipping_cost) }}
+                            <template v-if="String(order.payment_method?.code || '').toUpperCase() === 'COD'">
+                                • <span class="text-amber-700 font-semibold">COD 3,33%: {{ formatCurrency(order.payment_fee_amount) }}</span>
+                            </template>
+                            <template v-else-if="String(order.payment_method?.code || '').toUpperCase() === 'TRANSFER'">
+                                • <span class="text-emerald-600 font-semibold">COD: Rp 0</span>
+                            </template>
+                        </div>
+                    </td>
+
+                    <!-- 5. Gross Profit -->
+                    <td class="px-4 py-3.5 text-right font-extrabold font-mono whitespace-nowrap align-top text-sm" :class="order.gross_profit >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                        {{ formatCurrency(order.gross_profit) }}
+                    </td>
+
+                    <!-- 6. Status Pengiriman + Pencairan Dana -->
+                    <td class="px-4 py-3.5 align-top whitespace-nowrap">
+                        <select
+                            :value="order.shipping_status"
+                            @change="updateOrderStatus(order.id, $event)"
+                            class="w-full min-w-[130px] text-xs rounded-xl py-1.5 pl-2.5 pr-7 font-bold transition-all shadow-2xs cursor-pointer ring-1 ring-inset"
+                            :class="{
+                                'bg-emerald-50 text-emerald-800 ring-emerald-600/30 hover:bg-emerald-100': order.shipping_status === 'terkirim',
+                                'bg-amber-50 text-amber-800 ring-amber-600/30 hover:bg-amber-100': order.shipping_status === 'dalam_proses',
+                                'bg-sky-50 text-sky-800 ring-sky-600/30 hover:bg-sky-100': order.shipping_status === 'proses_cair',
+                                'bg-rose-50 text-rose-800 ring-rose-600/30 hover:bg-rose-100': order.shipping_status === 'return',
+                                'bg-orange-50 text-orange-800 ring-orange-600/30 hover:bg-orange-100': order.shipping_status === 'bermasalah',
+                            }"
+                        >
+                            <option value="dalam_proses">Dalam Proses</option>
+                            <option value="terkirim">Terkirim</option>
+                            <option value="proses_cair">Proses Cair</option>
+                            <option value="return">Return</option>
+                            <option value="bermasalah">Bermasalah</option>
+                        </select>
+
+                        <div class="mt-1.5 flex flex-col items-start gap-0.5">
+                            <span
+                                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                                :class="disbursementBadge(order).cls"
+                            >
+                                <CheckCircle2 v-if="(order.advertiser_is_jd && order.jd_payout_status === 'sudah_tf') || (!order.advertiser_is_jd && order.reconciliation_status === 'matched' && String(order.payment_method?.code || '').toUpperCase() === 'COD')" class="w-3 h-3 shrink-0" />
+                                <span>{{ disbursementBadge(order).label }}</span>
+                            </span>
+                            <template v-if="order.advertiser_is_jd">
+                                <div v-if="order.jd_payout_status === 'sudah_tf' && order.jd_transferred_at" class="text-[11px] text-emerald-700 font-medium">
+                                    {{ formatDate(order.jd_transferred_at) }}
+                                    <span v-if="order.jd_transfer_reference" class="font-mono">• {{ order.jd_transfer_reference }}</span>
+                                </div>
+                                <Link
+                                    v-else-if="order.shipping_status === 'terkirim' && order.jd_payout_status !== 'sudah_tf'"
+                                    :href="route('advertiser-jd.index', { advertiser_id: order.advertiser_user_id, payout_status: 'siap_cair' })"
+                                    class="text-[11px] text-indigo-600 hover:underline font-semibold"
+                                >
+                                    Tandai di Portal JD &rarr;
+                                </Link>
+                            </template>
+                        </div>
+                    </td>
+
+                    <!-- 7. Checklist CRM -->
+                    <td class="px-4 py-3.5 text-center whitespace-nowrap align-top">
+                        <div class="inline-flex items-center gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/90">
+                            <button
+                                @click="toggleChecklist(order.id, 'crm_order', !!order.checklist?.crm_order_at)"
+                                type="button"
+                                title="O (Order)"
+                                class="px-2 py-1 text-[11px] rounded-lg font-extrabold transition cursor-pointer"
+                                :class="order.checklist?.crm_order_at ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'"
+                            >
+                                O
+                            </button>
+                            <button
+                                @click="toggleChecklist(order.id, 'crm_repeat', !!order.checklist?.crm_repeat_at)"
+                                type="button"
+                                title="R (Repeat)"
+                                class="px-2 py-1 text-[11px] rounded-lg font-extrabold transition cursor-pointer"
+                                :class="order.checklist?.crm_repeat_at ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'"
+                            >
+                                R
+                            </button>
+                            <button
+                                @click="toggleChecklist(order.id, 'crm_fu', !!order.checklist?.crm_fu_at)"
+                                type="button"
+                                title="F (Follow up)"
+                                class="px-2 py-1 text-[11px] rounded-lg font-extrabold transition cursor-pointer"
+                                :class="order.checklist?.crm_fu_at ? 'bg-amber-500 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'"
+                            >
+                                F
+                            </button>
+                            <button
+                                @click="toggleChecklist(order.id, 'crm_fu_db', !!order.checklist?.crm_fu_db_at)"
+                                type="button"
+                                title="F (DB) - Follow up Database"
+                                class="px-2 py-1 text-[11px] rounded-lg font-extrabold transition cursor-pointer"
+                                :class="order.checklist?.crm_fu_db_at ? 'bg-purple-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'"
+                            >
+                                F(DB)
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+                <tr v-if="!orders || orders.length === 0">
+                    <td colspan="7" class="text-center py-12 text-slate-400">
+                        {{ emptyText }}
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</template>

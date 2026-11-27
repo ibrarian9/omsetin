@@ -1,0 +1,50 @@
+<script setup lang="ts">
+import { Link } from '@inertiajs/vue3';
+import { Sparkles, Layers, Plus } from 'lucide-vue-next';
+
+const tabs = [
+    {
+        key: 'ai',
+        label: 'Paste Chat WA',
+        hint: 'Otomatis & AI',
+        href: route('orders.ai-import'),
+        active: () => route().current('orders.ai-import*'),
+        icon: Sparkles,
+    },
+    {
+        key: 'batch',
+        label: 'Tabel Banyak',
+        hint: 'Multi-baris',
+        href: route('orders.batch-create'),
+        active: () => route().current('orders.batch-create'),
+        icon: Layers,
+    },
+    {
+        key: 'single',
+        label: 'Form Satuan',
+        hint: '1 Order',
+        href: route('orders.create'),
+        active: () => route().current('orders.create'),
+        icon: Plus,
+    },
+];
+</script>
+
+<template>
+    <div class="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 border border-slate-200">
+        <Link
+            v-for="tab in tabs"
+            :key="tab.key"
+            :href="tab.href"
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+            :class="tab.active()
+                ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'"
+        >
+            <component :is="tab.icon" class="w-3.5 h-3.5 shrink-0" />
+            <span>{{ tab.label }}</span>
+            <span class="hidden sm:inline text-[10px] font-normal opacity-75">({{ tab.hint }})</span>
+        </Link>
+    </div>
+</template>
+

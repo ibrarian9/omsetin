@@ -1,0 +1,198 @@
+<script setup lang="ts">
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
+import { Head } from '@inertiajs/vue3';
+import { ref, computed, watch } from 'vue';
+import { Search, Package } from 'lucide-vue-next';
+import { formatBox } from '@/utils/number';
+import TablePaginationBar from '@/Components/TablePaginationBar.vue';
+
+const props = defineProps<{
+    products: any[];
+    bundles: any[];
+}>();
+
+const searchQuery = ref('');
+const bundlePerPage = ref<number>(20);
+const bundlePage = ref<number>(1);
+
+const filteredBundles = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase();
+    if (!q) return props.bundles;
+    return props.bundles.filter((b: any) =>
+        (b.name || '').toLowerCase().includes(q) ||
+        (b.code || '').toLowerCase().includes(q)
+    );
+});
+
+const bundleTotalPages = computed(() => Math.max(1, Math.ceil(filteredBundles.value.length / bundlePerPage.value)));
+const paginatedBundles = computed(() => {
+    const start = (bundlePage.value - 1) * bundlePerPage.value;
+    return filteredBundles.value.slice(start, start + bundlePerPage.value);
+});
+const bundleFrom = computed(() => (filteredBundles.value.length ? (bundlePage.value - 1) * bundlePerPage.value + 1 : 0));
+const bundleTo = computed(() => Math.min(bundlePage.value * bundlePerPage.value, filteredBundles.value.length));
+
+watch([searchQuery, bundlePerPage], () => {
+    bundlePage.value = 1;
+});
+
+function formatCurrency(val: number): string {
+    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
+}
+
+function juniorPrice(b: any): number {
+    return Number(b.junior_dealer_cogs || b.cogs_price || 0);
+}
+
+function entryPrice(b: any): number {
+    return Number(b.entry_dealer_cogs || b.cogs_price || 0);
+}
+</script>
+
+<template>
+    <Head title="Katalog Produk & Paket Bundling (Produkv2)" />
+
+    <AuthenticatedLayout>
+        <template #header>
+            <div>
+                <h2 class="text-xl font-bold leading-tight text-slate-900">
+                    Master Katalog Produk &amp; Paket Bundling (Produkv2)
+                </h2>
+                <p class="text-xs text-slate-500 mt-1">
+                    Daftar {{ bundles.length }} paket aktif dengan tarif Tagihan Junior Dealer (JD Modal Sendiri) &amp; Entry Dealer (Ketua Tim &amp; Advertiser Modal Tim)
+                </p>
+            </div>
+        </template>
+
+        <div class="space-y-8">
+            <!-- Katalog Paket Bundling -->
+            <div class="om-panel">
+                <div class="om-panel-header border-l-4 border-l-indigo-600">
+                    <div class="flex items-center gap-2.5">
+                        <div class="p-2 bg-indigo-100/80 text-indigo-700 rounded-xl">
+                            <Package class="w-4 h-4" />
+                        </div>
+                        <div>
+                            <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
+                                Daftar Paket Produk ({{ filteredBundles.length }} / {{ bundles.length }} Paket)
+                            </h3>
+                            <p class="text-xs text-slate-500">
+                                Tagihan <strong>Junior Dealer</strong> khusus order JD (modal sendiri); <strong>Entry Dealer</strong> berlaku untuk Ketua Tim &amp; Advertiser (modal tim)
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="relative w-full sm:w-72">
+                        <Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                            v-model="searchQuery"
+                            type="text"
+                            placeholder="Cari nama paket atau SKU..."
+                            class="w-full pl-9 pr-3 py-2 text-xs rounded-xl border-slate-300 bg-white focus:ring-indigo-500 focus:border-indigo-500"
+                        />
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="om-table">
+                        <thead>
+                            <tr>
+                                <th class="px-4 py-3.5">Nama Paket &amp; SKU</th>
+                                <th class="px-4 py-3.5 text-center">Box &amp; PV</th>
+                                <th class="px-4 py-3.5 text-right">Harga Jual (Omset)</th>
+                                <th class="px-4 py-3.5 text-right">Junior Dealer (JD)</th>
+                                <th class="px-4 py-3.5 text-right">Entry Dealer (Tim/Ketua)</th>
+                                <th class="px-4 py-3.5 text-right">Margin Kotor (JD / Tim)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="b in paginatedBundles" :key="b.id">
+                                <td class="px-4 py-3.5">
+                                    <div class="font-bold text-slate-900">{{ b.name }}</div>
+                                    <div class="text-xs font-mono text-slate-400 mt-0.5">{{ b.code }}</div>
+                                </td>
+                                <td class="px-4 py-3.5 text-center whitespace-nowrap">
+                                    <div class="font-bold text-indigo-600">{{ formatBox(b.total_box) }} Box</div>
+                                    <div v-if="b.pv" class="text-[11px] text-slate-400 font-mono">PV: {{ b.pv }}</div>
+                                </td>
+                                <td class="px-4 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">{{ formatCurrency(b.selling_price) }}</td>
+                                <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
+                                    <span class="font-bold text-indigo-700">{{ formatCurrency(juniorPrice(b)) }}</span>
+                                    <div class="text-[11px] text-slate-400 font-sans">Tarif JD (Modal Sendiri)</div>
+                                </td>
+                                <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
+                                    <span class="font-bold text-amber-700">{{ formatCurrency(entryPrice(b)) }}</span>
+                                    <div class="text-[11px] text-slate-400 font-sans">Tarif Ketua &amp; Adv Tim</div>
+                                </td>
+                                <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
+                                    <div class="font-bold text-emerald-600">
+                                        JD: {{ formatCurrency(Number(b.selling_price) - juniorPrice(b)) }}
+                                    </div>
+                                    <div class="text-xs font-semibold text-emerald-700">
+                                        Tim: {{ formatCurrency(Number(b.selling_price) - entryPrice(b)) }}
+                                    </div>
+                                </td>
+                            </tr>
+                            <tr v-if="paginatedBundles.length === 0">
+                                <td colspan="6" class="px-4 py-10 text-center text-slate-400">
+                                    Tidak ditemukan paket dengan kata kunci "{{ searchQuery }}".
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <TablePaginationBar
+                    mode="client"
+                    :from="bundleFrom"
+                    :to="bundleTo"
+                    :total="filteredBundles.length"
+                    :per-page="bundlePerPage"
+                    :current-page="bundlePage"
+                    :total-pages="bundleTotalPages"
+                    item-label="paket"
+                    @update:current-page="bundlePage = $event"
+                    @update:per-page="bundlePerPage = $event"
+                />
+            </div>
+
+            <!-- Base SKUs -->
+            <div class="om-panel">
+                <div class="om-panel-header border-l-4 border-l-amber-500">
+                    <div>
+                        <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">Base SKU Satuan Gudang</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">Referensi stok unit dan harga dasar masing-masing produk</p>
+                    </div>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="om-table">
+                        <thead>
+                            <tr>
+                                <th class="px-4 py-3.5">SKU</th>
+                                <th class="px-4 py-3.5">Nama Produk</th>
+                                <th class="px-4 py-3.5 text-center">Tipe</th>
+                                <th class="px-4 py-3.5 text-center">Box Eq</th>
+                                <th class="px-4 py-3.5 text-right">Harga Jual</th>
+                                <th class="px-4 py-3.5 text-right">Tagihan Junior Dealer</th>
+                                <th class="px-4 py-3.5 text-right">Tagihan Entry Dealer</th>
+                                <th class="px-4 py-3.5 text-center">Stok Gudang</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="p in products" :key="p.id">
+                                <td class="px-4 py-3.5 font-mono font-bold text-slate-900">{{ p.sku }}</td>
+                                <td class="px-4 py-3.5 font-medium">{{ p.name }}</td>
+                                <td class="px-4 py-3.5 text-center uppercase font-bold text-[11px] text-slate-500">{{ p.type }}</td>
+                                <td class="px-4 py-3.5 text-center font-bold text-indigo-600">{{ p.box_equivalent }}</td>
+                                <td class="px-4 py-3.5 text-right font-mono font-medium text-slate-900">{{ formatCurrency(p.base_selling_price) }}</td>
+                                <td class="px-4 py-3.5 text-right font-mono text-indigo-700 font-semibold">{{ formatCurrency(p.junior_dealer_cogs || p.base_cogs_price) }}</td>
+                                <td class="px-4 py-3.5 text-right font-mono text-amber-700 font-semibold">{{ formatCurrency(p.entry_dealer_cogs || p.base_cogs_price) }}</td>
+                                <td class="px-4 py-3.5 text-center font-bold text-slate-800">{{ p.current_stock }} unit</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </AuthenticatedLayout>
+</template>
