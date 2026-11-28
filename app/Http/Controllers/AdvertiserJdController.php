@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Concerns\TeamScope;
 use App\Models\AdDailyMetric;
 use App\Models\JdPayoutRequest;
 use App\Models\Order;
@@ -73,36 +74,29 @@ class AdvertiserJdController extends Controller
         $jdUserIds = $advertisersMeta->where('is_junior_dealer', true)->pluck('id')->all();
         $isOrderJd = fn ($o) => $o->advertiser_user_id && isset($jdPairSet["{$o->team_id}_{$o->advertiser_user_id}"]);
 
-        // Fetch Ad Spend metrics for non-leader Advertisers & JDs
+        // Fetch Ad Spend metrics for non-leader Advertisers & JDs (narrow columns)
         $adQuery = AdDailyMetric::withoutGlobalScopes()
             ->when($selectedTeamId === -1, fn ($q) => $q->whereRaw('1 = 0'))
             ->when($selectedTeamId !== null && $selectedTeamId > 0, fn ($q) => $q->where('team_id', $selectedTeamId))
             ->when(!empty($monitorUserIds), fn ($q) => $q->whereIn('advertiser_user_id', $monitorUserIds), fn ($q) => $q->whereRaw('1 = 0'))
             ->when($startDate && $endDate, fn ($q) => $q->whereBetween('metric_date', [$startDate, $endDate]));
-        $allAds = $adQuery->get();
+        $allAds = $adQuery->get(['id', 'advertiser_user_id', 'spend_before_tax', 'tax_amount', 'total_spend_with_tax', 'total_chats']);
         $adsByAdv = $allAds->groupBy(fn ($m) => (int) ($m->advertiser_user_id ?: 0));
 
-        // Fetch Orders for non-leader Advertisers & JDs
-        $baseOrdersQuery = Order::withoutGlobalScopes()
-            ->with([
-                'customer:id,name,phone_normalized',
-                'cs:id,name,cs_code',
-                'advertiser:id,name,cs_code',
-                'courier:id,code,name,tracking_url_template',
-                'paymentMethod:id,code,name',
-                'items:id,order_id,item_label,qty,box_qty',
-                'jdPayoutRequest:id,request_code,status',
-                'jdTransferredBy:id,name',
-            ])
+        // Base filter scope WITHOUT eager loading relations (used for fast lean stats & paginated query below)
+        $scopedOrdersBase = Order::withoutGlobalScope(TeamScope::class)
             ->when($selectedTeamId === -1, fn ($q) => $q->whereRaw('1 = 0'))
             ->when($selectedTeamId !== null && $selectedTeamId > 0, fn ($q) => $q->where('team_id', $selectedTeamId))
             ->when(!empty($monitorUserIds), fn ($q) => $q->whereIn('advertiser_user_id', $monitorUserIds), fn ($q) => $q->whereRaw('1 = 0'))
             ->when($startDate && $endDate, fn ($q) => $q->whereBetween('order_date', [$startDate, $endDate]));
 
-        $allPeriodOrders = (clone $baseOrdersQuery)->get();
+        // Lean columns ONLY (zero relations) for per-advertiser summary cards
+        $allPeriodOrders = (clone $scopedOrdersBase)->get([
+            'id', 'team_id', 'advertiser_user_id', 'shipping_status', 'jd_payout_status',
+            'total_box', 'gross_revenue', 'cogs_total', 'gross_profit',
+        ]);
         $ordersByAdv = $allPeriodOrders->groupBy(fn ($o) => (int) ($o->advertiser_user_id ?: 0));
 
-        // Consolidate monitoring metrics per member; disbursement counts & totals apply ONLY to JD
         $advIdsInData = $advertisersMeta->pluck('id')->values();
         $fallbackUsers = User::whereIn('id', $advIdsInData)->get(['id', 'name', 'cs_code'])->keyBy('id');
 
@@ -189,8 +183,7 @@ class AdvertiserJdController extends Controller
             });
         };
 
-        // Filtered Orders & Stats for active selection
-        $filteredOrdersQuery = (clone $baseOrdersQuery)
+        $filteredScope = (clone $scopedOrdersBase)
             ->when($selectedAdvertiserId, fn ($q) => $q->where('advertiser_user_id', $selectedAdvertiserId))
             ->when($shippingStatus !== '', fn ($q) => $q->where('shipping_status', $shippingStatus))
             ->when($payoutStatus !== '', function ($q) use ($payoutStatus, $applyJdExistsScope) {
@@ -214,11 +207,13 @@ class AdvertiserJdController extends Controller
                     $applyJdExistsScope($q);
                     $q->where('jd_payout_status', 'sudah_tf');
                 }
-            })
-            ->latest('order_date')
-            ->latest('id');
+            });
 
-        $filteredStatsOrders = (clone $filteredOrdersQuery)->get();
+        // Single lean query for filtered KPIs (NO duplicate relation eager loading!)
+        $filteredStatsOrders = (clone $filteredScope)->get([
+            'id', 'team_id', 'advertiser_user_id', 'shipping_status', 'jd_payout_status',
+            'total_box', 'gross_revenue', 'gross_profit',
+        ]);
         $filteredAdSpend = (float) ($selectedAdvertiserId ? $adsByAdv->get($selectedAdvertiserId, collect()) : $allAds)->sum('total_spend_with_tax');
         $filteredChats = (int) ($selectedAdvertiserId ? $adsByAdv->get($selectedAdvertiserId, collect()) : $allAds)->sum('total_chats');
 
@@ -253,7 +248,21 @@ class AdvertiserJdController extends Controller
         ];
 
         $perPage = $this->resolvePerPage($request);
-        $orders = $filteredOrdersQuery->paginate($perPage)->withQueryString();
+        $orders = (clone $filteredScope)
+            ->with([
+                'customer:id,name,phone_normalized',
+                'cs:id,name,cs_code',
+                'advertiser:id,name,cs_code',
+                'courier:id,code,name,tracking_url_template',
+                'paymentMethod:id,code,name',
+                'items:id,order_id,item_label,qty,box_qty',
+                'jdPayoutRequest:id,request_code,status',
+                'jdTransferredBy:id,name',
+            ])
+            ->latest('order_date')
+            ->latest('id')
+            ->paginate($perPage)
+            ->withQueryString();
         $orders->getCollection()->transform(function ($o) use ($isOrderJd) {
             $o->setAttribute('tracking_url', $o->tracking_url);
             $o->setAttribute('item_label', $o->items->first()?->item_label ?? 'Paket Order');
@@ -321,24 +330,39 @@ class AdvertiserJdController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        $orders = Order::withoutGlobalScopes()->whereIn('id', $validated['order_ids'])->get();
-        if (!$request->user()->canAccessAllTeams()) {
-            foreach ($orders->pluck('team_id')->filter()->unique() as $ordTeamId) {
-                if (!$this->canManagePayouts($request->user(), (int) $ordTeamId)) {
-                    abort(403, 'Anda hanya dapat mencairkan dana JD untuk tim Anda sendiri.');
+        $transferredCount = 0;
+
+        DB::transaction(function () use ($validated, $request, &$transferredCount) {
+            $lockedOrders = Order::withoutGlobalScope(TeamScope::class)
+                ->whereIn('id', $validated['order_ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($lockedOrders->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'order_ids' => 'Order yang dipilih tidak ditemukan.',
+                ]);
+            }
+
+            if (!$request->user()->canAccessAllTeams()) {
+                foreach ($lockedOrders->pluck('team_id')->filter()->unique() as $ordTeamId) {
+                    if (!$this->canManagePayouts($request->user(), (int) $ordTeamId)) {
+                        abort(403, 'Anda hanya dapat mencairkan dana JD untuk tim Anda sendiri.');
+                    }
                 }
             }
-        }
-        $this->ensureAllOrdersDelivered($orders);
 
-        $ordersToTransfer = $orders->where('jd_payout_status', '!=', 'sudah_tf')->values();
-        if ($ordersToTransfer->isEmpty()) {
-            throw ValidationException::withMessages([
-                'order_ids' => 'Semua order yang dipilih sudah ditandai Sudah Dicairkan sebelumnya.',
-            ]);
-        }
+            $this->ensureAllOrdersDelivered($lockedOrders);
 
-        DB::transaction(function () use ($ordersToTransfer, $validated, $request) {
+            $ordersToTransfer = $lockedOrders->where('jd_payout_status', '!=', 'sudah_tf')->values();
+            if ($ordersToTransfer->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'order_ids' => 'Semua order yang dipilih sudah ditandai Sudah Dicairkan sebelumnya.',
+                ]);
+            }
+
+            $transferredCount = $ordersToTransfer->count();
             $now = now();
             $userId = $request->user()->id;
             $ref = isset($validated['transfer_reference']) && trim($validated['transfer_reference']) !== ''
@@ -350,6 +374,17 @@ class AdvertiserJdController extends Controller
 
             $grouped = $ordersToTransfer->groupBy(fn ($o) => "{$o->team_id}_{$o->advertiser_user_id}");
             $prefix = 'CAIR-' . $now->format('Ymd') . '-';
+
+            $latestCode = JdPayoutRequest::withoutGlobalScopes()
+                ->where('request_code', 'like', $prefix . '%')
+                ->orderByDesc('request_code')
+                ->lockForUpdate()
+                ->value('request_code');
+
+            $seq = 1;
+            if ($latestCode && preg_match('/-(\d+)$/', (string) $latestCode, $m)) {
+                $seq = ((int) $m[1]) + 1;
+            }
 
             foreach ($grouped as $groupOrders) {
                 $firstOrder = $groupOrders->first();
@@ -363,7 +398,6 @@ class AdvertiserJdController extends Controller
                     ->whereBetween('metric_date', [$periodStart, $periodEnd])
                     ->sum('total_spend_with_tax');
 
-                $seq = JdPayoutRequest::withoutGlobalScopes()->where('request_code', 'like', $prefix . '%')->count() + 1;
                 do {
                     $code = $prefix . str_pad((string) $seq, 3, '0', STR_PAD_LEFT);
                     $seq++;
@@ -421,7 +455,7 @@ class AdvertiserJdController extends Controller
             }
         });
 
-        return back()->with('success', $ordersToTransfer->count() . ' order JD berhasil dicatat Sudah Dicairkan (TF).');
+        return back()->with('success', $transferredCount . ' order JD berhasil dicatat Sudah Dicairkan (TF).');
     }
 
     protected function canManagePayouts(User $user, ?int $teamId = null): bool

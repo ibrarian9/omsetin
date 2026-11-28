@@ -5,6 +5,7 @@ import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
 import { Plus, Copy, Trash2, AlertTriangle, Sparkles, Save, ArrowLeft, Loader2, X, SlidersHorizontal, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo } from '@/utils/performance';
+import { INDONESIA_PROVINCES } from '@/utils/regions';
 
 const props = defineProps<{
     bundles: any[];
@@ -29,6 +30,9 @@ interface OrderBatchRow {
     customer_name: string;
     customer_phone: string;
     customer_address: string;
+    customer_province: string;
+    customer_city: string;
+    customer_subdistrict: string;
     advertiser_user_id: number | string;
     cs_user_id: number | string;
     closing_type: string;
@@ -96,6 +100,9 @@ function createEmptyRow(): OrderBatchRow {
         customer_name: '',
         customer_phone: '',
         customer_address: '',
+        customer_province: '',
+        customer_city: '',
+        customer_subdistrict: '',
         advertiser_user_id: preset.value.advertiser_user_id,
         cs_user_id: preset.value.cs_user_id,
         closing_type: preset.value.closing_type,
@@ -563,9 +570,24 @@ function submitBatch() {
                                     <input
                                         type="text"
                                         v-model="row.customer_address"
-                                        placeholder="Alamat singkat / Kota..."
-                                        class="w-full text-[10px] rounded-md border-slate-300 py-0.5 px-2 text-slate-500"
+                                        placeholder="Alamat lengkap..."
+                                        class="w-full text-[10px] rounded-md border-slate-300 py-0.5 px-2 text-slate-600"
                                     />
+                                    <div class="grid grid-cols-2 gap-1">
+                                        <input
+                                            type="text"
+                                            list="batch-province-options"
+                                            v-model="row.customer_province"
+                                            placeholder="Provinsi..."
+                                            class="w-full text-[10px] rounded-md border-slate-300 py-0.5 px-1.5 text-slate-600"
+                                        />
+                                        <input
+                                            type="text"
+                                            v-model="row.customer_city"
+                                            placeholder="Kota / Kab..."
+                                            class="w-full text-[10px] rounded-md border-slate-300 py-0.5 px-1.5 text-slate-600"
+                                        />
+                                    </div>
                                 </td>
 
                                 <!-- Paket Bundling -->
@@ -733,6 +755,9 @@ function submitBatch() {
                 </div>
             </div>
         </div>
+        <datalist id="batch-province-options">
+            <option v-for="prov in INDONESIA_PROVINCES" :key="prov" :value="prov" />
+        </datalist>
     </AuthenticatedLayout>
 </template>
 

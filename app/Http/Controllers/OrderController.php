@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Actions\Reports\RebuildDailySnapshotAction;
+use App\Concerns\TeamScope;
 use App\Models\BonusShipment;
 use App\Models\Courier;
 use App\Models\Customer;
@@ -19,6 +20,7 @@ use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\OrderFinancialCalculator;
 use Carbon\Carbon;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -40,7 +42,7 @@ class OrderController extends Controller
 
         $activeTab = in_array($request->query('tab'), ['daily', 'all'], true) ? $request->query('tab') : 'all';
 
-        $baseQuery = Order::withoutGlobalScopes();
+        $baseQuery = Order::withoutGlobalScope(TeamScope::class);
 
         if ($teamId === -1) {
             $baseQuery->whereRaw('1 = 0');
@@ -94,8 +96,23 @@ class OrderController extends Controller
             $baseQuery->where('cs_user_id', $request->query('cs_id'));
         }
 
-        if ($request->filled('advertiser_id')) {
-            $baseQuery->where('advertiser_user_id', $request->query('advertiser_id'));
+        $permissions = $user->teamPermissionProfile($teamId);
+
+        // Auto-filter Daftar Order ke akun login sendiri khusus untuk JD & Advertiser (non-Manager)
+        $shouldDefaultToSelf = false;
+        if (!$permissions['is_manager'] && !$user->canAccessAllTeams()) {
+            $shouldDefaultToSelf = (bool) ($permissions['is_advertiser'] || $permissions['is_junior_dealer']);
+        }
+
+        if ($request->query->has('advertiser_id')) {
+            $rawAdv = trim((string) $request->query('advertiser_id', 'all'));
+            $advertiserFilter = ($rawAdv === '' || $rawAdv === 'all') ? 'all' : (string) ((int) $rawAdv);
+        } else {
+            $advertiserFilter = $shouldDefaultToSelf ? (string) $user->id : 'all';
+        }
+
+        if ($advertiserFilter !== 'all') {
+            $baseQuery->where('advertiser_user_id', (int) $advertiserFilter);
         }
 
         if ($request->filled('search')) {
@@ -124,19 +141,14 @@ class OrderController extends Controller
 
         $isOrderJd = fn ($o) => $o->advertiser_user_id && $jdPairSet->has("{$o->team_id}_{$o->advertiser_user_id}");
 
-        $statsOrders = (clone $baseQuery)
-            ->with(['courier:id,code', 'paymentMethod:id,code'])
-            ->get([
-                'id', 'team_id', 'advertiser_user_id', 'order_date', 'shipping_status',
-                'gross_revenue', 'cogs_total', 'cogs_tier', 'total_box', 'gross_profit',
-                'courier_id', 'payment_method_id', 'jd_payout_status', 'reconciliation_status',
-            ]);
+        // Fast SQL rollups (avoids loading thousands of full Order models into memory)
+        $dailyTrendRows = (clone $baseQuery)
+            ->selectRaw('DATE(order_date) as d, COUNT(*) as orders_count, COALESCE(SUM(gross_revenue), 0) as daily_revenue, COALESCE(SUM(gross_profit), 0) as daily_profit')
+            ->groupByRaw('DATE(order_date)')
+            ->orderByRaw('DATE(order_date) DESC')
+            ->get();
 
-        $allDates = $statsOrders
-            ->map(fn ($o) => Carbon::parse($o->order_date)->toDateString())
-            ->unique()
-            ->sortDesc()
-            ->values();
+        $allDates = $dailyTrendRows->pluck('d')->values();
 
         $perPage = $this->resolvePerPage($request);
         $perPageDays = $perPage;
@@ -145,7 +157,7 @@ class OrderController extends Controller
 
         $pageOrders = $pageDates->isNotEmpty()
             ? (clone $baseQuery)
-                ->with(['customer', 'cs', 'advertiser', 'courier', 'paymentMethod', 'team', 'checklist', 'items:id,order_id,product_bundle_id,item_label', 'jdTransferredBy:id,name', 'jdPayoutRequest:id,request_code,status'])
+                ->with(['customer', 'cs:id,name,cs_code', 'advertiser:id,name,cs_code', 'courier:id,code,name,tracking_url_template', 'paymentMethod:id,code,name', 'team:id,code,name', 'checklist', 'items:id,order_id,product_bundle_id,item_label', 'jdTransferredBy:id,name', 'jdPayoutRequest:id,request_code,status'])
                 ->whereIn('order_date', $pageDates->all())
                 ->latest('order_date')
                 ->latest('id')
@@ -194,19 +206,28 @@ class OrderController extends Controller
             ['path' => $request->url(), 'query' => $request->query()]
         ))->appends(array_merge($request->except('page'), ['tab' => 'daily', 'per_page' => $perPage]));
 
-        $daysPagination = [
-            'links' => $daysPaginator->linkCollection()->toArray(),
-            'from' => $daysPaginator->firstItem(),
-            'to' => $daysPaginator->lastItem(),
-            'total' => $allDates->count(),
-            'per_page' => $perPageDays,
-            'total_orders_count' => $statsOrders->count(),
-        ];
+        $allowedSorts = ['order_date', 'customer_name', 'gross_revenue', 'gross_profit', 'shipping_status'];
+        $sortBy = in_array($request->query('sort_by'), $allowedSorts, true)
+            ? (string) $request->query('sort_by')
+            : 'order_date';
+        $sortDir = strtolower((string) $request->query('sort_dir', 'desc')) === 'asc' ? 'asc' : 'desc';
 
-        $orders = (clone $baseQuery)
-            ->with(['customer', 'cs', 'advertiser', 'courier', 'paymentMethod', 'team', 'checklist', 'items:id,order_id,product_bundle_id,item_label', 'jdTransferredBy:id,name', 'jdPayoutRequest:id,request_code,status'])
-            ->latest('order_date')
-            ->latest('id')
+        $ordersQuery = (clone $baseQuery)
+            ->with(['customer', 'cs:id,name,cs_code', 'advertiser:id,name,cs_code', 'courier:id,code,name,tracking_url_template', 'paymentMethod:id,code,name', 'team:id,code,name', 'checklist', 'items:id,order_id,product_bundle_id,item_label', 'jdTransferredBy:id,name', 'jdPayoutRequest:id,request_code,status']);
+
+        match ($sortBy) {
+            'customer_name' => $ordersQuery->orderBy(
+                Customer::withoutGlobalScopes()
+                    ->select('name')
+                    ->whereColumn('customers.id', 'orders.customer_id')
+                    ->limit(1),
+                $sortDir
+            ),
+            default => $ordersQuery->orderBy($sortBy, $sortDir),
+        };
+
+        $orders = $ordersQuery
+            ->orderBy('id', $sortBy === 'order_date' ? $sortDir : 'desc')
             ->paginate($perPage, ['*'], 'order_page')
             ->appends(array_merge($request->except('order_page'), ['tab' => 'all', 'per_page' => $perPage]));
 
@@ -217,21 +238,45 @@ class OrderController extends Controller
             return $o;
         });
 
-        $validStatsOrders = $statsOrders->where('shipping_status', '!=', 'return');
-        $totalOrders = $statsOrders->count();
-        $totalBox = round((float) $validStatsOrders->sum('total_box'), 2);
-        $totalRevenue = round((float) $validStatsOrders->sum('gross_revenue'), 2);
-        $totalGrossProfit = round((float) $statsOrders->sum('gross_profit'), 2);
+        $statsRow = (clone $baseQuery)
+            ->leftJoin('payment_methods as pm_stat', 'orders.payment_method_id', '=', 'pm_stat.id')
+            ->selectRaw("
+                COUNT(*) as total_orders,
+                SUM(CASE WHEN orders.shipping_status = 'terkirim' THEN 1 ELSE 0 END) as delivered_count,
+                SUM(CASE WHEN orders.shipping_status = 'dalam_proses' THEN 1 ELSE 0 END) as in_process_count,
+                SUM(CASE WHEN orders.shipping_status = 'proses_cair' THEN 1 ELSE 0 END) as proses_cair_count,
+                SUM(CASE WHEN orders.shipping_status = 'return' THEN 1 ELSE 0 END) as return_count,
+                SUM(CASE WHEN orders.shipping_status = 'bermasalah' THEN 1 ELSE 0 END) as bermasalah_count,
+                COALESCE(SUM(CASE WHEN orders.shipping_status != 'return' THEN orders.total_box ELSE 0 END), 0) as total_box,
+                COALESCE(SUM(CASE WHEN orders.shipping_status != 'return' THEN orders.gross_revenue ELSE 0 END), 0) as total_revenue,
+                COALESCE(SUM(orders.gross_profit), 0) as total_gross_profit,
+                SUM(CASE WHEN UPPER(COALESCE(pm_stat.code, '')) = 'COD' THEN 1 ELSE 0 END) as cod_count
+            ")
+            ->first();
+
+        $totalOrders = (int) ($statsRow?->total_orders ?? 0);
+        $totalBox = round((float) ($statsRow?->total_box ?? 0), 2);
+        $totalRevenue = round((float) ($statsRow?->total_revenue ?? 0), 2);
+        $totalGrossProfit = round((float) ($statsRow?->total_gross_profit ?? 0), 2);
         $avgOrderValue = $totalOrders > 0 ? round($totalRevenue / $totalOrders, 2) : 0;
         $avgBoxPerOrder = $totalOrders > 0 ? round($totalBox / $totalOrders, 1) : 0;
         $profitMargin = $totalRevenue > 0 ? round(($totalGrossProfit / $totalRevenue) * 100, 1) : 0;
 
         $statusCounts = [
-            'terkirim' => $statsOrders->where('shipping_status', 'terkirim')->count(),
-            'dalam_proses' => $statsOrders->where('shipping_status', 'dalam_proses')->count(),
-            'proses_cair' => $statsOrders->where('shipping_status', 'proses_cair')->count(),
-            'return' => $statsOrders->where('shipping_status', 'return')->count(),
-            'bermasalah' => $statsOrders->where('shipping_status', 'bermasalah')->count(),
+            'terkirim' => (int) ($statsRow?->delivered_count ?? 0),
+            'dalam_proses' => (int) ($statsRow?->in_process_count ?? 0),
+            'proses_cair' => (int) ($statsRow?->proses_cair_count ?? 0),
+            'return' => (int) ($statsRow?->return_count ?? 0),
+            'bermasalah' => (int) ($statsRow?->bermasalah_count ?? 0),
+        ];
+
+        $daysPagination = [
+            'links' => $daysPaginator->linkCollection()->toArray(),
+            'from' => $daysPaginator->firstItem(),
+            'to' => $daysPaginator->lastItem(),
+            'total' => $allDates->count(),
+            'per_page' => $perPageDays,
+            'total_orders_count' => $totalOrders,
         ];
 
         $deliveredCount = $statusCounts['terkirim'];
@@ -240,22 +285,34 @@ class OrderController extends Controller
         $deliverySuccessRate = $totalOrders > 0 ? round(($deliveredCount / $totalOrders) * 100, 1) : 0;
         $returnRate = $totalOrders > 0 ? round(($returnCount / $totalOrders) * 100, 1) : 0;
 
-        $codCount = $statsOrders->filter(fn ($o) => strtoupper($o->paymentMethod?->code ?? '') === 'COD')->count();
+        $codCount = (int) ($statsRow?->cod_count ?? 0);
         $transferCount = $totalOrders - $codCount;
         $codPercent = $totalOrders > 0 ? round(($codCount / $totalOrders) * 100, 1) : 0;
 
-        $jdStatsOrders = $statsOrders->filter($isOrderJd);
-        $jdDisbursedOrders = $jdStatsOrders->where('jd_payout_status', 'sudah_tf');
-        $jdDisbursedCount = $jdDisbursedOrders->count();
-        $jdDisbursedProfit = round((float) $jdDisbursedOrders->sum('gross_profit'), 2);
-        $jdReadyCount = $jdStatsOrders->where('shipping_status', 'terkirim')->where('jd_payout_status', '!=', 'sudah_tf')->count();
+        $jdStatsQuery = (clone $baseQuery);
+        $applyJdExistsScope($jdStatsQuery);
+        $jdStatsAgg = $jdStatsQuery->selectRaw("
+            SUM(CASE WHEN orders.jd_payout_status = 'sudah_tf' THEN 1 ELSE 0 END) as disbursed_count,
+            COALESCE(SUM(CASE WHEN orders.jd_payout_status = 'sudah_tf' THEN orders.gross_profit ELSE 0 END), 0) as disbursed_profit,
+            SUM(CASE WHEN orders.shipping_status = 'terkirim' AND orders.jd_payout_status != 'sudah_tf' THEN 1 ELSE 0 END) as ready_count
+        ")->first();
 
-        $dailyOrders = $statsOrders->groupBy(fn ($o) => Carbon::parse($o->order_date)->format('Y-m-d'))->sortKeys();
+        $jdDisbursedCount = (int) ($jdStatsAgg?->disbursed_count ?? 0);
+        $jdDisbursedProfit = round((float) ($jdStatsAgg?->disbursed_profit ?? 0), 2);
+        $jdReadyCount = (int) ($jdStatsAgg?->ready_count ?? 0);
+
+        $courierBreakdownRows = (clone $baseQuery)
+            ->leftJoin('couriers as c_stat', 'orders.courier_id', '=', 'c_stat.id')
+            ->selectRaw("UPPER(COALESCE(c_stat.code, 'LAINNYA')) as courier_code, COUNT(*) as orders_count")
+            ->groupByRaw("UPPER(COALESCE(c_stat.code, 'LAINNYA'))")
+            ->get();
+
+        $dailyTrendAsc = $dailyTrendRows->sortBy('d')->values();
         $chartData = [
-            'dates' => $dailyOrders->keys()->map(fn ($d) => Carbon::parse($d)->format('d M'))->values()->toArray(),
-            'dailyRevenue' => $dailyOrders->map(fn ($g) => (float) $g->sum('gross_revenue'))->values()->toArray(),
-            'dailyOrdersCount' => $dailyOrders->map(fn ($g) => $g->count())->values()->toArray(),
-            'dailyProfit' => $dailyOrders->map(fn ($g) => (float) $g->sum('gross_profit'))->values()->toArray(),
+            'dates' => $dailyTrendAsc->map(fn ($r) => Carbon::parse($r->d)->format('d M'))->values()->toArray(),
+            'dailyRevenue' => $dailyTrendAsc->map(fn ($r) => (float) $r->daily_revenue)->values()->toArray(),
+            'dailyOrdersCount' => $dailyTrendAsc->map(fn ($r) => (int) $r->orders_count)->values()->toArray(),
+            'dailyProfit' => $dailyTrendAsc->map(fn ($r) => (float) $r->daily_profit)->values()->toArray(),
             'statusBreakdown' => [
                 'labels' => ['Terkirim', 'Dalam Proses', 'Proses Cair', 'Return', 'Bermasalah'],
                 'data' => [
@@ -267,8 +324,8 @@ class OrderController extends Controller
                 ],
             ],
             'courierBreakdown' => [
-                'labels' => $statsOrders->groupBy(fn ($o) => strtoupper($o->courier?->code ?: 'Lainnya'))->keys()->toArray(),
-                'data' => $statsOrders->groupBy(fn ($o) => strtoupper($o->courier?->code ?: 'Lainnya'))->map->count()->values()->toArray(),
+                'labels' => $courierBreakdownRows->pluck('courier_code')->values()->toArray(),
+                'data' => $courierBreakdownRows->pluck('orders_count')->map(fn ($n) => (int) $n)->values()->toArray(),
             ],
         ];
 
@@ -319,15 +376,21 @@ class OrderController extends Controller
             ],
             'chartData' => $chartData,
             'filters' => array_merge(
-                $request->only(['tab', 'status', 'payout_status', 'cs_id', 'advertiser_id', 'search', 'start_date', 'end_date']),
-                ['per_page' => $perPage]
+                $request->only(['tab', 'status', 'payout_status', 'cs_id', 'search', 'start_date', 'end_date']),
+                [
+                    'advertiser_id' => $advertiserFilter,
+                    'defaulted_to_self' => $shouldDefaultToSelf,
+                    'per_page' => $perPage,
+                    'sort_by' => $sortBy,
+                    'sort_dir' => $sortDir,
+                ]
             ),
             'csList' => $csList,
             'advertiserList' => $advertiserList,
             'couriers' => $couriers,
             'paymentMethods' => $paymentMethods,
             'bundles' => $bundles,
-            'permissions' => $user->teamPermissionProfile($teamId),
+            'permissions' => $permissions,
         ]);
     }
 
@@ -387,13 +450,7 @@ class OrderController extends Controller
         $courier = Courier::findOrFail($validated['courier_id']);
         $paymentMethod = PaymentMethod::findOrFail($validated['payment_method_id']);
 
-        $customer = $this->upsertCustomerFromPayload($validated, $team->id);
-
         $orderDate = Carbon::parse($validated['order_date']);
-        $datePrefix = $orderDate->format('Ym');
-        $randomSeq = str_pad(Order::withoutGlobalScopes()->whereYear('order_date', $orderDate->year)->whereMonth('order_date', $orderDate->month)->count() + 1, 4, '0', STR_PAD_LEFT);
-        $orderNumber = strtoupper($team->code) . "-{$datePrefix}-{$randomSeq}";
-
         $cogsResolved = $this->calculator->resolveBundleCogs(
             $bundle,
             $team,
@@ -426,78 +483,105 @@ class OrderController extends Controller
         $isJdEligible = $validated['shipping_status'] === 'terkirim'
             && $this->isMemberJuniorDealer($team, isset($validated['advertiser_user_id']) ? (int) $validated['advertiser_user_id'] : null);
 
-        $order = Order::withoutGlobalScopes()->create([
-            'team_id' => $team->id,
-            'order_number' => $orderNumber,
-            'order_date' => $validated['order_date'],
-            'customer_id' => $customer->id,
-            'cs_user_id' => $validated['cs_user_id'],
-            'advertiser_user_id' => $validated['advertiser_user_id'] ?? null,
-            'created_by_user_id' => auth()->id() ?? $validated['cs_user_id'],
-            'closing_type' => $validated['closing_type'],
-            'lead_source_code' => $validated['lead_source_code'] ?? null,
-            'courier_id' => $courier->id,
-            'tracking_number' => $validated['tracking_number'] ?? null,
-            'shipping_status' => $validated['shipping_status'],
-            'shipping_notes' => $validated['shipping_notes'] ?? null,
-            'delivered_date' => $validated['shipping_status'] === 'terkirim' ? $validated['order_date'] : null,
-            'payment_method_id' => $paymentMethod->id,
-            'gross_revenue' => $grossRevenue,
-            'cogs_total' => $cogsTotal,
-            'cogs_tier' => $cogsResolved['tier'],
-            'shipping_cost' => $shippingCost,
-            'payment_fee_amount' => $paymentFee,
-            'promo_other_cost' => $promoOtherCost,
-            'total_box' => $totalBox,
-            'gross_profit' => $grossProfit,
-            'pending_payout_amount' => $pendingPayout,
-            'reconciliation_status' => 'unreconciled',
-            'jd_payout_status' => $isJdEligible ? 'siap_cair' : 'belum_sampai',
-            'jd_eligible_at' => $isJdEligible ? now() : null,
-        ]);
+        [$order, $customer, $orderNumber] = DB::transaction(function () use (
+            $team,
+            $validated,
+            $orderDate,
+            $bundle,
+            $courier,
+            $paymentMethod,
+            $grossRevenue,
+            $cogsTotal,
+            $cogsResolved,
+            $shippingCost,
+            $paymentFee,
+            $promoOtherCost,
+            $totalBox,
+            $grossProfit,
+            $pendingPayout,
+            $isJdEligible
+        ) {
+            // Lock team row cleanly to serialize concurrent order_number generation
+            Team::whereKey($team->id)->lockForUpdate()->first();
 
-        $defaultProductId = $bundle->eligible_bonus_product_id ?? Product::value('id') ?? Product::create([
-            'sku' => 'BASE-BOX',
-            'name' => 'Base Box',
-            'type' => 'main',
-            'box_equivalent' => 1,
-            'base_selling_price' => 200000,
-            'base_cogs_price' => 100000,
-            'current_stock' => 1000,
-        ])->id;
+            $customer = $this->upsertCustomerFromPayload($validated, $team->id);
+            $orderNumber = $this->generateUniqueOrderNumber($team, $orderDate);
 
-        OrderItem::create([
-            'order_id' => $order->id,
-            'product_id' => $defaultProductId,
-            'product_bundle_id' => $bundle->id,
-            'item_label' => $bundle->name,
-            'qty' => 1,
-            'box_qty' => $totalBox,
-            'unit_selling_price' => $grossRevenue,
-            'unit_cogs_price' => $cogsTotal,
-            'subtotal_revenue' => $grossRevenue,
-            'subtotal_cogs' => $cogsTotal,
-        ]);
-
-        OrderChecklist::create(array_merge(
-            ['order_id' => $order->id],
-            $this->buildChecklistAttributes($validated['closing_type'], $order->tracking_number)
-        ));
-
-        if ($bundle->eligible_bonus_product_id) {
-            BonusShipment::create([
+            $order = Order::withoutGlobalScopes()->create([
                 'team_id' => $team->id,
-                'order_id' => $order->id,
+                'order_number' => $orderNumber,
+                'order_date' => $validated['order_date'],
                 'customer_id' => $customer->id,
-                'product_id' => $bundle->eligible_bonus_product_id,
-                'quantity' => 1,
-                'status' => 'pending',
-                'shipping_address' => $customer->address_detail,
-                'unit_cost' => 30000.00,
+                'cs_user_id' => $validated['cs_user_id'],
+                'advertiser_user_id' => $validated['advertiser_user_id'] ?? null,
+                'created_by_user_id' => auth()->id() ?? $validated['cs_user_id'],
+                'closing_type' => $validated['closing_type'],
+                'lead_source_code' => $validated['lead_source_code'] ?? null,
+                'courier_id' => $courier->id,
+                'tracking_number' => $validated['tracking_number'] ?? null,
+                'shipping_status' => $validated['shipping_status'],
+                'shipping_notes' => $validated['shipping_notes'] ?? null,
+                'delivered_date' => $validated['shipping_status'] === 'terkirim' ? $validated['order_date'] : null,
+                'payment_method_id' => $paymentMethod->id,
+                'gross_revenue' => $grossRevenue,
+                'cogs_total' => $cogsTotal,
+                'cogs_tier' => $cogsResolved['tier'],
+                'shipping_cost' => $shippingCost,
+                'payment_fee_amount' => $paymentFee,
+                'promo_other_cost' => $promoOtherCost,
+                'total_box' => $totalBox,
+                'gross_profit' => $grossProfit,
+                'pending_payout_amount' => $pendingPayout,
+                'reconciliation_status' => 'unreconciled',
+                'jd_payout_status' => $isJdEligible ? 'siap_cair' : 'belum_sampai',
+                'jd_eligible_at' => $isJdEligible ? now() : null,
             ]);
-        }
 
-        $this->rebuildSnapshot->execute($team->id, $order->order_date->toDateString());
+            $defaultProductId = $bundle->eligible_bonus_product_id ?? Product::value('id') ?? Product::create([
+                'sku' => 'BASE-BOX',
+                'name' => 'Base Box',
+                'type' => 'main',
+                'box_equivalent' => 1,
+                'base_selling_price' => 200000,
+                'base_cogs_price' => 100000,
+                'current_stock' => 1000,
+            ])->id;
+
+            OrderItem::create([
+                'order_id' => $order->id,
+                'product_id' => $defaultProductId,
+                'product_bundle_id' => $bundle->id,
+                'item_label' => $bundle->name,
+                'qty' => 1,
+                'box_qty' => $totalBox,
+                'unit_selling_price' => $grossRevenue,
+                'unit_cogs_price' => $cogsTotal,
+                'subtotal_revenue' => $grossRevenue,
+                'subtotal_cogs' => $cogsTotal,
+            ]);
+
+            OrderChecklist::create(array_merge(
+                ['order_id' => $order->id],
+                $this->buildChecklistAttributes($validated['closing_type'], $order->tracking_number)
+            ));
+
+            if ($bundle->eligible_bonus_product_id) {
+                BonusShipment::create([
+                    'team_id' => $team->id,
+                    'order_id' => $order->id,
+                    'customer_id' => $customer->id,
+                    'product_id' => $bundle->eligible_bonus_product_id,
+                    'quantity' => 1,
+                    'status' => 'pending',
+                    'shipping_address' => $customer->address_detail,
+                    'unit_cost' => 30000.00,
+                ]);
+            }
+
+            $this->rebuildSnapshot->execute($team->id, $order->order_date->toDateString());
+
+            return [$order, $customer, $orderNumber];
+        });
 
         $csUser = User::find($order->cs_user_id);
         $advUser = $order->advertiser_user_id ? User::find($order->advertiser_user_id) : null;
@@ -605,9 +689,15 @@ class OrderController extends Controller
 
         $affectedDatesByTeam = [];
         $batchSummaryByTeam = [];
+        $reservedOrderNumbers = [];
         $createdCount = 0;
 
-        DB::transaction(function () use ($validated, $bundles, $couriers, $paymentMethods, $teams, &$affectedDatesByTeam, &$batchSummaryByTeam, &$createdCount) {
+        DB::transaction(function () use ($validated, $bundles, $couriers, $paymentMethods, $teams, &$affectedDatesByTeam, &$batchSummaryByTeam, &$reservedOrderNumbers, &$createdCount) {
+            $batchTeamIds = collect($validated['orders'])->pluck('team_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+            if (!empty($batchTeamIds)) {
+                Team::whereIn('id', $batchTeamIds)->orderBy('id')->lockForUpdate()->get();
+            }
+
             foreach ($validated['orders'] as $row) {
                 $team = $teams->get($row['team_id']);
                 $bundle = $bundles->get($row['product_bundle_id']);
@@ -621,9 +711,7 @@ class OrderController extends Controller
                 $customer = $this->upsertCustomerFromPayload($row, $team->id, 'META-ADS');
 
                 $orderDate = Carbon::parse($row['order_date']);
-                $datePrefix = $orderDate->format('Ym');
-                $randomSeq = str_pad(Order::withoutGlobalScopes()->whereYear('order_date', $orderDate->year)->whereMonth('order_date', $orderDate->month)->count() + 1, 4, '0', STR_PAD_LEFT);
-                $orderNumber = strtoupper($team->code) . "-{$datePrefix}-{$randomSeq}";
+                $orderNumber = $this->generateUniqueOrderNumber($team, $orderDate, $reservedOrderNumbers);
 
                 $cogsResolved = $this->calculator->resolveBundleCogs(
                     $bundle,
@@ -776,6 +864,10 @@ class OrderController extends Controller
             'customer_name' => 'required|string|max:150',
             'customer_phone' => 'required|string|max:25',
             'customer_address' => 'nullable|string',
+            'customer_subdistrict' => 'nullable|string|max:100',
+            'customer_city' => 'nullable|string|max:100',
+            'customer_province' => 'nullable|string|max:100',
+            'customer_postal_code' => 'nullable|string|max:10',
             'cs_user_id' => 'required|exists:users,id',
             'advertiser_user_id' => 'nullable|exists:users,id',
             'closing_type' => 'required|in:O,F,R,F_DB,R_DB',
@@ -790,102 +882,139 @@ class OrderController extends Controller
             'shipping_notes' => 'nullable|string|max:255',
         ]);
 
-        $order->loadMissing(['customer', 'cs', 'advertiser', 'courier', 'paymentMethod', 'team.activeMembers', 'items.bundle']);
-
-        $oldDate = $order->order_date?->toDateString();
-        $beforeSnapshot = [
-            'order_date' => $oldDate,
-            'customer_name' => $order->customer?->name,
-            'customer_phone' => $order->customer?->phone_normalized,
-            'cs' => $order->cs?->name,
-            'advertiser' => $order->advertiser?->name ?? 'Umum',
-            'bundle' => $order->items->first()?->item_label,
-            'courier' => $order->courier?->code,
-            'payment_method' => $order->paymentMethod?->code,
-            'shipping_cost' => (float) $order->shipping_cost,
-            'promo_other_cost' => (float) $order->promo_other_cost,
-            'shipping_status' => $order->shipping_status,
-            'gross_revenue' => (float) $order->gross_revenue,
-            'gross_profit' => (float) $order->gross_profit,
-        ];
-
-        $team = $order->team;
         $bundle = ProductBundle::findOrFail($validated['product_bundle_id']);
         $courier = Courier::findOrFail($validated['courier_id']);
         $paymentMethod = PaymentMethod::findOrFail($validated['payment_method_id']);
 
         $advUserId = !empty($validated['advertiser_user_id']) ? (int) $validated['advertiser_user_id'] : null;
-        $cogsResolved = $this->calculator->resolveBundleCogs($bundle, $team, $advUserId);
         $grossRevenue = (float) $bundle->selling_price;
-        $cogsTotal = (float) $cogsResolved['cogs'];
         $shippingCost = (float) $validated['shipping_cost'];
         $promoOtherCost = (float) ($validated['promo_other_cost'] ?? $bundle->default_promo_cost);
         $totalBox = (float) $bundle->total_box;
-
         $paymentFee = $this->calculator->calculatePaymentFee($paymentMethod, $grossRevenue);
-        $grossProfit = $this->calculator->calculateGrossProfit(
-            $validated['shipping_status'],
-            $grossRevenue,
-            $cogsTotal,
-            $shippingCost,
-            $paymentFee,
-            $promoOtherCost,
-            $courier
-        );
-        $pendingPayout = $this->calculator->calculatePendingPayout(
-            $paymentMethod,
-            $validated['shipping_status'],
-            $grossRevenue,
-            $shippingCost,
-            $paymentFee,
-            $order->reconciliation_status
-        );
+        $newDate = Carbon::parse($validated['order_date'])->toDateString();
 
-        DB::transaction(function () use (
+        [$lockedOrder, $beforeSnapshot, $cogsTotal, $grossProfit] = DB::transaction(function () use (
             $order,
-            $team,
             $validated,
             $bundle,
             $courier,
             $paymentMethod,
             $advUserId,
-            $cogsResolved,
             $grossRevenue,
-            $cogsTotal,
             $shippingCost,
             $promoOtherCost,
             $totalBox,
             $paymentFee,
-            $grossProfit,
-            $pendingPayout
+            $newDate
         ) {
-            // Update or switch customer if phone changed
+            $lockedOrder = Order::withoutGlobalScope(TeamScope::class)
+                ->with(['customer', 'cs', 'advertiser', 'courier', 'paymentMethod', 'team.activeMembers', 'items.bundle'])
+                ->whereKey($order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $oldDate = $lockedOrder->order_date?->toDateString();
+            $beforeSnapshot = [
+                'order_date' => $oldDate,
+                'customer_name' => $lockedOrder->customer?->name,
+                'customer_phone' => $lockedOrder->customer?->phone_normalized,
+                'cs' => $lockedOrder->cs?->name,
+                'advertiser' => $lockedOrder->advertiser?->name ?? 'Umum',
+                'bundle' => $lockedOrder->items->first()?->item_label,
+                'courier' => $lockedOrder->courier?->code,
+                'payment_method' => $lockedOrder->paymentMethod?->code,
+                'shipping_cost' => (float) $lockedOrder->shipping_cost,
+                'promo_other_cost' => (float) $lockedOrder->promo_other_cost,
+                'shipping_status' => $lockedOrder->shipping_status,
+                'gross_revenue' => (float) $lockedOrder->gross_revenue,
+                'gross_profit' => (float) $lockedOrder->gross_profit,
+            ];
+
+            $team = $lockedOrder->team;
+            $cogsResolved = $this->calculator->resolveBundleCogs($bundle, $team, $advUserId);
+            $cogsTotal = (float) $cogsResolved['cogs'];
+            $grossProfit = $this->calculator->calculateGrossProfit(
+                $validated['shipping_status'],
+                $grossRevenue,
+                $cogsTotal,
+                $shippingCost,
+                $paymentFee,
+                $promoOtherCost,
+                $courier
+            );
+            $pendingPayout = $this->calculator->calculatePendingPayout(
+                $paymentMethod,
+                $validated['shipping_status'],
+                $grossRevenue,
+                $shippingCost,
+                $paymentFee,
+                $lockedOrder->reconciliation_status
+            );
+
+            // Update or switch customer if phone changed, with pessimistic lock on target phone row
             $normalizedPhone = Customer::normalizePhone($validated['customer_phone']);
-            if ($order->customer && $order->customer->phone_normalized === $normalizedPhone) {
-                $order->customer->update([
-                    'name' => trim($validated['customer_name']),
-                    'address_detail' => $validated['customer_address'] ?? $order->customer->address_detail,
-                ]);
-                $customerId = $order->customer->id;
-            } else {
-                $customer = Customer::firstOrCreate(
-                    ['phone_normalized' => $normalizedPhone],
-                    [
-                        'name' => trim($validated['customer_name']),
-                        'address_detail' => $validated['customer_address'] ?? null,
-                        'first_lead_source' => $validated['lead_source_code'] ?? 'IKLAN',
-                        'owned_by_team_id' => $order->team_id,
-                    ]
-                );
-                $customer->update([
+            if ($lockedOrder->customer && $lockedOrder->customer->phone_normalized === $normalizedPhone) {
+                $customer = Customer::whereKey($lockedOrder->customer->id)->lockForUpdate()->firstOrFail();
+                $customerUpdate = [
                     'name' => trim($validated['customer_name']),
                     'address_detail' => $validated['customer_address'] ?? $customer->address_detail,
-                ]);
+                ];
+                if (array_key_exists('customer_subdistrict', $validated)) {
+                    $customerUpdate['subdistrict'] = $validated['customer_subdistrict'] ? trim($validated['customer_subdistrict']) : null;
+                }
+                if (array_key_exists('customer_city', $validated)) {
+                    $customerUpdate['city'] = $validated['customer_city'] ? trim($validated['customer_city']) : null;
+                }
+                if (array_key_exists('customer_province', $validated)) {
+                    $customerUpdate['province'] = $validated['customer_province'] ? trim($validated['customer_province']) : null;
+                }
+                if (array_key_exists('customer_postal_code', $validated)) {
+                    $customerUpdate['postal_code'] = $validated['customer_postal_code'] ? mb_substr(trim($validated['customer_postal_code']), 0, 10) : null;
+                }
+                $customer->update($customerUpdate);
+                $customerId = $customer->id;
+            } else {
+                $customer = Customer::where('phone_normalized', $normalizedPhone)->lockForUpdate()->first();
+                if (!$customer) {
+                    try {
+                        $customer = Customer::create([
+                            'phone_normalized' => $normalizedPhone,
+                            'name' => trim($validated['customer_name']),
+                            'address_detail' => $validated['customer_address'] ?? null,
+                            'subdistrict' => $validated['customer_subdistrict'] ?? null,
+                            'city' => $validated['customer_city'] ?? null,
+                            'province' => $validated['customer_province'] ?? null,
+                            'postal_code' => isset($validated['customer_postal_code']) ? mb_substr((string) $validated['customer_postal_code'], 0, 10) : null,
+                            'first_lead_source' => $validated['lead_source_code'] ?? 'IKLAN',
+                            'owned_by_team_id' => $lockedOrder->team_id,
+                        ]);
+                    } catch (UniqueConstraintViolationException) {
+                        $customer = Customer::where('phone_normalized', $normalizedPhone)->lockForUpdate()->firstOrFail();
+                    }
+                }
+                $customerUpdate = [
+                    'name' => trim($validated['customer_name']),
+                    'address_detail' => $validated['customer_address'] ?? $customer->address_detail,
+                ];
+                if (array_key_exists('customer_subdistrict', $validated)) {
+                    $customerUpdate['subdistrict'] = $validated['customer_subdistrict'] ? trim($validated['customer_subdistrict']) : $customer->subdistrict;
+                }
+                if (array_key_exists('customer_city', $validated)) {
+                    $customerUpdate['city'] = $validated['customer_city'] ? trim($validated['customer_city']) : $customer->city;
+                }
+                if (array_key_exists('customer_province', $validated)) {
+                    $customerUpdate['province'] = $validated['customer_province'] ? trim($validated['customer_province']) : $customer->province;
+                }
+                if (array_key_exists('customer_postal_code', $validated)) {
+                    $customerUpdate['postal_code'] = $validated['customer_postal_code'] ? mb_substr(trim($validated['customer_postal_code']), 0, 10) : $customer->postal_code;
+                }
+                $customer->update($customerUpdate);
                 $customerId = $customer->id;
             }
 
-            $jdPayoutStatus = $order->jd_payout_status;
-            $jdEligibleAt = $order->jd_eligible_at;
+            $jdPayoutStatus = $lockedOrder->jd_payout_status;
+            $jdEligibleAt = $lockedOrder->jd_eligible_at;
             if ($jdPayoutStatus !== 'sudah_tf') {
                 $isJdEligible = $validated['shipping_status'] === 'terkirim'
                     && $this->isMemberJuniorDealer($team, $advUserId);
@@ -893,18 +1022,18 @@ class OrderController extends Controller
                 $jdEligibleAt = $isJdEligible ? ($jdEligibleAt ?? now()) : null;
             }
 
-            $order->update([
+            $lockedOrder->update([
                 'order_date' => $validated['order_date'],
                 'customer_id' => $customerId,
                 'cs_user_id' => (int) $validated['cs_user_id'],
                 'advertiser_user_id' => $advUserId,
                 'closing_type' => $validated['closing_type'],
-                'lead_source_code' => $validated['lead_source_code'] ?? $order->lead_source_code,
+                'lead_source_code' => $validated['lead_source_code'] ?? $lockedOrder->lead_source_code,
                 'courier_id' => $courier->id,
                 'tracking_number' => $validated['tracking_number'] ?? null,
                 'shipping_status' => $validated['shipping_status'],
                 'shipping_notes' => $validated['shipping_notes'] ?? null,
-                'delivered_date' => $validated['shipping_status'] === 'terkirim' ? ($order->delivered_date ?? $validated['order_date']) : null,
+                'delivered_date' => $validated['shipping_status'] === 'terkirim' ? ($lockedOrder->delivered_date ?? $validated['order_date']) : null,
                 'payment_method_id' => $paymentMethod->id,
                 'gross_revenue' => $grossRevenue,
                 'cogs_total' => $cogsTotal,
@@ -920,7 +1049,7 @@ class OrderController extends Controller
             ]);
 
             $defaultProductId = $bundle->eligible_bonus_product_id ?? Product::value('id') ?? 1;
-            $firstItem = $order->items()->first();
+            $firstItem = $lockedOrder->items()->first();
             if ($firstItem) {
                 $firstItem->update([
                     'product_id' => $defaultProductId,
@@ -934,7 +1063,7 @@ class OrderController extends Controller
                 ]);
             } else {
                 OrderItem::create([
-                    'order_id' => $order->id,
+                    'order_id' => $lockedOrder->id,
                     'product_id' => $defaultProductId,
                     'product_bundle_id' => $bundle->id,
                     'item_label' => $bundle->name,
@@ -946,28 +1075,32 @@ class OrderController extends Controller
                     'subtotal_cogs' => $cogsTotal,
                 ]);
             }
+
+            $this->syncOpenJdPayoutRequest($lockedOrder->fresh());
+
+            if ($oldDate) {
+                $this->rebuildSnapshot->execute((int) $lockedOrder->team_id, $oldDate);
+            }
+            if ($newDate !== $oldDate) {
+                $this->rebuildSnapshot->execute((int) $lockedOrder->team_id, $newDate);
+            }
+
+            return [$lockedOrder, $beforeSnapshot, $cogsTotal, $grossProfit];
         });
 
-        $this->syncOpenJdPayoutRequest($order->fresh());
-
-        $newDate = Carbon::parse($validated['order_date'])->toDateString();
-        if ($oldDate) {
-            $this->rebuildSnapshot->execute((int) $order->team_id, $oldDate);
-        }
-        if ($newDate !== $oldDate) {
-            $this->rebuildSnapshot->execute((int) $order->team_id, $newDate);
-        }
-
-        $csUser = User::find($validated['cs_user_id']);
-        $advUser = $advUserId ? User::find($advUserId) : null;
+        $actorUsers = User::whereIn('id', array_values(array_filter([(int) $validated['cs_user_id'], $advUserId])))
+            ->get(['id', 'name'])
+            ->keyBy('id');
+        $csUser = $actorUsers->get((int) $validated['cs_user_id']);
+        $advUser = $advUserId ? $actorUsers->get($advUserId) : null;
         app(ActivityLogger::class)->log(
             'order',
             'order_updated',
-            "Mengubah detail order {$order->order_number} ({$validated['customer_name']})",
+            "Mengubah detail order {$lockedOrder->order_number} ({$validated['customer_name']})",
             [
-                'team_id' => (int) $order->team_id,
-                'subject' => $order,
-                'subject_label' => "{$order->order_number} • {$validated['customer_name']}",
+                'team_id' => (int) $lockedOrder->team_id,
+                'subject' => $lockedOrder,
+                'subject_label' => "{$lockedOrder->order_number} • {$validated['customer_name']}",
                 'before' => $beforeSnapshot,
                 'after' => [
                     'order_date' => $newDate,
@@ -988,7 +1121,38 @@ class OrderController extends Controller
             ]
         );
 
-        return back()->with('success', "Order #{$order->order_number} berhasil diperbarui.");
+        return back()->with('success', "Order atas nama {$validated['customer_name']} berhasil diperbarui.");
+    }
+
+    public function show(Request $request, Order $order): Response
+    {
+        $user = $request->user();
+        if (!$user->canAccessAllTeams() && !in_array((int) $order->team_id, $user->activeTeamIds(), true)) {
+            abort(403, 'Anda tidak memiliki akses melihat detail order tim lain.');
+        }
+
+        $order->loadMissing([
+            'customer',
+            'cs:id,name,cs_code',
+            'advertiser:id,name,cs_code',
+            'courier:id,code,name,tracking_url_template',
+            'paymentMethod:id,code,name',
+            'team:id,code,name',
+            'checklist',
+            'items.bundle:id,code,name',
+            'items.product:id,sku,name',
+            'jdTransferredBy:id,name',
+            'jdPayoutRequest:id,request_code,status',
+            'bonusShipments.product:id,sku,name',
+        ]);
+
+        $order->setAttribute('tracking_url', $order->tracking_url);
+        $order->setAttribute('advertiser_is_jd', $this->isMemberJuniorDealer($order->team, $order->advertiser_user_id ? (int) $order->advertiser_user_id : null));
+
+        return Inertia::render('Orders/Show', [
+            'order' => $order,
+            'permissions' => $user->teamPermissionProfile((int) $order->team_id),
+        ]);
     }
 
     /**
@@ -1000,71 +1164,130 @@ class OrderController extends Controller
             abort(403, 'Hanya Finance tim, Ketua Tim (Dealer), Akuntansi, atau Owner yang dapat menghapus order.');
         }
 
-        $order->loadMissing(['customer', 'cs', 'advertiser', 'paymentMethod']);
-        $orderNumber = $order->order_number;
-        $teamId = (int) $order->team_id;
-        $orderDate = $order->order_date?->toDateString();
-        $payoutRequestId = $order->jd_payout_request_id;
+        $deletedMeta = DB::transaction(function () use ($order) {
+            $lockedOrder = Order::withoutGlobalScope(TeamScope::class)
+                ->whereKey($order->id)
+                ->lockForUpdate()
+                ->first();
 
-        $beforeSnapshot = [
-            'order_number' => $orderNumber,
-            'order_date' => $orderDate,
-            'customer' => $order->customer?->name,
-            'cs' => $order->cs?->name,
-            'advertiser' => $order->advertiser?->name ?? 'Umum',
-            'payment' => $order->paymentMethod?->code,
-            'shipping_status' => $order->shipping_status,
-            'gross_revenue' => (float) $order->gross_revenue,
-            'gross_profit' => (float) $order->gross_profit,
-        ];
-
-        DB::transaction(function () use ($order) {
-            BonusShipment::withoutGlobalScopes()->where('order_id', $order->id)->delete();
-
-            if ($order->customer && $order->customer->total_orders_count > 0) {
-                $order->customer->decrement('total_orders_count');
+            if (!$lockedOrder || $lockedOrder->trashed()) {
+                return null;
             }
 
-            if ($order->jd_payout_request_id) {
-                $order->update(['jd_payout_request_id' => null]);
+            $meta = $this->performOrderSoftDelete($lockedOrder);
+
+            if ($meta['payout_request_id']) {
+                $this->recalculateOpenJdPayoutRequest((int) $meta['payout_request_id']);
             }
 
-            $order->delete();
+            if ($meta['order_date']) {
+                $this->rebuildSnapshot->execute($meta['team_id'], $meta['order_date']);
+            }
+
+            return $meta;
         });
 
-        if ($payoutRequestId) {
-            $payoutReq = JdPayoutRequest::withoutGlobalScopes()->find($payoutRequestId);
-            if ($payoutReq && $payoutReq->status !== 'transferred') {
-                $reqOrders = Order::withoutGlobalScopes()->where('jd_payout_request_id', $payoutReq->id)->get();
-                $gp = round((float) $reqOrders->sum('gross_profit'), 2);
-                $payoutReq->update([
-                    'orders_count' => $reqOrders->count(),
-                    'gross_profit_amount' => $gp,
-                    'requested_amount' => max(0.0, $gp),
-                    'status' => $reqOrders->isEmpty() ? 'rejected' : $payoutReq->status,
-                ]);
-            }
-        }
-
-        if ($orderDate) {
-            $this->rebuildSnapshot->execute($teamId, $orderDate);
+        if (!$deletedMeta) {
+            return back()->with('error', 'Order sudah dihapus sebelumnya.');
         }
 
         app(ActivityLogger::class)->log(
             'order',
             'order_deleted',
-            "Menghapus order {$orderNumber} ({$beforeSnapshot['customer']})",
+            "Menghapus order {$deletedMeta['order_number']} ({$deletedMeta['before']['customer']})",
             [
-                'team_id' => $teamId,
+                'team_id' => $deletedMeta['team_id'],
                 'subject_type' => Order::class,
                 'subject_id' => $order->id,
-                'subject_label' => $orderNumber,
-                'before' => $beforeSnapshot,
+                'subject_label' => $deletedMeta['order_number'],
+                'before' => $deletedMeta['before'],
                 'request' => $request,
             ]
         );
 
-        return back()->with('success', "Order #{$orderNumber} berhasil dihapus.");
+        return back()->with('success', "Order atas nama {$deletedMeta['before']['customer']} berhasil dihapus.");
+    }
+
+    public function bulkDestroy(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'order_ids' => 'required|array|min:1',
+            'order_ids.*' => 'exists:orders,id',
+        ]);
+
+        $user = $request->user();
+        $payoutIds = [];
+        $affectedDatesByTeam = [];
+        $summaryByTeam = [];
+        $deletedCount = 0;
+
+        DB::transaction(function () use ($validated, $user, &$payoutIds, &$affectedDatesByTeam, &$summaryByTeam, &$deletedCount) {
+            $lockedOrders = Order::withoutGlobalScope(TeamScope::class)
+                ->whereIn('id', $validated['order_ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($lockedOrders as $order) {
+                if (!$user->canManageTeamData((int) $order->team_id)) {
+                    abort(403, 'Hanya Finance tim, Ketua Tim (Dealer), Akuntansi, atau Owner yang dapat menghapus order secara massal.');
+                }
+            }
+
+            foreach ($lockedOrders as $order) {
+                if ($order->trashed()) {
+                    continue;
+                }
+                $meta = $this->performOrderSoftDelete($order);
+                $deletedCount++;
+                if ($meta['payout_request_id']) {
+                    $payoutIds[$meta['payout_request_id']] = true;
+                }
+                if ($meta['order_date']) {
+                    $affectedDatesByTeam[$meta['team_id']][$meta['order_date']] = true;
+                }
+                $summaryByTeam[$meta['team_id']]['count'] = ($summaryByTeam[$meta['team_id']]['count'] ?? 0) + 1;
+                if (count($summaryByTeam[$meta['team_id']]['numbers'] ?? []) < 5) {
+                    $summaryByTeam[$meta['team_id']]['numbers'][] = $meta['order_number'];
+                }
+            }
+
+            foreach (array_keys($payoutIds) as $payoutId) {
+                $this->recalculateOpenJdPayoutRequest((int) $payoutId);
+            }
+
+            foreach ($affectedDatesByTeam as $teamId => $dates) {
+                foreach (array_keys($dates) as $date) {
+                    $this->rebuildSnapshot->execute((int) $teamId, $date);
+                }
+            }
+        });
+
+        if ($deletedCount === 0) {
+            return back()->with('error', 'Tidak ada order aktif yang dipilih.');
+        }
+
+        $logger = app(ActivityLogger::class);
+        foreach ($summaryByTeam as $teamId => $stats) {
+            $sampleText = implode(', ', $stats['numbers']);
+            $logger->log(
+                'order',
+                'order_bulk_deleted',
+                "Menghapus massal {$stats['count']} order (contoh: {$sampleText})",
+                [
+                    'team_id' => (int) $teamId,
+                    'subject_type' => Order::class,
+                    'subject_label' => "{$stats['count']} Order Dihapus",
+                    'before' => [
+                        'deleted_count' => $stats['count'],
+                        'sample_order_numbers' => $stats['numbers'],
+                    ],
+                    'request' => $request,
+                ]
+            );
+        }
+
+        return back()->with('success', "{$deletedCount} order terpilih berhasil dihapus.");
     }
 
     public function updateStatus(Request $request, Order $order): RedirectResponse
@@ -1078,82 +1301,113 @@ class OrderController extends Controller
             'shipping_notes' => 'nullable|string|max:255',
         ]);
 
-        $order->load(['courier', 'paymentMethod']);
-        $beforeSnapshot = [
-            'shipping_status' => $order->shipping_status,
-            'gross_profit' => (float) $order->gross_profit,
-            'jd_payout_status' => $order->jd_payout_status,
-            'shipping_notes' => $order->shipping_notes,
-        ];
+        [$diff, $lockedOrder] = DB::transaction(function () use ($order, $validated) {
+            $lockedOrder = Order::withoutGlobalScope(TeamScope::class)
+                ->whereKey($order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $grossProfit = $this->calculator->calculateGrossProfit(
-            $validated['shipping_status'],
-            (float) $order->gross_revenue,
-            (float) $order->cogs_total,
-            (float) $order->shipping_cost,
-            (float) $order->payment_fee_amount,
-            (float) $order->promo_other_cost,
-            $order->courier
-        );
-
-        $pendingPayout = $this->calculator->calculatePendingPayout(
-            $order->paymentMethod,
-            $validated['shipping_status'],
-            (float) $order->gross_revenue,
-            (float) $order->shipping_cost,
-            (float) $order->payment_fee_amount,
-            $order->reconciliation_status
-        );
-
-        $updatePayload = [
-            'shipping_status' => $validated['shipping_status'],
-            'shipping_notes' => $validated['shipping_notes'] ?? $order->shipping_notes,
-            'gross_profit' => $grossProfit,
-            'pending_payout_amount' => $pendingPayout,
-            'delivered_date' => $validated['shipping_status'] === 'terkirim' ? ($order->delivered_date ?? now()) : null,
-        ];
-
-        if ($validated['shipping_status'] !== 'terkirim' && $order->jd_payout_status !== 'sudah_tf') {
-            $updatePayload['jd_payout_status'] = 'belum_sampai';
-            $updatePayload['jd_eligible_at'] = null;
-            $updatePayload['jd_eligible_by_user_id'] = null;
-        } elseif ($validated['shipping_status'] === 'terkirim'
-            && $order->jd_payout_status === 'belum_sampai'
-            && $order->advertiser_user_id
-        ) {
-            $order->loadMissing('team');
-
-            if ($this->isMemberJuniorDealer($order->team, (int) $order->advertiser_user_id)) {
-                $updatePayload['jd_payout_status'] = 'siap_cair';
-                $updatePayload['jd_eligible_at'] = $order->jd_eligible_at ?? now();
+            $diff = $this->applyStatusChangeToOrder($lockedOrder, $validated['shipping_status'], $validated['shipping_notes'] ?? null);
+            $this->syncOpenJdPayoutRequest($lockedOrder);
+            if ($lockedOrder->order_date) {
+                $this->rebuildSnapshot->execute((int) $lockedOrder->team_id, $lockedOrder->order_date->toDateString());
             }
-        }
 
-        $order->update($updatePayload);
-
-        $this->syncOpenJdPayoutRequest($order);
-        $this->rebuildSnapshot->execute($order->team_id, $order->order_date->toDateString());
+            return [$diff, $lockedOrder];
+        });
 
         app(ActivityLogger::class)->log(
             'order',
             'order_status_updated',
-            "Mengubah status kirim order {$order->order_number}: {$beforeSnapshot['shipping_status']} → {$validated['shipping_status']}",
+            "Mengubah status kirim order {$lockedOrder->order_number}: {$diff['before']['shipping_status']} → {$validated['shipping_status']}",
             [
-                'team_id' => $order->team_id,
-                'subject' => $order,
-                'subject_label' => $order->order_number,
-                'before' => $beforeSnapshot,
-                'after' => [
-                    'shipping_status' => $validated['shipping_status'],
-                    'gross_profit' => (float) $grossProfit,
-                    'jd_payout_status' => $updatePayload['jd_payout_status'] ?? $order->jd_payout_status,
-                    'shipping_notes' => $updatePayload['shipping_notes'],
-                ],
+                'team_id' => $lockedOrder->team_id,
+                'subject' => $lockedOrder,
+                'subject_label' => $lockedOrder->order_number,
+                'before' => $diff['before'],
+                'after' => $diff['after'],
                 'request' => $request,
             ]
         );
 
         return back()->with('success', 'Status pengiriman berhasil diperbarui.');
+    }
+
+    public function bulkUpdateStatus(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'order_ids' => 'required|array|min:1',
+            'order_ids.*' => 'exists:orders,id',
+            'shipping_status' => 'required|in:dalam_proses,terkirim,return,bermasalah,proses_cair',
+            'shipping_notes' => 'nullable|string|max:255',
+        ]);
+
+        $user = $request->user();
+        $affectedDatesByTeam = [];
+        $summaryByTeam = [];
+        $updatedCount = 0;
+
+        DB::transaction(function () use ($validated, $user, &$affectedDatesByTeam, &$summaryByTeam, &$updatedCount) {
+            $lockedOrders = Order::withoutGlobalScope(TeamScope::class)
+                ->with(['courier', 'paymentMethod', 'team'])
+                ->whereIn('id', $validated['order_ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($lockedOrders as $order) {
+                if (!$user->canManageTeamData((int) $order->team_id)) {
+                    abort(403, 'Hanya Finance tim, Ketua Tim (Dealer), Akuntansi, atau Owner yang dapat mengubah status order secara massal.');
+                }
+            }
+
+            foreach ($lockedOrders as $order) {
+                $this->applyStatusChangeToOrder($order, $validated['shipping_status'], $validated['shipping_notes'] ?? null);
+                $this->syncOpenJdPayoutRequest($order);
+                $updatedCount++;
+
+                if ($order->order_date) {
+                    $affectedDatesByTeam[(int) $order->team_id][$order->order_date->toDateString()] = true;
+                }
+                $summaryByTeam[(int) $order->team_id]['count'] = ($summaryByTeam[(int) $order->team_id]['count'] ?? 0) + 1;
+                if (count($summaryByTeam[(int) $order->team_id]['numbers'] ?? []) < 5) {
+                    $summaryByTeam[(int) $order->team_id]['numbers'][] = $order->order_number;
+                }
+            }
+
+            foreach ($affectedDatesByTeam as $teamId => $dates) {
+                foreach (array_keys($dates) as $date) {
+                    $this->rebuildSnapshot->execute((int) $teamId, $date);
+                }
+            }
+        });
+
+        if ($updatedCount === 0) {
+            return back()->with('error', 'Tidak ada order yang dipilih.');
+        }
+
+        $logger = app(ActivityLogger::class);
+        foreach ($summaryByTeam as $teamId => $stats) {
+            $sampleText = implode(', ', $stats['numbers']);
+            $logger->log(
+                'order',
+                'order_bulk_status_updated',
+                "Mengubah massal status {$stats['count']} order menjadi {$validated['shipping_status']} (contoh: {$sampleText})",
+                [
+                    'team_id' => (int) $teamId,
+                    'subject_type' => Order::class,
+                    'subject_label' => "{$stats['count']} Order → {$validated['shipping_status']}",
+                    'after' => [
+                        'shipping_status' => $validated['shipping_status'],
+                        'updated_count' => $stats['count'],
+                        'sample_order_numbers' => $stats['numbers'],
+                    ],
+                    'request' => $request,
+                ]
+            );
+        }
+
+        return back()->with('success', "Status {$updatedCount} order berhasil diubah menjadi {$validated['shipping_status']}.");
     }
 
     public function updatePaymentMethod(Request $request, Order $order): RedirectResponse
@@ -1167,51 +1421,63 @@ class OrderController extends Controller
         ]);
 
         $paymentMethod = PaymentMethod::findOrFail($validated['payment_method_id']);
-        $order->loadMissing(['courier', 'paymentMethod']);
-        $beforePayment = [
-            'payment_method' => $order->paymentMethod?->code,
-            'payment_fee_amount' => (float) $order->payment_fee_amount,
-            'gross_profit' => (float) $order->gross_profit,
-        ];
 
-        $grossRevenue = (float) $order->gross_revenue;
-        $paymentFee = $this->calculator->calculatePaymentFee($paymentMethod, $grossRevenue);
-        $grossProfit = $this->calculator->calculateGrossProfit(
-            $order->shipping_status,
-            $grossRevenue,
-            (float) $order->cogs_total,
-            (float) $order->shipping_cost,
-            $paymentFee,
-            (float) $order->promo_other_cost,
-            $order->courier
-        );
-        $pendingPayout = $this->calculator->calculatePendingPayout(
-            $paymentMethod,
-            $order->shipping_status,
-            $grossRevenue,
-            (float) $order->shipping_cost,
-            $paymentFee,
-            $order->reconciliation_status
-        );
+        [$lockedOrder, $beforePayment, $paymentFee, $grossProfit] = DB::transaction(function () use ($order, $paymentMethod) {
+            $lockedOrder = Order::withoutGlobalScope(TeamScope::class)
+                ->whereKey($order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $order->update([
-            'payment_method_id' => $paymentMethod->id,
-            'payment_fee_amount' => $paymentFee,
-            'gross_profit' => $grossProfit,
-            'pending_payout_amount' => $pendingPayout,
-        ]);
+            $lockedOrder->loadMissing(['courier', 'paymentMethod']);
+            $beforePayment = [
+                'payment_method' => $lockedOrder->paymentMethod?->code,
+                'payment_fee_amount' => (float) $lockedOrder->payment_fee_amount,
+                'gross_profit' => (float) $lockedOrder->gross_profit,
+            ];
 
-        $this->syncOpenJdPayoutRequest($order);
-        $this->rebuildSnapshot->execute($order->team_id, $order->order_date->toDateString());
+            $grossRevenue = (float) $lockedOrder->gross_revenue;
+            $paymentFee = $this->calculator->calculatePaymentFee($paymentMethod, $grossRevenue);
+            $grossProfit = $this->calculator->calculateGrossProfit(
+                $lockedOrder->shipping_status,
+                $grossRevenue,
+                (float) $lockedOrder->cogs_total,
+                (float) $lockedOrder->shipping_cost,
+                $paymentFee,
+                (float) $lockedOrder->promo_other_cost,
+                $lockedOrder->courier
+            );
+            $pendingPayout = $this->calculator->calculatePendingPayout(
+                $paymentMethod,
+                $lockedOrder->shipping_status,
+                $grossRevenue,
+                (float) $lockedOrder->shipping_cost,
+                $paymentFee,
+                $lockedOrder->reconciliation_status
+            );
+
+            $lockedOrder->update([
+                'payment_method_id' => $paymentMethod->id,
+                'payment_fee_amount' => $paymentFee,
+                'gross_profit' => $grossProfit,
+                'pending_payout_amount' => $pendingPayout,
+            ]);
+
+            $this->syncOpenJdPayoutRequest($lockedOrder);
+            if ($lockedOrder->order_date) {
+                $this->rebuildSnapshot->execute((int) $lockedOrder->team_id, $lockedOrder->order_date->toDateString());
+            }
+
+            return [$lockedOrder, $beforePayment, $paymentFee, $grossProfit];
+        });
 
         app(ActivityLogger::class)->log(
             'order',
             'order_payment_updated',
-            "Mengubah metode bayar order {$order->order_number}: {$beforePayment['payment_method']} → {$paymentMethod->code}",
+            "Mengubah metode bayar order {$lockedOrder->order_number}: {$beforePayment['payment_method']} → {$paymentMethod->code}",
             [
-                'team_id' => $order->team_id,
-                'subject' => $order,
-                'subject_label' => $order->order_number,
+                'team_id' => $lockedOrder->team_id,
+                'subject' => $lockedOrder,
+                'subject_label' => $lockedOrder->order_number,
                 'before' => $beforePayment,
                 'after' => [
                     'payment_method' => $paymentMethod->code,
@@ -1232,12 +1498,9 @@ class OrderController extends Controller
         }
 
         $validated = $request->validate([
-            'field' => 'required|in:crm_order,crm_repeat,crm_fu,crm_fu_db,resi_sent,delivered_to_cust,delivered_in_app,fu_week_1,fu_week_2,fu_week_3,fu_week_4',
+            'field' => 'required|in:crm_order,crm_repeat,crm_fu,crm_fu_db,resi_sent,delivered_to_cust,delivered_in_app',
             'value' => 'required|boolean',
-            'fu_notes' => 'nullable|string',
         ]);
-
-        $checklist = $order->checklist ?? OrderChecklist::create(['order_id' => $order->id]);
 
         $column = match ($validated['field']) {
             'crm_order' => 'crm_order_at',
@@ -1247,19 +1510,31 @@ class OrderController extends Controller
             'resi_sent' => 'resi_sent_at',
             'delivered_to_cust' => 'delivered_to_cust_at',
             'delivered_in_app' => 'delivered_in_app_at',
-            'fu_week_1' => 'fu_week_1_at',
-            'fu_week_2' => 'fu_week_2_at',
-            'fu_week_3' => 'fu_week_3_at',
-            'fu_week_4' => 'fu_week_4_at',
         };
 
-        $beforeChecked = (bool) $checklist->{$column};
+        $beforeChecked = DB::transaction(function () use ($order, $column, $validated) {
+            Order::withoutGlobalScope(TeamScope::class)
+                ->whereKey($order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $checklist->update([
-            $column => $validated['value'] ? now() : null,
-            'fu_notes' => $validated['fu_notes'] ?? $checklist->fu_notes,
-            'updated_by_user_id' => auth()->id(),
-        ]);
+            $checklist = OrderChecklist::where('order_id', $order->id)->lockForUpdate()->first();
+            if (!$checklist) {
+                try {
+                    $checklist = OrderChecklist::create(['order_id' => $order->id]);
+                } catch (UniqueConstraintViolationException) {
+                    $checklist = OrderChecklist::where('order_id', $order->id)->lockForUpdate()->firstOrFail();
+                }
+            }
+
+            $before = (bool) $checklist->{$column};
+            $checklist->update([
+                $column => $validated['value'] ? now() : null,
+                'updated_by_user_id' => auth()->id(),
+            ]);
+
+            return $before;
+        });
 
         app(ActivityLogger::class)->log(
             'order',
@@ -1333,7 +1608,10 @@ class OrderController extends Controller
             return;
         }
 
-        $payoutReq = JdPayoutRequest::withoutGlobalScopes()->find($order->jd_payout_request_id);
+        $payoutReq = JdPayoutRequest::withoutGlobalScopes()
+            ->whereKey($order->jd_payout_request_id)
+            ->lockForUpdate()
+            ->first();
         if (!$payoutReq || $payoutReq->status === 'transferred') {
             return;
         }
@@ -1342,9 +1620,10 @@ class OrderController extends Controller
             $order->update(['jd_payout_request_id' => null]);
         }
 
-        $reqOrders = Order::withoutGlobalScopes()
+        $reqOrders = Order::withoutGlobalScope(TeamScope::class)
             ->where('jd_payout_request_id', $payoutReq->id)
-            ->get();
+            ->lockForUpdate()
+            ->get(['id', 'gross_profit']);
 
         $grossProfitAmount = round((float) $reqOrders->sum('gross_profit'), 2);
         $payoutReq->update([
@@ -1358,33 +1637,43 @@ class OrderController extends Controller
     protected function upsertCustomerFromPayload(array $payload, int $teamId, string $defaultLeadSource = 'IKLAN'): Customer
     {
         $cleanPhone = Customer::normalizePhone($payload['customer_phone'] ?? '');
+        $wasCreated = false;
 
-        $customer = Customer::firstOrCreate(
-            ['phone_normalized' => $cleanPhone],
-            [
-                'name' => $payload['customer_name'],
+        $customer = Customer::where('phone_normalized', $cleanPhone)->lockForUpdate()->first();
+
+        if (!$customer) {
+            try {
+                $customer = Customer::create([
+                    'phone_normalized' => $cleanPhone,
+                    'name' => $payload['customer_name'],
+                    'age' => $payload['customer_age'] ?? null,
+                    'address_detail' => $payload['customer_address'] ?? null,
+                    'subdistrict' => $payload['customer_subdistrict'] ?? null,
+                    'city' => $payload['customer_city'] ?? null,
+                    'province' => $payload['customer_province'] ?? null,
+                    'postal_code' => isset($payload['customer_postal_code']) ? mb_substr((string) $payload['customer_postal_code'], 0, 10) : null,
+                    'first_lead_source' => $payload['lead_source_code'] ?? $defaultLeadSource,
+                    'owned_by_team_id' => $teamId,
+                ]);
+                $wasCreated = true;
+            } catch (UniqueConstraintViolationException) {
+                $customer = Customer::where('phone_normalized', $cleanPhone)->lockForUpdate()->firstOrFail();
+            }
+        }
+
+        if (!$wasCreated) {
+            $updates = array_filter([
                 'age' => $payload['customer_age'] ?? null,
                 'address_detail' => $payload['customer_address'] ?? null,
                 'subdistrict' => $payload['customer_subdistrict'] ?? null,
                 'city' => $payload['customer_city'] ?? null,
                 'province' => $payload['customer_province'] ?? null,
                 'postal_code' => isset($payload['customer_postal_code']) ? mb_substr((string) $payload['customer_postal_code'], 0, 10) : null,
-                'first_lead_source' => $payload['lead_source_code'] ?? $defaultLeadSource,
-                'owned_by_team_id' => $teamId,
-            ]
-        );
+            ], fn ($v) => $v !== null && $v !== '');
 
-        $updates = array_filter([
-            'age' => $payload['customer_age'] ?? null,
-            'address_detail' => $payload['customer_address'] ?? null,
-            'subdistrict' => $payload['customer_subdistrict'] ?? null,
-            'city' => $payload['customer_city'] ?? null,
-            'province' => $payload['customer_province'] ?? null,
-            'postal_code' => isset($payload['customer_postal_code']) ? mb_substr((string) $payload['customer_postal_code'], 0, 10) : null,
-        ], fn ($v) => $v !== null && $v !== '');
-
-        if (!empty($updates) && !$customer->wasRecentlyCreated) {
-            $customer->update($updates);
+            if (!empty($updates)) {
+                $customer->update($updates);
+            }
         }
 
         $customer->increment('total_orders_count');
@@ -1416,6 +1705,171 @@ class OrderController extends Controller
             ->where('team_role', '!=', 'leader')
             ->where('is_junior_dealer', true)
             ->exists();
+    }
+
+    protected function generateUniqueOrderNumber(Team $team, Carbon $orderDate, array &$reservedNumbers = []): string
+    {
+        $prefix = strtoupper($team->code) . '-' . $orderDate->format('Ym') . '-';
+        $latestNumber = Order::withTrashed()
+            ->withoutGlobalScopes()
+            ->where('order_number', 'like', "{$prefix}%")
+            ->orderByDesc('order_number')
+            ->value('order_number');
+
+        $seq = 1;
+        if ($latestNumber && preg_match('/-(\d+)$/', (string) $latestNumber, $m)) {
+            $seq = ((int) $m[1]) + 1;
+        }
+
+        do {
+            $candidate = $prefix . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+            $seq++;
+        } while (
+            in_array($candidate, $reservedNumbers, true)
+            || Order::withTrashed()->withoutGlobalScopes()->where('order_number', $candidate)->exists()
+        );
+
+        $reservedNumbers[] = $candidate;
+
+        return $candidate;
+    }
+
+    /**
+     * @return array{before: array<string, mixed>, after: array<string, mixed>}
+     */
+    protected function applyStatusChangeToOrder(Order $order, string $newStatus, ?string $shippingNotes = null): array
+    {
+        $order->loadMissing(['courier', 'paymentMethod']);
+        $beforeSnapshot = [
+            'shipping_status' => $order->shipping_status,
+            'gross_profit' => (float) $order->gross_profit,
+            'jd_payout_status' => $order->jd_payout_status,
+            'shipping_notes' => $order->shipping_notes,
+        ];
+
+        $grossProfit = $this->calculator->calculateGrossProfit(
+            $newStatus,
+            (float) $order->gross_revenue,
+            (float) $order->cogs_total,
+            (float) $order->shipping_cost,
+            (float) $order->payment_fee_amount,
+            (float) $order->promo_other_cost,
+            $order->courier
+        );
+
+        $pendingPayout = $this->calculator->calculatePendingPayout(
+            $order->paymentMethod,
+            $newStatus,
+            (float) $order->gross_revenue,
+            (float) $order->shipping_cost,
+            (float) $order->payment_fee_amount,
+            $order->reconciliation_status
+        );
+
+        $updatePayload = [
+            'shipping_status' => $newStatus,
+            'shipping_notes' => $shippingNotes ?? $order->shipping_notes,
+            'gross_profit' => $grossProfit,
+            'pending_payout_amount' => $pendingPayout,
+            'delivered_date' => $newStatus === 'terkirim' ? ($order->delivered_date ?? now()) : null,
+        ];
+
+        if ($newStatus !== 'terkirim' && $order->jd_payout_status !== 'sudah_tf') {
+            $updatePayload['jd_payout_status'] = 'belum_sampai';
+            $updatePayload['jd_eligible_at'] = null;
+            $updatePayload['jd_eligible_by_user_id'] = null;
+        } elseif ($newStatus === 'terkirim'
+            && $order->jd_payout_status === 'belum_sampai'
+            && $order->advertiser_user_id
+        ) {
+            $order->loadMissing('team');
+
+            if ($this->isMemberJuniorDealer($order->team, (int) $order->advertiser_user_id)) {
+                $updatePayload['jd_payout_status'] = 'siap_cair';
+                $updatePayload['jd_eligible_at'] = $order->jd_eligible_at ?? now();
+            }
+        }
+
+        $order->update($updatePayload);
+
+        return [
+            'before' => $beforeSnapshot,
+            'after' => [
+                'shipping_status' => $newStatus,
+                'gross_profit' => (float) $grossProfit,
+                'jd_payout_status' => $updatePayload['jd_payout_status'] ?? $order->jd_payout_status,
+                'shipping_notes' => $updatePayload['shipping_notes'],
+            ],
+        ];
+    }
+
+    /**
+     * @return array{order_number: string, team_id: int, order_date: ?string, payout_request_id: ?int, before: array<string, mixed>}
+     */
+    protected function performOrderSoftDelete(Order $order): array
+    {
+        $order->loadMissing(['customer', 'cs', 'advertiser', 'paymentMethod']);
+        $orderNumber = $order->order_number;
+        $teamId = (int) $order->team_id;
+        $orderDate = $order->order_date?->toDateString();
+        $payoutRequestId = $order->jd_payout_request_id;
+
+        $beforeSnapshot = [
+            'order_number' => $orderNumber,
+            'order_date' => $orderDate,
+            'customer' => $order->customer?->name,
+            'cs' => $order->cs?->name,
+            'advertiser' => $order->advertiser?->name ?? 'Umum',
+            'payment' => $order->paymentMethod?->code,
+            'shipping_status' => $order->shipping_status,
+            'gross_revenue' => (float) $order->gross_revenue,
+            'gross_profit' => (float) $order->gross_profit,
+        ];
+
+        DB::transaction(function () use ($order) {
+            BonusShipment::withoutGlobalScopes()->where('order_id', $order->id)->delete();
+
+            if ($order->customer && $order->customer->total_orders_count > 0) {
+                $order->customer->decrement('total_orders_count');
+            }
+
+            if ($order->jd_payout_request_id) {
+                $order->update(['jd_payout_request_id' => null]);
+            }
+
+            $order->delete();
+        });
+
+        return [
+            'order_number' => $orderNumber,
+            'team_id' => $teamId,
+            'order_date' => $orderDate,
+            'payout_request_id' => $payoutRequestId,
+            'before' => $beforeSnapshot,
+        ];
+    }
+
+    protected function recalculateOpenJdPayoutRequest(int $payoutRequestId): void
+    {
+        $payoutReq = JdPayoutRequest::withoutGlobalScopes()
+            ->whereKey($payoutRequestId)
+            ->lockForUpdate()
+            ->first();
+        if (!$payoutReq || $payoutReq->status === 'transferred') {
+            return;
+        }
+
+        $reqOrders = Order::withoutGlobalScope(TeamScope::class)
+            ->where('jd_payout_request_id', $payoutReq->id)
+            ->lockForUpdate()
+            ->get(['id', 'gross_profit']);
+        $gp = round((float) $reqOrders->sum('gross_profit'), 2);
+        $payoutReq->update([
+            'orders_count' => $reqOrders->count(),
+            'gross_profit_amount' => $gp,
+            'requested_amount' => max(0.0, $gp),
+            'status' => $reqOrders->isEmpty() ? 'rejected' : $payoutReq->status,
+        ]);
     }
 
     protected function buildChecklistAttributes(string $closingType, ?string $trackingNumber): array

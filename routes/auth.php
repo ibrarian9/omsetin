@@ -19,12 +19,14 @@ Route::middleware('guest')->group(function () {
     Route::get('auth/google/redirect', [GoogleAuthController::class, 'redirect'])
         ->name('auth.google.redirect');
     Route::post('auth/firebase/google', [GoogleAuthController::class, 'firebaseCallback'])
+        ->middleware('throttle:oauth-verify')
         ->name('auth.firebase.google');
 
     Route::get('register', [RegisteredUserController::class, 'create'])
         ->name('register');
 
-    Route::post('register', [RegisteredUserController::class, 'store']);
+    Route::post('register', [RegisteredUserController::class, 'store'])
+        ->middleware('throttle:public-register');
 
     Route::get('login', [AuthenticatedSessionController::class, 'create'])
         ->name('login');

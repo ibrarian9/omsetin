@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Concerns\TeamScope;
 use App\Models\BonusShipment;
 use App\Models\Order;
+use App\Models\User;
 use App\Services\ActivityLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -21,7 +24,27 @@ class FinanceController extends Controller
         $startDate = $request->query('start_date');
         $endDate = $request->query('end_date');
 
-        $baseQuery = Order::withoutGlobalScopes()
+        $permissions = $user->teamPermissionProfile($teamId);
+        // Default advertiser filter:
+        // - Adv, JD, atau Dealer/Ketua Tim -> default filter ke akun sendiri yang sedang login
+        // - CS (serta Finance, Akuntansi, Owner) -> tampil semua ('all')
+        $shouldDefaultToSelf = false;
+        if (!$permissions['is_manager'] && !$user->canAccessAllTeams()) {
+            $shouldDefaultToSelf = (bool) ($permissions['is_advertiser'] || $permissions['is_junior_dealer']);
+        } elseif ($permissions['team_role'] === 'leader') {
+            $shouldDefaultToSelf = true;
+        }
+
+        if ($request->query->has('advertiser_id')) {
+            $rawAdv = trim((string) $request->query('advertiser_id', 'all'));
+            $advertiserFilter = ($rawAdv === '' || $rawAdv === 'all') ? 'all' : (string) ((int) $rawAdv);
+        } else {
+            $advertiserFilter = $shouldDefaultToSelf ? (string) $user->id : 'all';
+        }
+
+        $csFilter = $request->filled('cs_id') ? (string) ((int) $request->query('cs_id')) : '';
+
+        $baseQuery = Order::withoutGlobalScope(TeamScope::class)
             ->whereHas('paymentMethod', fn ($q) => $q->where('requires_payout_reconciliation', true))
             ->where('shipping_status', '!=', 'return');
 
@@ -31,44 +54,109 @@ class FinanceController extends Controller
             $baseQuery->where('team_id', $teamId);
         }
 
+        if ($advertiserFilter !== 'all') {
+            $baseQuery->where('advertiser_user_id', (int) $advertiserFilter);
+        }
+
+        if ($csFilter !== '') {
+            $baseQuery->where('cs_user_id', (int) $csFilter);
+        }
+
         if ($startDate && $endDate) {
             $baseQuery->whereBetween('order_date', [$startDate, $endDate]);
         }
 
         $query = (clone $baseQuery)
-            ->with(['customer', 'courier', 'paymentMethod', 'team']);
+            ->with(['customer', 'courier', 'paymentMethod', 'team', 'advertiser:id,name,cs_code', 'cs:id,name,cs_code']);
 
         if ($status !== 'all') {
             $query->where('reconciliation_status', $status);
         }
 
         $perPage = $this->resolvePerPage($request);
-        $orders = $query->latest('order_date')->latest('id')->paginate($perPage)->withQueryString();
+        $allowedSorts = ['order_date', 'gross_revenue', 'pending_payout_amount', 'shipping_status', 'reconciliation_status'];
+        $sortBy = in_array($request->query('sort_by'), $allowedSorts, true)
+            ? (string) $request->query('sort_by')
+            : 'order_date';
+        $sortDir = strtolower((string) $request->query('sort_dir', 'desc')) === 'asc' ? 'asc' : 'desc';
 
-        $allCodOrders = (clone $baseQuery)->with('courier')->get();
+        $orders = $query->orderBy($sortBy, $sortDir)
+            ->orderBy('id', $sortBy === 'order_date' ? $sortDir : 'desc')
+            ->paginate($perPage)
+            ->withQueryString();
 
-        $totalUnreconciled = (float) $allCodOrders->where('reconciliation_status', 'unreconciled')->sum('pending_payout_amount');
-        $totalMatched = (float) $allCodOrders->where('reconciliation_status', 'matched')->sum('pending_payout_amount');
-        $totalDiscrepancy = (float) $allCodOrders->where('reconciliation_status', 'discrepancy')->sum('pending_payout_amount');
-        $totalExpectedPayout = (float) $allCodOrders->sum('pending_payout_amount');
-        $totalGrossRevenue = (float) $allCodOrders->sum('gross_revenue');
-        $totalCodFee = (float) $allCodOrders->sum('payment_fee_amount');
-        $totalShippingCost = (float) $allCodOrders->sum('shipping_cost');
+        // SQL aggregation by reconciliation_status & courier (eliminates hydrating full COD order collection)
+        $statusAgg = (clone $baseQuery)
+            ->groupBy('reconciliation_status')
+            ->selectRaw('
+                reconciliation_status,
+                COUNT(*) as cnt,
+                COALESCE(SUM(pending_payout_amount), 0) as sum_payout,
+                COALESCE(SUM(gross_revenue), 0) as sum_revenue,
+                COALESCE(SUM(payment_fee_amount), 0) as sum_cod_fee,
+                COALESCE(SUM(shipping_cost), 0) as sum_shipping
+            ')
+            ->get()
+            ->keyBy('reconciliation_status');
+
+        $totalUnreconciled = (float) ($statusAgg->get('unreconciled')?->sum_payout ?? 0);
+        $totalMatched = (float) ($statusAgg->get('matched')?->sum_payout ?? 0);
+        $totalDiscrepancy = (float) ($statusAgg->get('discrepancy')?->sum_payout ?? 0);
+        $totalExpectedPayout = $totalUnreconciled + $totalMatched + $totalDiscrepancy;
+        $totalGrossRevenue = (float) $statusAgg->sum('sum_revenue');
+        $totalCodFee = (float) $statusAgg->sum('sum_cod_fee');
+        $totalShippingCost = (float) $statusAgg->sum('sum_shipping');
+        $totalCodOrdersCount = (int) $statusAgg->sum('cnt');
 
         $statusCounts = [
-            'unreconciled' => $allCodOrders->where('reconciliation_status', 'unreconciled')->count(),
-            'matched' => $allCodOrders->where('reconciliation_status', 'matched')->count(),
-            'discrepancy' => $allCodOrders->where('reconciliation_status', 'discrepancy')->count(),
+            'unreconciled' => (int) ($statusAgg->get('unreconciled')?->cnt ?? 0),
+            'matched' => (int) ($statusAgg->get('matched')?->cnt ?? 0),
+            'discrepancy' => (int) ($statusAgg->get('discrepancy')?->cnt ?? 0),
         ];
 
-        $courierBreakdown = [];
-        foreach ($allCodOrders->groupBy('courier.code') as $courierCode => $cOrders) {
-            $courierBreakdown[] = [
-                'code' => strtoupper($courierCode ?: 'Lainnya'),
-                'total_amount' => (float) $cOrders->sum('pending_payout_amount'),
-                'count' => $cOrders->count(),
-            ];
+        $courierBreakdown = (clone $baseQuery)
+            ->leftJoin('couriers as cr', 'orders.courier_id', '=', 'cr.id')
+            ->groupByRaw("UPPER(COALESCE(cr.code, 'LAINNYA'))")
+            ->selectRaw("
+                UPPER(COALESCE(cr.code, 'LAINNYA')) as code,
+                COUNT(*) as count,
+                COALESCE(SUM(orders.pending_payout_amount), 0) as total_amount
+            ")
+            ->get()
+            ->map(fn ($row) => [
+                'code' => (string) $row->code,
+                'total_amount' => (float) $row->total_amount,
+                'count' => (int) $row->count,
+            ])
+            ->values()
+            ->all();
+
+        $advQuery = User::where('global_role', 'member');
+        $csQuery = User::where('global_role', 'member');
+        if ($teamId === -1) {
+            $advQuery->whereRaw('1 = 0');
+            $csQuery->whereRaw('1 = 0');
+        } else {
+            $advQuery->whereHas('teams', function ($q) use ($teamId) {
+                $q->where('team_user.is_active', true)
+                    ->when($teamId !== null, fn ($tq) => $tq->where('teams.id', $teamId))
+                    ->where(function ($sub) {
+                        $sub->where('team_user.is_advertiser', true)
+                            ->orWhere('team_user.is_junior_dealer', true)
+                            ->orWhereIn('team_user.team_role', ['advertiser', 'leader']);
+                    });
+            });
+            $csQuery->whereHas('teams', function ($q) use ($teamId) {
+                $q->where('team_user.is_active', true)
+                    ->when($teamId !== null, fn ($tq) => $tq->where('teams.id', $teamId))
+                    ->where(function ($sub) {
+                        $sub->where('team_user.is_cs', true)
+                            ->orWhere('team_user.team_role', 'cs');
+                    });
+            });
         }
+        $advertiserList = $advQuery->orderBy('name')->get(['id', 'name', 'cs_code']);
+        $csList = $csQuery->orderBy('name')->get(['id', 'name', 'cs_code']);
 
         return Inertia::render('Finance/CodReconciliation', [
             'orders' => $orders,
@@ -80,18 +168,25 @@ class FinanceController extends Controller
                 'totalGrossRevenue' => $totalGrossRevenue,
                 'totalCodFee' => $totalCodFee,
                 'totalShippingCost' => $totalShippingCost,
-                'totalOrders' => $allCodOrders->count(),
+                'totalOrders' => $totalCodOrdersCount,
                 'statusCounts' => $statusCounts,
                 'courierBreakdown' => $courierBreakdown,
             ],
             'totalPending' => $totalUnreconciled,
+            'advertiserList' => $advertiserList,
+            'csList' => $csList,
             'filters' => [
                 'status' => $status,
+                'advertiser_id' => $advertiserFilter,
+                'cs_id' => $csFilter,
+                'defaulted_to_self' => $shouldDefaultToSelf,
                 'start_date' => $startDate ?? '',
                 'end_date' => $endDate ?? '',
                 'per_page' => $perPage,
+                'sort_by' => $sortBy,
+                'sort_dir' => $sortDir,
             ],
-            'permissions' => $user->teamPermissionProfile($teamId),
+            'permissions' => $permissions,
         ]);
     }
 
@@ -109,30 +204,38 @@ class FinanceController extends Controller
             'notes' => 'nullable|string',
         ]);
 
-        $targetOrders = Order::withoutGlobalScopes()
-            ->whereIn('id', $validated['order_ids'])
-            ->get(['id', 'team_id', 'order_number', 'reconciliation_status', 'pending_payout_amount']);
+        $targetOrders = DB::transaction(function () use ($validated, $user) {
+            $lockedOrders = Order::withoutGlobalScope(TeamScope::class)
+                ->whereIn('id', $validated['order_ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get(['id', 'team_id', 'order_number', 'reconciliation_status', 'pending_payout_amount']);
 
-        if (!$user->canAccessAllTeams()) {
-            $hasUnauthorized = $targetOrders->contains(fn ($o) => !$user->canManageTeamData((int) $o->team_id));
-            if ($hasUnauthorized) {
-                abort(403, 'Anda hanya dapat merekonsiliasi order milik tim Anda sendiri.');
+            if (!$user->canAccessAllTeams()) {
+                $hasUnauthorized = $lockedOrders->contains(fn ($o) => !$user->canManageTeamData((int) $o->team_id));
+                if ($hasUnauthorized) {
+                    abort(403, 'Anda hanya dapat merekonsiliasi order milik tim Anda sendiri.');
+                }
             }
-        }
 
-        $updateData = [
-            'reconciliation_status' => $validated['status'],
-            'reconciliation_notes' => $validated['notes'] ?? null,
-            'verified_by_accounting_at' => now(),
-        ];
+            $updateData = [
+                'reconciliation_status' => $validated['status'],
+                'reconciliation_notes' => $validated['notes'] ?? null,
+                'verified_by_accounting_at' => now(),
+            ];
 
-        if ($validated['status'] === 'matched') {
-            $updateData['pending_payout_amount'] = 0.00;
-        }
+            if ($validated['status'] === 'matched') {
+                $updateData['pending_payout_amount'] = 0.00;
+            }
 
-        Order::withoutGlobalScopes()
-            ->whereIn('id', $validated['order_ids'])
-            ->update($updateData);
+            if ($lockedOrders->isNotEmpty()) {
+                Order::withoutGlobalScope(TeamScope::class)
+                    ->whereIn('id', $lockedOrders->pluck('id')->all())
+                    ->update($updateData);
+            }
+
+            return $lockedOrders;
+        });
 
         $logger = app(ActivityLogger::class);
         foreach ($targetOrders->groupBy('team_id') as $teamId => $teamOrders) {

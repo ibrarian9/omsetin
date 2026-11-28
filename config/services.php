@@ -40,6 +40,10 @@ return [
         'api_key' => env('NINEROUTER_API_KEY', ''),
         'model' => env('NINEROUTER_MODEL', 'ag/gemini-2.5-flash'),
         'timeout' => (int) env('NINEROUTER_TIMEOUT', 45),
+        'allow_private_urls' => filter_var(
+            env('NINEROUTER_ALLOW_PRIVATE_URLS', false),
+            FILTER_VALIDATE_BOOL
+        ),
     ],
 
     'google' => [

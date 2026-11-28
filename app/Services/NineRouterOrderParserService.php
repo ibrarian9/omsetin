@@ -7,12 +7,15 @@ use App\Models\Courier;
 use App\Models\PaymentMethod;
 use App\Models\ProductBundle;
 use App\Models\Team;
+use App\Services\Concerns\InteractsWithNineRouter;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
 class NineRouterOrderParserService
 {
+    use InteractsWithNineRouter;
+
     public const CURATED_ANTIGRAVITY_MODELS = [
         ['id' => 'ag/gemini-2.5-flash', 'label' => 'Antigravity • Gemini 2.5 Flash (Cepat & Hemat)', 'is_antigravity' => true],
         ['id' => 'ag/gemini-2.5-pro', 'label' => 'Antigravity • Gemini 2.5 Pro (Akurat)', 'is_antigravity' => true],
@@ -22,23 +25,6 @@ class NineRouterOrderParserService
         ['id' => 'ag/claude-sonnet-4-5-thinking', 'label' => 'Antigravity • Claude Sonnet 4.5 Thinking', 'is_antigravity' => true],
         ['id' => 'antigravity/gemini-pro-agent', 'label' => 'Antigravity • Gemini Pro Agent', 'is_antigravity' => true],
     ];
-
-    /**
-     * Normalize 9Router OpenAI-compatible base URL so both root domain and /v1 paths work cleanly.
-     */
-    public function normalizeBaseUrl(?string $baseUrl): string
-    {
-        $url = trim((string) ($baseUrl ?: 'https://herbalcarebytasya.my.id/v1'));
-        $url = rtrim($url, '/');
-        $url = preg_replace('#/(chat/completions|models)$#i', '', $url) ?? $url;
-        $url = rtrim($url, '/');
-
-        if (!preg_match('#/v\d+$#i', $url)) {
-            $url .= '/v1';
-        }
-
-        return $url;
-    }
 
     /**
      * Fetch live model list from 9Router GET /v1/models (prioritizing Antigravity IDE models).
@@ -321,43 +307,6 @@ Kembalikan HANYA object JSON dengan struktur persis berikut:
   ]
 }
 PROMPT;
-    }
-
-    protected function extractAssistantText(array $payload): string
-    {
-        $content = $payload['choices'][0]['message']['content'] ?? '';
-        if (is_array($content)) {
-            return collect($content)->map(fn ($part) => is_array($part) ? ($part['text'] ?? '') : (string) $part)->implode("\n");
-        }
-        return (string) $content;
-    }
-
-    protected function decodeJsonFromLlm(string $raw): ?array
-    {
-        $clean = trim($raw);
-        if ($clean === '') {
-            return null;
-        }
-
-        // Strip markdown code fences if present
-        $clean = preg_replace('/^```(?:json)?\s*/i', '', $clean) ?? $clean;
-        $clean = preg_replace('/\s*```$/', '', $clean) ?? $clean;
-        $clean = trim($clean);
-
-        $decoded = json_decode($clean, true);
-        if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
-            return $decoded;
-        }
-
-        // Fallback: extract first JSON object or array span
-        if (preg_match('/(\{[\s\S]*\}|\[[\s\S]*\])/', $clean, $m)) {
-            $decoded = json_decode($m[1], true);
-            if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
-                return $decoded;
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -832,56 +781,6 @@ PROMPT;
 
         if ($targetCode) {
             return $paymentMethods->first(fn ($p) => strtoupper((string) $p->code) === $targetCode);
-        }
-
-        return null;
-    }
-
-    public function parseIndonesianMoney(string $raw): float
-    {
-        $digits = preg_replace('/[^0-9]/', '', $raw);
-        return $digits !== '' ? (float) $digits : 0.0;
-    }
-
-    public function parseIndonesianDate(string $raw): ?string
-    {
-        $clean = trim($raw);
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $clean)) {
-            return $clean;
-        }
-
-        if (preg_match('/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/', $clean, $m)) {
-            try {
-                return Carbon::createFromDate((int) $m[3], (int) $m[2], (int) $m[1])->toDateString();
-            } catch (Throwable) {
-                return null;
-            }
-        }
-
-        $months = [
-            'januari' => 1, 'jan' => 1, 'january' => 1,
-            'februari' => 2, 'feb' => 2, 'pebruari' => 2, 'february' => 2,
-            'maret' => 3, 'mar' => 3, 'march' => 3,
-            'april' => 4, 'apr' => 4,
-            'mei' => 5, 'may' => 5,
-            'juni' => 6, 'jun' => 6, 'june' => 6,
-            'juli' => 7, 'jul' => 7, 'july' => 7,
-            'agustus' => 8, 'agu' => 8, 'agt' => 8, 'aug' => 8, 'august' => 8,
-            'september' => 9, 'sep' => 9, 'sept' => 9,
-            'oktober' => 10, 'okt' => 10, 'oct' => 10, 'october' => 10,
-            'november' => 11, 'nov' => 11, 'nop' => 11, 'nopember' => 11,
-            'desember' => 12, 'des' => 12, 'dec' => 12, 'december' => 12,
-        ];
-
-        if (preg_match('/^(\d{1,2})\s+([a-zA-Z]+)\s+(\d{4})$/i', $clean, $m)) {
-            $monthNum = $months[strtolower($m[2])] ?? null;
-            if ($monthNum) {
-                try {
-                    return Carbon::createFromDate((int) $m[3], $monthNum, (int) $m[1])->toDateString();
-                } catch (Throwable) {
-                    return null;
-                }
-            }
         }
 
         return null;

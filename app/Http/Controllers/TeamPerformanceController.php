@@ -115,6 +115,9 @@ class TeamPerformanceController extends Controller
 
         $totalAdSpend = (float) $advCollection->sum('ad_spend');
         $totalNetProfitAfterAds = round($totalProfit - $totalAdSpend, 2);
+        $totalIncomingChats = (int) $scorecardCollection->sum('incoming_chats');
+        $totalFollowupChats = (int) $scorecardCollection->sum('followup_chats');
+        $avgCsClosingRate = $totalIncomingChats > 0 ? round(($totalOrders / $totalIncomingChats) * 100, 1) : 0.0;
 
         $closingBreakdownTotal = [
             'O' => $scorecardCollection->sum('closing_breakdown.O'),
@@ -122,6 +125,13 @@ class TeamPerformanceController extends Controller
             'R' => $scorecardCollection->sum('closing_breakdown.R'),
             'F_DB' => $scorecardCollection->sum('closing_breakdown.F_DB'),
             'R_DB' => $scorecardCollection->sum('closing_breakdown.R_DB'),
+        ];
+
+        $fuComplianceTotals = [
+            'fu_1' => (int) $scorecardCollection->sum('fu_compliance.fu_1'),
+            'fu_2' => (int) $scorecardCollection->sum('fu_compliance.fu_2'),
+            'fu_3' => (int) $scorecardCollection->sum('fu_compliance.fu_3'),
+            'fu_4' => (int) $scorecardCollection->sum('fu_compliance.fu_4'),
         ];
 
         // Chart Data per CS
@@ -154,7 +164,11 @@ class TeamPerformanceController extends Controller
                 'totalNetProfitAfterAds' => $totalNetProfitAfterAds,
                 'totalReturn' => $totalReturn,
                 'avgReturnRate' => $avgReturnRate,
+                'totalIncomingChats' => $totalIncomingChats,
+                'totalFollowupChats' => $totalFollowupChats,
+                'avgCsClosingRate' => $avgCsClosingRate,
                 'closingBreakdown' => $closingBreakdownTotal,
+                'fuComplianceTotals' => $fuComplianceTotals,
                 'totalCsCount' => $scorecardCollection->count(),
                 'totalAdvCount' => $advCollection->count(),
             ],

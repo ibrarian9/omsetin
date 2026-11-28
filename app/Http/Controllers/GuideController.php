@@ -22,8 +22,12 @@ class GuideController extends Controller
                 ->orderBy('id')
                 ->first($columns);
 
+        $user = $request->user();
+        $teamId = $user ? $this->resolveScopedTeamId($request) : null;
+
         return Inertia::render('Guide/TutorialFaq', [
-            'userRole' => $request->user()?->global_role ?? 'member',
+            'userRole' => $user?->global_role ?? 'member',
+            'permissions' => $user?->teamPermissionProfile($teamId),
             'bundlesCount' => ProductBundle::where('is_active', true)->count(),
             'sampleBundle' => $sampleBundle,
         ]);

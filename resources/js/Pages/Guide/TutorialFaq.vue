@@ -1,16 +1,34 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, usePage } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
 import {
-    BookOpen, HelpCircle, Search, ChevronDown, ChevronUp,
-    Sparkles, Layers, Plus, MessageSquare, Wallet, CircleDollarSign,
-    Users, CheckCircle2, Copy, Check, ArrowRight,
-    ClipboardList
+    BookOpen,
+    HelpCircle,
+    Search,
+    ChevronDown,
+    ChevronUp,
+    Sparkles,
+    Layers,
+    Plus,
+    MessageSquare,
+    MessageSquareCheck,
+    Wallet,
+    CircleDollarSign,
+    Users,
+    CheckCircle2,
+    Copy,
+    Check,
+    ArrowRight,
+    ClipboardList,
+    MapPinned,
+    History,
+    ShieldCheck,
 } from 'lucide-vue-next';
 
 const props = defineProps<{
     userRole?: string;
+    permissions?: Record<string, any> | null;
     bundlesCount?: number;
     sampleBundle?: {
         code: string;
@@ -20,6 +38,9 @@ const props = defineProps<{
         junior_dealer_cogs: number | string;
     } | null;
 }>();
+
+const page = usePage();
+const effectivePermissions = computed(() => props.permissions || (page.props as any).auth?.permissions || {});
 
 const sampleWaChat = `INPUT KE ID AZIZ
 
@@ -54,10 +75,16 @@ function copySampleChat() {
 }
 
 type GuideRoleKey = 'cs' | 'advertiser' | 'finance' | 'owner';
-const initialRole: GuideRoleKey = props.userRole === 'accounting'
-    ? 'finance'
-    : (props.userRole === 'owner' ? 'owner' : 'cs');
-const activeRole = ref<GuideRoleKey>(initialRole);
+
+function resolveInitialRole(): GuideRoleKey {
+    const p = effectivePermissions.value;
+    if (props.userRole === 'owner' || p?.team_role === 'leader') return 'owner';
+    if (props.userRole === 'accounting' || p?.team_role === 'finance') return 'finance';
+    if (p?.is_advertiser) return 'advertiser';
+    return 'cs';
+}
+
+const activeRole = ref<GuideRoleKey>(resolveInitialRole());
 
 const roleWorkflows: Record<GuideRoleKey, {
     label: string;
@@ -66,121 +93,115 @@ const roleWorkflows: Record<GuideRoleKey, {
 }> = {
     cs: {
         label: 'CS / Admin Order',
-        desc: 'Tugas harian: menerima chat closing dari WA, mencatat orderan, lalu update status resi & CRM.',
+        desc: 'Porsi akun CS: input order milik sendiri dan catat jumlah chat masuk harian.',
         steps: [
             {
-                title: '1. Buka Input Order — Paste Chat WA',
-                detail: 'Salin chat closing WhatsApp pelanggan lalu tempel sekaligus ke kotak input. Untuk format rapi pakai Ekstrak Otomatis.',
+                title: '1. Input Order (Sesuai Porsi CS Sendiri)',
+                detail: 'Salin chat closing WhatsApp ke menu Paste Chat WA, atau pakai Tabel Banyak / Form Satuan. Nama CS otomatis terkunci ke akun Anda, dan lengkapi Provinsi/Kota agar analisa daerah akurat.',
                 routeName: 'orders.ai-import',
                 cta: 'Buka Input Order',
             },
             {
-                title: '2. Periksa Data & Klik Simpan',
-                detail: 'Pastikan Nama, No HP, CS Closing, Paket Produk, Kurir, Ongkir, dan Pembayaran (COD / Transfer) sudah tepat sebelum disimpan.',
-                routeName: 'orders.batch-create',
-                cta: 'Lihat Tabel Banyak',
+                title: '2. Isi Report Chat Harian CS',
+                detail: 'Setiap hari buka Report Chat CS -> masukkan jumlah Chat Masuk Baru. Sistem otomatis menghitung Closing Rate CS (%) dibanding orderan Anda.',
+                routeName: 'cs-activity.index',
+                cta: 'Isi Report Chat CS',
             },
             {
-                title: '3. Pantau Status Paket & Checklist CRM',
-                detail: 'Di Daftar Order, update status paket menjadi Terkirim, Bermasalah, atau Return serta centang follow-up CRM.',
-                routeName: 'orders.index',
-                cta: 'Buka Daftar Order',
-            },
-            {
-                title: '4. Cek Tarif Paket Saat Ditanya Customer',
-                detail: 'Jika ragu harga jual resmi paket bundling atau isi box-nya, buka Katalog Produk untuk referensi cepat.',
-                routeName: 'products.index',
-                cta: 'Buka Katalog Produk',
+                title: '3. Cek Tarif Paket, COD & Daerah Terlaris',
+                detail: 'Cek harga paket & isi box di Katalog Produk, pantau status COD di Rekon COD (menampilkan semua order tim), serta lihat produk paling repeat di Produk & Wilayah.',
+                routeName: 'analytics.products-regions',
+                cta: 'Lihat Produk & Wilayah',
             },
         ],
     },
     advertiser: {
         label: 'Advertiser & Junior Dealer',
-        desc: 'Tugas harian: mencatat spend iklan & jumlah chat masuk, lalu memantau ROAS serta pencairan khusus JD.',
+        desc: 'Porsi akun Advertiser / JD: input spend iklan & order milik sendiri, serta pantau ROAS, wilayah paling laris, dan saldo pencairan JD.',
         steps: [
             {
-                title: '1. Input Spend Iklan & Jumlah Chat Harian',
-                detail: 'Masukkan spend iklan sebelum pajak (PPN 1% otomatis) dan jumlah chat/lead masuk tiap hari agar CPL & ROAS langsung terhitung.',
+                title: '1. Input Spend Iklan Harian, Batch, atau Paste Chat / AI',
+                detail: 'Di menu Spend Iklan, catat Spend Sebelum Pajak (PPN 1% otomatis) & jumlah chat iklan harian khusus akun Anda—baik per hari, Input Batch, maupun tempel chat laporan WA banyak hari sekaligus lewat Paste Chat / AI Iklan.',
                 routeName: 'ads.daily-analysis',
                 cta: 'Buka Spend Iklan',
             },
             {
-                title: '2. Cek Performa Iklan vs Orderan Anda',
-                detail: 'Buka Portal JD & Advertiser untuk melihat total omset, biaya iklan, jumlah paket Dalam Proses vs Terkirim, dan profit bersih.',
+                title: '2. Input Order & Cek Rekon COD Porsi Sendiri',
+                detail: 'Saat input order, kolom pengiklan otomatis terkunci ke akun Anda (plus CS ke Anda bila mode CS Mandiri). Di Rekon COD, tampilan default langsung memfilter paket COD milik Anda.',
+                routeName: 'finance.cod-reconciliation',
+                cta: 'Buka Rekon COD',
+            },
+            {
+                title: '3. Khusus JD Modal Sendiri: Pantau Saldo Siap Cair',
+                detail: 'Order JD yang status pengirimannya diubah menjadi Terkirim otomatis masuk kolom "Siap Cair" di Portal JD & Advertiser untuk ditransfer Finance/Dealer.',
                 routeName: 'advertiser-jd.index',
                 cta: 'Buka Portal JD & Adv',
             },
             {
-                title: '3. Khusus JD Modal Sendiri: Pantau Saldo Siap Cair',
-                detail: 'Order JD yang statusnya sudah Terkirim otomatis masuk ke kolom "Bisa Dicairkan" agar bisa ditransfer oleh bagian keuangan.',
-                routeName: 'advertiser-jd.index',
-                cta: 'Cek Status Cair JD',
-            },
-            {
-                title: '4. Bandingkan Kontribusi CS Penangan',
-                detail: 'Pantau CS mana yang closing-nya paling tinggi dari iklan Anda lewat menu Scorecard CS.',
-                routeName: 'performance.members',
-                cta: 'Buka Scorecard CS',
+                title: '4. Evaluasi Produk, Daerah & Kinerja CS',
+                detail: 'Gunakan menu Produk & Wilayah untuk melihat daerah asal pembeli terbanyak, lalu cek Scorecard CS untuk membandingkan Closing Rate tiap CS.',
+                routeName: 'analytics.products-regions',
+                cta: 'Analisa Produk & Wilayah',
             },
         ],
     },
     finance: {
-        label: 'Keuangan / Akuntansi',
-        desc: 'Tugas harian: verifikasi spend iklan, rekonsiliasi dana COD dari ekspedisi, dan mencairkan profit JD.',
+        label: 'Finance Tim & Akuntansi',
+        desc: 'Akses kelola penuh dalam tim: edit & hapus data transaksi, verifikasi spend iklan, rekonsiliasi dana COD ekspedisi, dan transfer profit JD.',
         steps: [
             {
-                title: '1. Verifikasi Spend Iklan Harian',
-                detail: 'Cocokkan nominal spend Meta/TikTok yang diinput Advertiser dengan tagihan kartu/rekening iklan, lalu klik Verifikasi.',
+                title: '1. Verifikasi Spend Iklan & Hapus Duplikat',
+                detail: 'Cocokkan input spend iklan harian para Advertiser dengan tagihan kartu/BM di menu Spend Iklan, lalu klik Verifikasi (atau ubah/hapus bila ada salah input).',
                 routeName: 'ads.daily-analysis',
                 cta: 'Cek Spend Iklan',
             },
             {
-                title: '2. Rekonsiliasi Dana COD Masuk',
-                detail: 'Tandai paket COD yang dananya sudah cair dari ekspedisi (J&T, JNE, dll) agar saldo tertahan vs dana masuk selalu akurat.',
+                title: '2. Rekonsiliasi Dana COD Masuk Ekspedisi',
+                detail: 'Buka Rekon COD (default menampilkan semua order tim), pilih order yang dananya sudah cair dari ekspedisi, lalu jalankan Rekon Batch untuk mencocokkan kas masuk.',
                 routeName: 'finance.cod-reconciliation',
                 cta: 'Buka Rekon COD',
             },
             {
                 title: '3. Transfer Pencairan Profit Junior Dealer',
-                detail: 'Di Portal JD & Advertiser, pilih order JD berstatus "Bisa Dicairkan" lalu klik "Tandai Sudah TF" beserta tanggal transfernya.',
+                detail: 'Di Portal JD & Advertiser, pilih order JD berstatus "Siap Cair" lalu klik "Tandai Sudah TF" beserta tanggal & referensi transfernya.',
                 routeName: 'advertiser-jd.index',
                 cta: 'Kelola Pencairan JD',
             },
             {
-                title: '4. Audit Laba & Biaya di Daftar Order',
-                detail: 'Periksa rincian potongan COD 3,33%, ongkir, dan kerugian paket Return (-2x ongkir) langsung per transaksi.',
-                routeName: 'orders.index',
-                cta: 'Audit Daftar Order',
+                title: '4. Edit / Audit Order & Cek Log Aktivitas',
+                detail: 'Finance memiliki izin penuh mengubah status kirim, metode bayar, CRM, region customer, atau menghapus order di Daftar Order, serta memantau seluruh jejak perubahan di Log Aktivitas.',
+                routeName: 'activity-logs.index',
+                cta: 'Buka Log Aktivitas',
             },
         ],
     },
     owner: {
-        label: 'Owner & Dealer',
-        desc: 'Fokus kontrol bisnis: memantau profit bersih tim, efisiensi CPL/ROAS, dan mengatur peran Advertiser vs JD.',
+        label: 'Owner & Ketua Tim (Dealer)',
+        desc: 'Kontrol penuh bisnis & tim: pantau laba bersih setelah iklan, atur status JD vs Modal Tim, cek audit log, dan analisa produk/wilayah.',
         steps: [
             {
-                title: '1. Pantau Ringkasan Eksekutif di Dashboard',
-                detail: 'Lihat total Omset, Profit Kotor, Biaya Iklan, hingga Net Profit dalam 1 layar dan gunakan pemilih Tim di pojok kiri atas.',
+                title: '1. Pantau Laba Bersih & Arus Kas di Dashboard',
+                detail: 'Lihat total Omset, Profit Kotor, Spend Iklan + PPN, hingga Net Profit dalam 1 layar dan gunakan pemilih Tim di pojok kiri atas.',
                 routeName: 'dashboard',
                 cta: 'Buka Dashboard',
             },
             {
-                title: '2. Atur Advertiser Modal Tim vs JD Modal Sendiri',
-                detail: 'Masuk ke Kelola Tim -> Detail Tim untuk menentukan apakah seorang advertiser memakai Modal Tim Entry Dealer atau JD Modal Sendiri.',
+                title: '2. Kelola Anggota & Status Junior Dealer',
+                detail: 'Masuk ke Kelola Tim -> Detail Tim untuk melihat peran (Dealer, Finance, Adv Modal Tim, JD Modal Sendiri, CS) dan mengubah status JD.',
                 routeName: 'teams.index',
                 cta: 'Buka Kelola Tim',
             },
             {
-                title: '3. Evaluasi Kinerja Antar Tim & Advertiser',
-                detail: 'Gunakan Komparasi Tim lalu klik tombol Detail pada baris advertiser untuk melihat ROAS, CPL, tingkat retur, dan breakdown CS.',
-                routeName: 'performance.teams',
-                cta: 'Buka Komparasi Tim',
+                title: '3. Analisa Produk, Repeat, Return & Daerah Terlaris',
+                detail: 'Buka Produk & Wilayah untuk mengetahui SKU terlaris, persentase Repeat Order (R), produk/daerah rawan Return, dan sebaran Provinsi/Kota.',
+                routeName: 'analytics.products-regions',
+                cta: 'Analisa Produk & Wilayah',
             },
             {
-                title: '4. Pantau Pencairan & Arus Kas COD',
-                detail: 'Pastikan hanya JD (Modal Sendiri) yang dicairkan profitnya sementara Advertiser Modal Tim tetap menggunakan tarif Entry Dealer.',
-                routeName: 'finance.cod-reconciliation',
-                cta: 'Cek Rekon COD',
+                title: '4. Audit Kepatuhan Tim di Log Aktivitas & Scorecard',
+                detail: 'Pantau aktivitas login, input order, spend iklan, dan report chat CS di Log Aktivitas, serta bandingkan Closing Rate CS di Scorecard CS.',
+                routeName: 'activity-logs.index',
+                cta: 'Buka Log Aktivitas',
             },
         ],
     },
@@ -193,9 +214,11 @@ const openFaqIndex = ref<number | null>(0);
 const faqCategories = [
     { key: 'semua', label: 'Semua Topik' },
     { key: 'input', label: 'Input Order & AI' },
-    { key: 'keuangan', label: 'Keuangan & COD' },
+    { key: 'cs', label: 'CS & Report Chat' },
+    { key: 'analisa', label: 'Produk & Wilayah' },
+    { key: 'keuangan', label: 'Spend, COD & Keuangan' },
     { key: 'jd', label: 'Advertiser vs JD' },
-    { key: 'akun', label: 'Tim & Akun' },
+    { key: 'akun', label: 'Peran, Google & Audit' },
 ];
 
 const faqs = [
@@ -207,47 +230,67 @@ const faqs = [
     {
         category: 'input',
         q: 'Berapa maksimal order yang aman dimasukkan dalam 1 kali tempel pada Mode AI?',
-        a: 'Berdasarkan stress testing sistem ini, jumlah paling aman untuk Mode AI adalah 15 – 25 order per sekali tempel agar jawaban JSON AI tidak terpotong batas output LLM atau terkena batas waktu 30 detik server. Jika punya 50 – 500 chat berformat rapi, gunakan tombol Ekstrak Otomatis.',
+        a: 'Jumlah paling aman untuk Mode AI adalah 15 – 25 order per sekali tempel agar jawaban JSON AI tidak terpotong batas output LLM atau terkena batas waktu server. Jika punya puluhan hingga ratusan chat berformat rapi, gunakan tombol Ekstrak Otomatis.',
     },
     {
         category: 'input',
-        q: 'Kapan harus pakai Paste Chat WA vs Tabel Banyak vs Form Satuan?',
-        a: 'Gunakan Paste Chat WA jika Anda sudah punya teks closing dari WhatsApp. Gunakan Tabel Banyak (Batch) jika ingin mengetik banyak order manual sekaligus seperti spreadsheet. Gunakan Form Satuan jika hanya memasukkan 1 transaksi dan ingin langsung mengecek hitungan detailnya.',
+        q: 'Apakah Provinsi, Kota/Kabupaten, dan Kecamatan wajib diisi saat Input Order manual?',
+        a: 'Tidak wajib untuk menyimpan transaksi awal, namun sangat disarankan diisi (atau dibiarkan terisi otomatis dari Paste Chat WA) agar halaman Analisa Produk & Wilayah bisa memetakan daerah terbanyak order dan daerah rawan retur secara akurat. Di Form Satuan kolom ini ada di bagian Detail Tambahan, sedangkan di Tabel Banyak sudah tersedia langsung di kolom Pelanggan.',
     },
     {
-        category: 'input',
-        q: 'Apakah alamat lengkap & nomor resi wajib diisi saat input order awal?',
-        a: 'Tidak wajib saat closing awal — hanya Nama Customer dan No HP yang wajib diisi agar bisa disimpan (ditambah Tim, Tanggal, CS, Paket, Kurir, Pembayaran). Alamat lengkap, kecamatan, kode pos, dan nomor resi bisa dibuka di bagian "Detail Tambahan" atau dilengkapi menyusul di Daftar Order.',
+        category: 'cs',
+        q: 'Untuk apa akun CS selain melihat dan input order?',
+        a: 'Akun CS memiliki dua fungsi kerja utama: (1) Input order sesuai porsi CS-nya sendiri, dan (2) Mengisi Report Chat Harian CS di menu Report Chat CS agar Closing Rate CS (Order ÷ Chat Masuk) terukur di Scorecard CS.',
+    },
+    {
+        category: 'cs',
+        q: 'Mengapa tombol Edit, Hapus, Status Kirim, dan Checklist CRM (O/R/F/F-DB) tidak bisa diklik oleh CS/Adv/JD?',
+        a: 'Untuk menjaga integritas laporan keuangan dan audit transaksi, hanya Finance Tim, Ketua Tim (Dealer), Akuntansi, dan Owner yang dapat mengubah nominal/status order, memverifikasi spend iklan, atau menghapus transaksi.',
+    },
+    {
+        category: 'analisa',
+        q: 'Bagaimana cara melihat produk mana yang paling laris, tinggi repeat, dan banyak return?',
+        a: 'Buka menu Produk & Wilayah di sidebar. Sistem meranking semua paket terjual beserta jumlah box, porsi Order Baru (O), Follow Up (F/F-DB), Repeat (R/R-DB), Repeat Rate (%), jumlah Return & Return Rate (%), hingga Net Gross Profit & Margin (%) per produk.',
+    },
+    {
+        category: 'analisa',
+        q: 'Bagaimana sistem menangani penulisan provinsi yang disingkat seperti "Jabar" atau "Kalsel"?',
+        a: 'Di halaman Produk & Wilayah, sistem otomatis menyatukan singkatan umum provinsi Indonesia (misalnya Jabar → Jawa Barat, Jateng → Jawa Tengah, Jatim → Jawa Timur, Kalsel → Kalimantan Selatan, DIY → DI Yogyakarta) agar peringkat daerah tidak terpecah.',
+    },
+    {
+        category: 'keuangan',
+        q: 'Bagaimana cara menginput Spend Iklan banyak tanggal sekaligus lewat AI / Paste Chat WA?',
+        a: 'Buka menu Spend Iklan lalu klik tombol "Paste Chat / AI Iklan". Tempel laporan chat WA multi-tanggal (misal "Report iklan dan chat Aziz", lalu baris Tanggal, Total spend iklan, Total chat per hari). Gunakan Ekstrak Otomatis untuk format standar agar instan & gratis atau Analisa dengan AI untuk format teks bebas, cek tabel preview, lalu klik Simpan Semua.',
+    },
+    {
+        category: 'keuangan',
+        q: 'Mengapa menu "Budget Iklan" sekarang bernama "Spend Iklan" dan bagaimana cara hitungnya?',
+        a: 'Penamaan diseragamkan menjadi Spend Iklan agar langsung mencerminkan biaya iklan aktual harian (Spend Sebelum Pajak + otomatis PPN 1% menjadi Total Spend + PPN) beserta Total Chat iklan untuk menghitung CPL dan ROAS secara real-time.',
+    },
+    {
+        category: 'keuangan',
+        q: 'Mengapa tampilan awal menu Rekon COD berbeda antara Advertiser/JD dengan CS/Finance?',
+        a: 'Untuk memudahkan pengecekan harian, saat Advertiser, Junior Dealer, atau Ketua Tim/Dealer membuka Rekon COD, filter otomatis diarahkan ke order pengiklan miliknya sendiri (bisa diganti ke "Semua Advertiser" kapan saja). Sedangkan untuk CS, Finance Tim, Akuntansi, dan Owner, defaultnya langsung menampilkan semua order tim.',
+    },
+    {
+        category: 'keuangan',
+        q: 'Bagaimana sistem menghitung Biaya COD dan kerugian paket Return?',
+        a: 'Metode COD otomatis dipotong biaya penanganan ekspedisi sebesar 3,33% dari harga jual paket (fee 3% + PPN 11% atas fee), sedangkan Transfer Bank Rp 0. Saat paket berstatus Return, omset & tagihan produk dianggap batal namun tim menanggung ongkir PP sebesar -2 × Ongkir.',
     },
     {
         category: 'jd',
-        q: 'Mengapa Advertiser biasa mendapat tarif Entry Dealer sama seperti Dealer, bukan Junior Dealer?',
-        a: 'Karena Advertiser biasa masih menggunakan modal Dealer untuk beriklan dan berbelanja produk, sehingga harga modalnya tetap tarif Entry Dealer dan tidak berhak atas pencairan profit terpisah. Hanya anggota berstatus Junior Dealer (JD) dengan modal sendiri yang dikenakan tarif Junior Dealer dan mendapat hak pencairan profit.',
-    },
-    {
-        category: 'jd',
-        q: 'Bagaimana cara mengubah Advertiser biasa menjadi Junior Dealer (Modal Sendiri)?',
-        a: 'Owner, Akuntansi, atau Dealer bisa masuk ke menu Kelola Tim -> pilih tim terkait -> klik tombol ubah status menjadi "Jadikan JD • Bisa Cair". Setelah aktif, order baru miliknya otomatis memakai tarif Junior Dealer dan order yang sudah Terkirim bisa ditandai cair di Portal JD.',
-    },
-    {
-        category: 'keuangan',
-        q: 'Bagaimana sistem menghitung Biaya COD dan kenapa Order Transfer Rp 0?',
-        a: 'Untuk metode COD, sistem otomatis memotong biaya penanganan ekspedisi sebesar 3,33% dari harga jual paket (yaitu fee 3% + PPN 11% atas fee tersebut). Jika pelanggan membayar via Transfer Bank, tidak ada potongan COD (Rp 0).',
-    },
-    {
-        category: 'keuangan',
-        q: 'Mengapa Gross Profit menjadi minus ketika status order diubah ke Return?',
-        a: 'Saat paket Return (gagal kirim/ditolak penerima), barang kembali ke gudang sehingga omset & tagihan produk dianggap batal, namun tim tetap menanggung beban ongkir kirim + ongkir balik sebesar 2 kali lipat (-2 × Ongkir).',
-    },
-    {
-        category: 'keuangan',
-        q: 'Kapan status pencairan Junior Dealer berubah menjadi "Siap Cair"?',
-        a: 'Order milik anggota Junior Dealer otomatis masuk antrean Siap Cair (siap_cair) begitu status pengirimannya diubah menjadi Terkirim (delivered). Selama paket masih Dalam Proses atau Return, profit belum bisa dicairkan.',
+        q: 'Apa beda Advertiser Modal Tim dengan Junior Dealer (JD) Modal Sendiri?',
+        a: 'Advertiser Modal Tim memakai modal dealer sehingga mendapat tarif Entry Dealer dan profitnya tidak dicairkan terpisah. Sedangkan Junior Dealer (JD) bermodal sendiri dikenakan tarif Junior Dealer, dan setiap order JD yang statusnya sudah Terkirim otomatis siap dicairkan di menu Portal JD & Advertiser.',
     },
     {
         category: 'akun',
-        q: 'Apakah bisa login menggunakan akun Google?',
-        a: 'Ya, di halaman Login dan Register tersedia tombol Masuk / Daftar dengan Google selain login Email & Password biasa. Jika email akun Google sama dengan email anggota yang sudah terdaftar di Omsetin, akun akan langsung terhubung otomatis.',
+        q: 'Apakah semua aktivitas login, input, ubah, dan hapus data tim tercatat?',
+        a: 'Ya. Menu Log Aktivitas mencatat riwayat login (termasuk via Google), pembuatan/perubahan/penghapusan order, perubahan checklist CRM & FU W1–W4, input & verifikasi spend iklan, report chat CS, serta rekonsiliasi COD lengkap dengan aktor, peran, waktu, dan perbandingan nilai sebelum–sesudah.',
+    },
+    {
+        category: 'akun',
+        q: 'Bagaimana cara login dengan akun Google atau menghubungkannya ke akun yang sudah ada?',
+        a: 'Anda bisa langsung klik "Masuk dengan Google" di halaman Login menggunakan akun Google yang emailnya terdaftar (misalnya akun anggota tim atau Finance), atau menghubungkan/memutus tautan Google kapan saja di menu Profil & Keamanan.',
     },
 ];
 
@@ -282,10 +325,10 @@ function formatRp(val: number | string | undefined) {
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900 flex items-center gap-2">
                         <BookOpen class="w-5 h-5 text-indigo-600" />
-                        <span>Pusat Panduan Pemula &amp; FAQ</span>
+                        <span>Pusat Panduan Pengguna &amp; FAQ</span>
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Pelajari langkah penggunaan Omsetin dari nol: mulai dari cara input order, aturan modal Advertiser vs JD, hingga hitungan COD 3,33%.
+                        Panduan alur kerja tiap peran, Input Order &amp; AI, Report Chat Harian CS, Spend Iklan, Analisa Produk &amp; Wilayah, hingga Log Aktivitas.
                     </p>
                 </div>
 
@@ -306,10 +349,10 @@ function formatRp(val: number | string | undefined) {
                     <div>
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
                             <Users class="w-4 h-4 text-indigo-600" />
-                            <span>1. Mulai Dari Mana? (Pilih Peran Anda)</span>
+                            <span>1. Mulai Dari Mana? (Panduan &amp; Batasan Peran Anda)</span>
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
-                            Pilih peran Anda di tim untuk melihat urutan kerja harian yang perlu dilakukan
+                            Pilih peran di tim untuk melihat urutan kerja harian dan hak aksesnya
                         </p>
                     </div>
                 </div>
@@ -372,7 +415,7 @@ function formatRp(val: number | string | undefined) {
                             <span>2. Cara Input Order — Pilih yang Paling Nyaman</span>
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
-                            Ada 3 cara input di satu menu Input Order — semuanya langsung menghitung Omset, Tagihan, dan Profit otomatis
+                            Semua mode otomatis memfilter peran akun Anda, menangkap Provinsi/Kota, dan menghitung Profit bersih seketika
                         </p>
                     </div>
                 </div>
@@ -385,7 +428,7 @@ function formatRp(val: number | string | undefined) {
                                 <span>A. Paste Chat WA — Paling Cepat</span>
                             </div>
                             <p class="text-xs text-slate-600 leading-relaxed">
-                                Cocok kalau CS sudah punya format closing WhatsApp. Tempel sekaligus lalu pilih <strong>Ekstrak Otomatis</strong> untuk format standar, atau <strong>Analisa AI</strong> untuk chat berantakan.
+                                Tempel banyak chat WhatsApp sekaligus lalu klik <strong>Ekstrak Otomatis</strong> (instan &amp; gratis) untuk format standar, atau <strong>Analisa AI</strong> untuk format bebas. Kecamatan, Kota, &amp; Provinsi ikut terekstrak otomatis.
                             </p>
                         </div>
 
@@ -395,7 +438,7 @@ function formatRp(val: number | string | undefined) {
                                 <span>B. Tabel Banyak — Batch Grid</span>
                             </div>
                             <p class="text-xs text-slate-600 leading-relaxed">
-                                Cocok kalau admin mengetik banyak order manual mirip Excel sekaligus. Gunakan fitur <strong>Atur Default</strong> agar Tim, Tanggal, Kurir, dan Metode Bayar otomatis terisi di baris baru.
+                                Input banyak baris order seperti spreadsheet. Gunakan <strong>Atur Default</strong> untuk Tim, Tanggal, dan Kurir, serta isi kolom <strong>Provinsi &amp; Kota</strong> agar masuk laporan wilayah.
                             </p>
                         </div>
 
@@ -405,7 +448,7 @@ function formatRp(val: number | string | undefined) {
                                 <span>C. Form Satuan — 1 Transaksi</span>
                             </div>
                             <p class="text-xs text-slate-600 leading-relaxed">
-                                Cocok saat mencatat 1 order masuk mendadak. Di sebelah kanan form langsung tampil rincian lengkap hitungan uangnya sebelum Anda klik Simpan.
+                                Cocok untuk 1 transaksi cepat dengan preview kalkulasi real-time di sebelah kanan. Buka <strong>Detail Tambahan</strong> bila ingin melengkapi Provinsi, Kota, Kecamatan, dan Resi.
                             </p>
                         </div>
                     </div>
@@ -432,13 +475,84 @@ function formatRp(val: number | string | undefined) {
                 </div>
             </div>
 
-            <!-- 3. Memahami Modal & Hitungan Keuangan -->
+            <!-- 3. Panduan Fitur Operasional Terbaru: Aktivitas CS, Produk & Wilayah, Audit -->
+            <div class="om-panel">
+                <div class="om-panel-header border-l-4 border-l-teal-600">
+                    <div>
+                        <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
+                            <MessageSquareCheck class="w-4 h-4 text-teal-600" />
+                            <span>3. Fitur Operasional: Aktivitas CS, Analisa Produk/Wilayah &amp; Audit</span>
+                        </h3>
+                        <p class="text-xs text-slate-500 mt-0.5">
+                            Ringkasan menu monitoring harian agar kerja CS, Advertiser, Finance, dan Ketua Tim saling terhubung
+                        </p>
+                    </div>
+                </div>
+
+                <div class="p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                    <div class="p-4 rounded-2xl border border-teal-200 bg-teal-50/40 space-y-2 flex flex-col justify-between">
+                        <div>
+                            <div class="font-extrabold text-teal-900 flex items-center gap-1.5">
+                                <MessageSquareCheck class="w-4 h-4 text-teal-600" />
+                                <span>Report Chat Harian CS</span>
+                            </div>
+                            <p class="text-slate-600 mt-1.5 leading-relaxed">
+                                CS mencatat <strong>Chat Masuk Baru</strong> per hari untuk mengukur <strong>Closing Rate CS (%)</strong> secara otomatis dibanding jumlah order yang masuk.
+                            </p>
+                        </div>
+                        <Link :href="route('cs-activity.index')" class="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 hover:text-teal-900 pt-1">
+                            <span>Buka Report Chat CS</span>
+                            <ArrowRight class="w-3 h-3" />
+                        </Link>
+                    </div>
+
+                    <div class="p-4 rounded-2xl border border-sky-200 bg-sky-50/40 space-y-2 flex flex-col justify-between">
+                        <div>
+                            <div class="font-extrabold text-sky-900 flex items-center gap-1.5">
+                                <MapPinned class="w-4 h-4 text-sky-600" />
+                                <span>Analisa Produk &amp; Wilayah</span>
+                            </div>
+                            <p class="text-slate-600 mt-1.5 leading-relaxed">
+                                Membandingkan produk terlaris, <strong>Repeat Rate (R)</strong>, <strong>Return (%)</strong>, dan margin per paket; sekaligus peringkat wilayah (<strong>Provinsi / Kota / Kecamatan</strong>) lengkap dengan produk favorit tiap daerah.
+                            </p>
+                        </div>
+                        <Link :href="route('analytics.products-regions')" class="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 hover:text-sky-900 pt-1">
+                            <span>Buka Produk &amp; Wilayah</span>
+                            <ArrowRight class="w-3 h-3" />
+                        </Link>
+                    </div>
+
+                    <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/80 space-y-2 flex flex-col justify-between">
+                        <div>
+                            <div class="font-extrabold text-slate-900 flex items-center gap-1.5">
+                                <History class="w-4 h-4 text-slate-700" />
+                                <span>Log Aktivitas &amp; Kontrol Peran</span>
+                            </div>
+                            <p class="text-slate-600 mt-1.5 leading-relaxed">
+                                Setiap login, input/ubah/hapus order, spend iklan, report chat CS, dan pencairan dana terekam di <strong>Log Aktivitas</strong> dengan detail pelaku, peran, IP, dan diff perubahan.
+                            </p>
+                        </div>
+                        <div class="flex items-center gap-3 pt-1">
+                            <Link :href="route('activity-logs.index')" class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 hover:text-slate-950">
+                                <span>Lihat Log</span>
+                                <ArrowRight class="w-3 h-3" />
+                            </Link>
+                            <Link :href="route('profile.edit')" class="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:text-indigo-900">
+                                <ShieldCheck class="w-3 h-3" />
+                                <span>Keamanan &amp; Google</span>
+                            </Link>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 4. Memahami Modal & Hitungan Keuangan -->
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div class="om-panel">
                     <div class="om-panel-header border-l-4 border-l-amber-500">
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
                             <CircleDollarSign class="w-4 h-4 text-amber-600" />
-                            <span>3. Beda Dealer, Advertiser &amp; Junior Dealer</span>
+                            <span>4. Beda Dealer, Advertiser &amp; Junior Dealer</span>
                         </h3>
                     </div>
                     <div class="p-5 space-y-3 text-xs">
@@ -466,7 +580,7 @@ function formatRp(val: number | string | undefined) {
                     <div class="om-panel-header border-l-4 border-l-sky-500">
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
                             <Wallet class="w-4 h-4 text-sky-600" />
-                            <span>4. Rumus Profit, COD 3,33% &amp; Kode Closing</span>
+                            <span>5. Rumus Profit, COD 3,33% &amp; Kode Closing</span>
                         </h3>
                     </div>
                     <div class="p-5 space-y-3 text-xs">
@@ -483,27 +597,28 @@ function formatRp(val: number | string | undefined) {
                         </div>
 
                         <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                            <div class="font-bold text-slate-900 mb-1.5">Arti Singkatan Tipe Closing &amp; Metrik Iklan:</div>
+                            <div class="font-bold text-slate-900 mb-1.5">Arti Singkatan Tipe Closing &amp; Metrik Iklan / CS:</div>
                             <div class="flex flex-wrap gap-1.5 text-[11px]">
                                 <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>O</strong> = Order Baru</span>
                                 <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>F</strong> = Follow Up</span>
                                 <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>R</strong> = Repeat</span>
-                                <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>F_DB / R_DB</strong> = Follow Up / Repeat Database</span>
-                                <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>CPL</strong> = Biaya per Chat</span>
-                                <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>ROAS</strong> = Omset ÷ Biaya Iklan</span>
+                                <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>F_DB / R_DB</strong> = FU / Repeat Database</span>
+                                <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>CR CS</strong> = Order ÷ Chat Masuk CS</span>
+                                <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>CPL</strong> = Spend Iklan ÷ Chat</span>
+                                <span class="px-2 py-0.5 rounded bg-white border border-slate-200"><strong>ROAS</strong> = Omset ÷ Spend Iklan</span>
                             </div>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- 4. Searchable FAQ Accordion -->
+            <!-- 6. Searchable FAQ Accordion -->
             <div class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-violet-600">
                     <div>
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
                             <HelpCircle class="w-4 h-4 text-violet-600" />
-                            <span>5. Tanya Jawab Sering Ditanyakan (FAQ)</span>
+                            <span>6. Tanya Jawab Sering Ditanyakan (FAQ)</span>
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Cari kata kunci atau pilih kategori jika ada bagian yang masih membingungkan
@@ -515,7 +630,7 @@ function formatRp(val: number | string | undefined) {
                         <input
                             v-model="searchQuery"
                             type="text"
-                            placeholder="Cari pertanyaan (mis. COD, JD, AI)..."
+                            placeholder="Cari pertanyaan (mis. CS, W1, COD, Wilayah)..."
                             class="w-full pl-9 pr-3 py-2 text-xs rounded-xl border-slate-300 bg-white focus:ring-indigo-500 focus:border-indigo-500"
                         />
                     </div>

@@ -19,31 +19,31 @@ class SetActiveTeamContext
 
         if ($user) {
             $currentSessionTeam = session('active_team_id');
-            $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
-            $azizTeamId = $azizTeam ? (string) $azizTeam->id : null;
+            $canAccessAll = $user->canAccessAllTeams();
 
-            if ($user->canAccessAllTeams()) {
+            if ($canAccessAll) {
                 if (!$currentSessionTeam || $currentSessionTeam === 'none') {
-                    session(['active_team_id' => $azizTeamId ?? 'all']);
+                    $azizTeamId = Team::where('code', 'TIM-AZIZ')->value('id');
+                    session(['active_team_id' => $azizTeamId ? (string) $azizTeamId : 'all']);
                 }
+                $availableTeams = Team::where('is_active', true)->select('id', 'code', 'name')->get();
             } else {
                 $allowedIds = $user->activeTeamIds();
                 if (empty($allowedIds)) {
                     session(['active_team_id' => 'none']);
-                } elseif (!$currentSessionTeam || $currentSessionTeam === 'all' || $currentSessionTeam === 'none' || !in_array((int) $currentSessionTeam, $allowedIds, true)) {
-                    session(['active_team_id' => (string) $allowedIds[0]]);
+                    $availableTeams = collect();
+                } else {
+                    if (!$currentSessionTeam || $currentSessionTeam === 'all' || $currentSessionTeam === 'none' || !in_array((int) $currentSessionTeam, $allowedIds, true)) {
+                        session(['active_team_id' => (string) $allowedIds[0]]);
+                    }
+                    $availableTeams = Team::whereIn('id', $allowedIds)->where('is_active', true)->select('id', 'code', 'name')->get();
                 }
             }
 
-            // Teams list for switcher
-            $availableTeams = $user->canAccessAllTeams()
-                ? Team::where('is_active', true)->select('id', 'code', 'name')->get()
-                : Team::whereIn('id', $user->activeTeamIds())->select('id', 'code', 'name')->get();
-
             Inertia::share([
                 'teamContext' => [
-                    'activeTeamId' => session('active_team_id', $user->canAccessAllTeams() ? 'all' : 'none'),
-                    'canAccessAll' => $user->canAccessAllTeams(),
+                    'activeTeamId' => session('active_team_id', $canAccessAll ? 'all' : 'none'),
+                    'canAccessAll' => $canAccessAll,
                     'availableTeams' => $availableTeams,
                 ],
             ]);

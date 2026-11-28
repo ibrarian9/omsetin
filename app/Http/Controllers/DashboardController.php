@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Concerns\TeamScope;
 use App\Models\Order;
 use App\Models\Team;
 use App\Services\ProfitLossService;
@@ -33,10 +34,16 @@ class DashboardController extends Controller
         }
 
         $perPage = $this->resolvePerPage($request);
-        $recentOrdersQuery = Order::withoutGlobalScopes()
-            ->with(['customer', 'cs', 'courier', 'paymentMethod', 'team'])
-            ->latest('order_date')
-            ->latest('id');
+        $allowedSorts = ['order_date', 'gross_revenue', 'gross_profit', 'shipping_status'];
+        $sortBy = in_array($request->query('sort_by'), $allowedSorts, true)
+            ? (string) $request->query('sort_by')
+            : 'order_date';
+        $sortDir = strtolower((string) $request->query('sort_dir', 'desc')) === 'asc' ? 'asc' : 'desc';
+
+        $recentOrdersQuery = Order::withoutGlobalScope(TeamScope::class)
+            ->with(['customer', 'cs', 'courier', 'paymentMethod', 'team']);
+
+        $recentOrdersQuery->orderBy($sortBy, $sortDir)->orderBy('id', 'desc');
 
         if ($teamId === -1) {
             $recentOrdersQuery->whereRaw('1 = 0');
@@ -61,6 +68,8 @@ class DashboardController extends Controller
                 'end_date' => $endDate,
                 'team_id' => $teamId === -1 ? 'none' : ($teamId ? (string) $teamId : 'all'),
                 'per_page' => $perPage,
+                'sort_by' => $sortBy,
+                'sort_dir' => $sortDir,
             ],
             'activeTeam' => $activeTeam,
             'permissions' => $user->teamPermissionProfile($teamId),

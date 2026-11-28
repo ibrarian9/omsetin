@@ -136,7 +136,6 @@ export function categoryXAxisOptions(extra: Record<string, any> = {}) {
 
 export function baseChartLayoutPadding(): ChartOptions['layout'] {
     return {
-        padding: { top: 6, right: 8, bottom: 2, left: 4 },
+        padding: { top: 10, right: 12, bottom: 10, left: 4 },
     };
 }
-

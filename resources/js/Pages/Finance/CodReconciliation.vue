@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, router, usePage } from '@inertiajs/vue3';
-import { ref, computed, onMounted, watch } from 'vue';
-import Chart from 'chart.js/auto';
+import { ref, computed, watch } from 'vue';
 import { CheckCircle2, AlertTriangle, Clock, Wallet, PieChart, Truck } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import {
@@ -15,6 +14,10 @@ import {
 } from '@/utils/chart';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
+import ConfirmModal from '@/Components/ConfirmModal.vue';
+import SortableTh from '@/Components/SortableTh.vue';
+import ChartModeToggle from '@/Components/ChartModeToggle.vue';
+import InteractiveChart from '@/Components/InteractiveChart.vue';
 
 const props = defineProps<{
     orders: any;
@@ -39,11 +42,18 @@ const props = defineProps<{
         }>;
     };
     totalPending: number;
+    advertiserList?: Array<{ id: number; name: string; cs_code?: string }>;
+    csList?: Array<{ id: number; name: string; cs_code?: string }>;
     filters: {
         status: string;
+        advertiser_id?: string | number;
+        cs_id?: string | number;
+        defaulted_to_self?: boolean;
         start_date?: string;
         end_date?: string;
         per_page?: number;
+        sort_by?: string;
+        sort_dir?: 'asc' | 'desc';
     };
     permissions?: {
         can_reconcile_cod?: boolean;
@@ -57,29 +67,65 @@ const canReconcile = computed(() =>
 
 const selectedOrderIds = ref<number[]>([]);
 const filterStatus = ref(props.filters.status || 'unreconciled');
+const advertiserId = ref(String(props.filters.advertiser_id ?? 'all'));
+const csId = ref(String(props.filters.cs_id ?? ''));
 const startDate = ref(props.filters.start_date || '');
 const endDate = ref(props.filters.end_date || '');
 const perPage = ref<number>(Number(props.filters.per_page || 20));
+const sortBy = ref<string>(props.filters.sort_by || 'order_date');
+const sortDir = ref<'asc' | 'desc'>(props.filters.sort_dir === 'asc' ? 'asc' : 'desc');
 
-const statusChartCanvas = ref<HTMLCanvasElement | null>(null);
-const courierChartCanvas = ref<HTMLCanvasElement | null>(null);
-let statusChart: Chart | null = null;
-let courierChart: Chart | null = null;
+watch(
+    () => props.filters,
+    (next) => {
+        if (!next) return;
+        filterStatus.value = next.status || 'unreconciled';
+        advertiserId.value = String(next.advertiser_id ?? 'all');
+        csId.value = String(next.cs_id ?? '');
+        startDate.value = next.start_date || '';
+        endDate.value = next.end_date || '';
+        perPage.value = Number(next.per_page || 20);
+        sortBy.value = next.sort_by || 'order_date';
+        sortDir.value = next.sort_dir === 'asc' ? 'asc' : 'desc';
+    },
+    { deep: true }
+);
 
 function formatCurrency(val: number): string {
     return formatFullCurrency(val);
 }
 
+function handleSort(column: string) {
+    if (sortBy.value === column) {
+        sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc';
+    } else {
+        sortBy.value = column;
+        sortDir.value = column === 'shipping_status' || column === 'reconciliation_status' ? 'asc' : 'desc';
+    }
+    applyFilter();
+}
+
 function applyFilter() {
+    selectedOrderIds.value = [];
     router.get(route('finance.cod-reconciliation'), {
         status: filterStatus.value,
+        advertiser_id: advertiserId.value || 'all',
+        cs_id: csId.value || undefined,
         start_date: startDate.value || undefined,
         end_date: endDate.value || undefined,
         per_page: perPage.value,
+        sort_by: sortBy.value,
+        sort_dir: sortDir.value,
     }, {
         preserveState: true,
         preserveScroll: true,
     });
+}
+
+function showAllOrders() {
+    advertiserId.value = 'all';
+    csId.value = '';
+    applyFilter();
 }
 
 function handlePerPageChange(nextPerPage: number) {
@@ -92,110 +138,109 @@ function selectAll(e: Event) {
     selectedOrderIds.value = checked ? props.orders.data.map((o: any) => o.id) : [];
 }
 
+const showReconcileConfirm = ref(false);
+const pendingReconcileStatus = ref<'matched' | 'discrepancy'>('matched');
+const reconcileBusy = ref(false);
+
 function batchReconcile(status: 'matched' | 'discrepancy') {
     if (selectedOrderIds.value.length === 0) return;
-    if (!confirm(`Konfirmasi rekonsiliasi ${selectedOrderIds.value.length} order sebagai ${status}?`)) return;
+    pendingReconcileStatus.value = status;
+    showReconcileConfirm.value = true;
+}
 
+function confirmBatchReconcile() {
+    if (selectedOrderIds.value.length === 0 || reconcileBusy.value) return;
+    reconcileBusy.value = true;
     router.post(route('finance.cod-reconciliation.batch'), {
         order_ids: selectedOrderIds.value,
-        status,
+        status: pendingReconcileStatus.value,
     }, {
         onSuccess: () => {
+            showReconcileConfirm.value = false;
             selectedOrderIds.value = [];
+        },
+        onFinish: () => {
+            reconcileBusy.value = false;
         },
     });
 }
 
-function initCharts() {
-    if (!props.stats) return;
+const statusChartConfig = computed(() => {
+    const st = props.stats;
+    const donutTotal = Number(st?.totalMatched || 0)
+        + Number(st?.totalUnreconciled || 0)
+        + Number(st?.totalDiscrepancy || 0);
 
-    if (statusChart) statusChart.destroy();
-    if (courierChart) courierChart.destroy();
-
-    if (statusChartCanvas.value) {
-        const donutTotal = Number(props.stats.totalMatched || 0)
-            + Number(props.stats.totalUnreconciled || 0)
-            + Number(props.stats.totalDiscrepancy || 0);
-
-        statusChart = new Chart(statusChartCanvas.value, {
-            type: 'doughnut',
-            data: {
-                labels: ['Sudah Cair', 'Belum Cair', 'Ada Selisih'],
-                datasets: [
-                    {
-                        data: [
-                            props.stats.totalMatched,
-                            props.stats.totalUnreconciled,
-                            props.stats.totalDiscrepancy,
-                        ],
-                        backgroundColor: ['#10b981', '#f59e0b', '#f43f5e'],
-                        borderColor: '#ffffff',
-                        borderWidth: 3,
-                        hoverOffset: 6,
-                    },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                cutout: '64%',
-                plugins: {
-                    legend: chartLegendOptions('bottom'),
-                    tooltip: chartTooltipOptions((ctx) => {
-                        const val = Number(ctx.raw || 0);
-                        const pct = donutTotal > 0 ? ((val / donutTotal) * 100).toFixed(1) : '0.0';
-                        return ` ${ctx.label}: ${formatCurrency(val)} (${pct}%)`;
-                    }),
+    return {
+        data: {
+            labels: ['Sudah Cair', 'Belum Cair', 'Ada Selisih'],
+            datasets: [
+                {
+                    data: [
+                        st?.totalMatched || 0,
+                        st?.totalUnreconciled || 0,
+                        st?.totalDiscrepancy || 0,
+                    ],
+                    backgroundColor: ['#10b981', '#f59e0b', '#f43f5e'],
+                    borderColor: '#ffffff',
+                    borderWidth: 3,
+                    hoverOffset: 6,
                 },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            cutout: '64%',
+            plugins: {
+                legend: chartLegendOptions('bottom'),
+                tooltip: chartTooltipOptions((ctx) => {
+                    const val = Number(ctx.raw || 0);
+                    const pct = donutTotal > 0 ? ((val / donutTotal) * 100).toFixed(1) : '0.0';
+                    return ` ${ctx.label}: ${formatCurrency(val)} (${pct}%)`;
+                }),
             },
-        });
-    }
-
-    if (courierChartCanvas.value && props.stats.courierBreakdown.length) {
-        courierChart = new Chart(courierChartCanvas.value, {
-            type: 'bar',
-            data: {
-                labels: props.stats.courierBreakdown.map(c => c.code),
-                datasets: [
-                    {
-                        label: 'Ekspektasi Cair Rp',
-                        data: props.stats.courierBreakdown.map(c => c.total_amount),
-                        backgroundColor: 'rgba(79, 70, 229, 0.82)',
-                        borderColor: '#4f46e5',
-                        borderWidth: 1.5,
-                        borderRadius: 8,
-                        maxBarThickness: 48,
-                    },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: baseChartLayoutPadding(),
-                plugins: {
-                    legend: { display: false },
-                    tooltip: chartTooltipOptions((ctx) => {
-                        const item = props.stats?.courierBreakdown?.[ctx.dataIndex];
-                        const countText = item ? ` (${item.count} transaksi)` : '';
-                        return ` Ekspektasi Cair: ${formatCurrency(Number(ctx.raw))}${countText}`;
-                    }),
-                },
-                scales: {
-                    y: currencyYAxisOptions('left'),
-                    x: categoryXAxisOptions(),
-                },
-            },
-        });
-    }
-}
-
-onMounted(() => {
-    initCharts();
+        },
+    };
 });
 
-watch(() => props.stats, () => {
-    initCharts();
-}, { deep: true });
+const courierChartConfig = computed(() => {
+    const list = props.stats?.courierBreakdown || [];
+    return {
+        data: {
+            labels: list.map(c => c.code),
+            datasets: [
+                {
+                    label: 'Ekspektasi Cair Rp',
+                    data: list.map(c => c.total_amount),
+                    backgroundColor: 'rgba(79, 70, 229, 0.82)',
+                    borderColor: '#4f46e5',
+                    borderWidth: 1.5,
+                    borderRadius: 8,
+                    maxBarThickness: 48,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            plugins: {
+                legend: { display: false },
+                tooltip: chartTooltipOptions((ctx) => {
+                    const item = props.stats?.courierBreakdown?.[ctx.dataIndex];
+                    const countText = item ? ` (${item.count} transaksi)` : '';
+                    return ` Ekspektasi Cair: ${formatCurrency(Number(ctx.raw))}${countText}`;
+                }),
+            },
+            scales: {
+                y: currencyYAxisOptions('left'),
+                x: categoryXAxisOptions(),
+            },
+        },
+    };
+});
 </script>
 
 <template>
@@ -296,10 +341,17 @@ watch(() => props.stats, () => {
                                 Proporsi Status Pencairan Dana COD
                             </h3>
                         </div>
-                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Berdasarkan Nilai Nominal</span>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Berdasarkan Nilai Nominal</span>
+                            <ChartModeToggle />
+                        </div>
                     </div>
                     <div class="h-72 w-full flex items-center justify-center">
-                        <canvas ref="statusChartCanvas"></canvas>
+                        <InteractiveChart
+                            type="doughnut"
+                            :data="statusChartConfig.data"
+                            :options="statusChartConfig.options"
+                        />
                     </div>
                 </div>
 
@@ -313,10 +365,21 @@ watch(() => props.stats, () => {
                                 Ekspektasi Pencairan per Kurir Ekspedisi
                             </h3>
                         </div>
-                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Total Nominal per Ekspedisi</span>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Total Nominal per Ekspedisi</span>
+                            <ChartModeToggle />
+                        </div>
                     </div>
                     <div class="h-72 w-full">
-                        <canvas ref="courierChartCanvas"></canvas>
+                        <InteractiveChart
+                            v-if="stats.courierBreakdown.length"
+                            type="bar"
+                            :data="courierChartConfig.data"
+                            :options="courierChartConfig.options"
+                        />
+                        <div v-else class="flex items-center justify-center h-full text-slate-400 text-xs">
+                            Belum ada data kurir COD pada filter ini.
+                        </div>
                     </div>
                 </div>
             </div>
@@ -324,12 +387,24 @@ watch(() => props.stats, () => {
             <!-- 3. Filter & Action Bar -->
             <div class="om-panel p-4 flex flex-wrap items-center justify-between gap-3">
                 <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-xs font-semibold text-slate-500">Filter Status:</span>
+                    <span class="text-xs font-semibold text-slate-500">Filter:</span>
                     <select v-model="filterStatus" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
                         <option value="unreconciled">Belum Rekonsiliasi • Unreconciled</option>
                         <option value="matched">Cocok • Matched</option>
                         <option value="discrepancy">Ada Selisih • Discrepancy</option>
-                        <option value="all">Semua</option>
+                        <option value="all">Semua Status</option>
+                    </select>
+                    <select v-model="advertiserId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
+                        <option value="all">Semua Pengiklan • Adv / JD / Dealer</option>
+                        <option v-for="adv in (advertiserList || [])" :key="adv.id" :value="String(adv.id)">
+                            {{ adv.name }}
+                        </option>
+                    </select>
+                    <select v-model="csId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
+                        <option value="">Semua CS</option>
+                        <option v-for="cs in (csList || [])" :key="cs.id" :value="String(cs.id)">
+                            CS: {{ cs.name }}
+                        </option>
                     </select>
                     <MetaDateRangePicker
                         v-model:start-date="startDate"
@@ -339,6 +414,14 @@ watch(() => props.stats, () => {
                         align="left"
                         @apply="applyFilter"
                     />
+                    <button
+                        v-if="advertiserId !== 'all' || csId !== ''"
+                        type="button"
+                        @click="showAllOrders"
+                        class="text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1.5 rounded-xl transition cursor-pointer"
+                    >
+                        Tampilkan Semua
+                    </button>
                 </div>
 
                 <div class="flex items-center gap-2" v-if="canReconcile && selectedOrderIds.length > 0">
@@ -377,15 +460,15 @@ watch(() => props.stats, () => {
                         <thead>
                             <tr>
                                 <th v-if="canReconcile" class="px-4 py-3.5 w-10 text-center">
-                                    <input type="checkbox" @change="selectAll" class="rounded border-slate-300 text-indigo-600" />
+                                    <input type="checkbox" @change="selectAll" aria-label="Pilih semua tagihan COD di halaman ini" class="rounded border-slate-300 text-indigo-600 cursor-pointer" />
                                 </th>
-                                <th class="px-4 py-3.5">No Order &amp; Resi</th>
-                                <th class="px-4 py-3.5">Tanggal</th>
-                                <th class="px-4 py-3.5">Tim &amp; Kurir</th>
-                                <th class="px-4 py-3.5 text-right">Omset &amp; Potongan</th>
-                                <th class="px-4 py-3.5 text-right font-bold">Ekspektasi Cair</th>
-                                <th class="px-4 py-3.5 text-center">Status Kirim</th>
-                                <th class="px-4 py-3.5 text-center">Status Rekon</th>
+                                <SortableTh label="Hari & Tanggal" column="order_date" :sort-by="sortBy" :sort-dir="sortDir" @sort="handleSort" />
+                                <th class="px-4 py-3.5">Nomor Resi</th>
+                                <th class="px-4 py-3.5">Pengiklan, CS &amp; Kurir</th>
+                                <SortableTh label="Omset & Potongan" column="gross_revenue" :sort-by="sortBy" :sort-dir="sortDir" align="right" @sort="handleSort" />
+                                <SortableTh label="Ekspektasi Cair" column="pending_payout_amount" :sort-by="sortBy" :sort-dir="sortDir" align="right" @sort="handleSort" />
+                                <SortableTh label="Status Kirim" column="shipping_status" :sort-by="sortBy" :sort-dir="sortDir" align="center" @sort="handleSort" />
+                                <SortableTh label="Status Rekon" column="reconciliation_status" :sort-by="sortBy" :sort-dir="sortDir" align="center" @sort="handleSort" />
                             </tr>
                         </thead>
                         <tbody>
@@ -397,18 +480,22 @@ watch(() => props.stats, () => {
                                     <input type="checkbox" :value="order.id" v-model="selectedOrderIds" class="rounded border-slate-300 text-indigo-600" />
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
-                                    <div class="font-bold text-slate-900">{{ order.order_number }}</div>
-                                    <div class="text-xs text-slate-400 font-mono">{{ order.tracking_number || '-' }}</div>
+                                    <div class="font-bold text-slate-900 capitalize">{{ formatDayName(order.order_date) }}</div>
+                                    <div class="text-xs text-slate-500">{{ formatDate(order.order_date) }}</div>
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
-                                    <div class="font-semibold text-slate-800">{{ formatDate(order.order_date) }}</div>
-                                    <div class="text-[11px] text-slate-400 capitalize">{{ formatDayName(order.order_date) }}</div>
+                                    <div class="text-xs text-slate-700 font-mono font-medium">{{ order.tracking_number || '-' }}</div>
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
-                                    <div class="font-medium text-slate-900">{{ order.team?.name }}</div>
-                                    <span class="inline-block mt-0.5 uppercase text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                                        {{ order.courier?.code }}
-                                    </span>
+                                    <div class="font-medium text-slate-900">{{ order.advertiser?.name || order.team?.name }}</div>
+                                    <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                        <span class="uppercase text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                                            {{ order.courier?.code }}
+                                        </span>
+                                        <span v-if="order.cs?.name" class="text-[11px] text-slate-500">
+                                            CS: {{ order.cs.name }}
+                                        </span>
+                                    </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <div class="font-semibold text-slate-900">{{ formatCurrency(order.gross_revenue) }}</div>
@@ -479,5 +566,18 @@ watch(() => props.stats, () => {
                 />
             </div>
         </div>
+
+        <ConfirmModal
+            :show="showReconcileConfirm"
+            :tone="pendingReconcileStatus === 'matched' ? 'primary' : 'warning'"
+            :title="pendingReconcileStatus === 'matched' ? `Tandai ${selectedOrderIds.length} Order COD Cocok?` : `Tandai ${selectedOrderIds.length} Order COD Selisih?`"
+            :message="pendingReconcileStatus === 'matched'
+                ? `Seluruh ${selectedOrderIds.length} order terpilih akan ditandai sebagai Matched (dana COD diterima sesuai ekspektasi cair).`
+                : `Seluruh ${selectedOrderIds.length} order terpilih akan ditandai sebagai Discrepancy (selisih nominal) untuk tindak lanjut selisih kurir.`"
+            :confirm-label="pendingReconcileStatus === 'matched' ? 'Ya, Tandai Cocok' : 'Ya, Tandai Selisih'"
+            :busy="reconcileBusy"
+            @confirm="confirmBatchReconcile"
+            @cancel="showReconcileConfirm = false"
+        />
     </AuthenticatedLayout>
 </template>

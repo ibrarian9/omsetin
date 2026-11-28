@@ -490,7 +490,8 @@ class FinancialSystemTest extends TestCase
             $this->seed();
         }
 
-        $actor = \App\Models\User::query()->orderBy('id')->firstOrFail();
+        $actor = \App\Models\User::query()->where('global_role', 'owner')->first()
+            ?? \App\Models\User::query()->orderBy('id')->firstOrFail();
         $order = \App\Models\Order::query()->whereHas('checklist')->latest('id')->firstOrFail();
 
         $this->actingAs($actor)

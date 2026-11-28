@@ -94,6 +94,8 @@ function categoryMeta(cat: string) {
             return { label: 'Login & Sesi', cls: 'bg-sky-50 text-sky-700 ring-sky-200' };
         case 'order':
             return { label: 'Order & Closing', cls: 'bg-indigo-50 text-indigo-700 ring-indigo-200' };
+        case 'cs_report':
+            return { label: 'Chat & FU CS', cls: 'bg-teal-50 text-teal-700 ring-teal-200' };
         case 'ads':
             return { label: 'Spend Iklan', cls: 'bg-amber-50 text-amber-800 ring-amber-200' };
         case 'finance':
@@ -192,6 +194,7 @@ function formatDateTime(ts?: string): string {
                             <option value="">Semua Kategori</option>
                             <option value="auth">Login &amp; Sesi</option>
                             <option value="order">Order &amp; Closing</option>
+                            <option value="cs_report">Chat &amp; FU CS</option>
                             <option value="ads">Spend Iklan</option>
                             <option value="finance">Keuangan &amp; COD</option>
                             <option value="team">Tim &amp; Status JD</option>

@@ -11,6 +11,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\Rules;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -21,11 +22,20 @@ class RegisteredUserController extends Controller
     /**
      * Display the registration view.
      */
-    public function create(): Response
+    public function create(): Response|RedirectResponse
     {
+        if (! config('auth.allow_public_registration', true)) {
+            return redirect()->route('login')->withErrors([
+                'email' => 'Pendaftaran akun publik dinonaktifkan. Silakan hubungi Owner tim untuk pembuatan akun.',
+            ]);
+        }
+
         return Inertia::render('Auth/Register', [
+            'canResetPassword' => Route::has('password.request'),
+            'canRegister' => Route::has('register'),
             'googleEnabled' => filled(config('services.google.client_id')) && filled(config('services.google.client_secret')),
             'firebaseEnabled' => filled(config('services.firebase.project_id')),
+            'status' => session('status'),
         ]);
     }
 
@@ -36,6 +46,9 @@ class RegisteredUserController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        if (! config('auth.allow_public_registration', true)) {
+            abort(403, 'Pendaftaran akun baru dinonaktifkan oleh administrator.');
+        }
         $request->validate([
             'name' => 'required|string|max:120',
             'email' => [

@@ -87,11 +87,17 @@ class ActivityLogController extends Controller
             $baseQuery->whereBetween('created_at', [$startTs, $endTs]);
         }
 
-        $summaryBase = clone $baseQuery;
-        $totalLogs = (clone $summaryBase)->count();
-        $authCount = (clone $summaryBase)->where('category', 'auth')->count();
-        $orderCount = (clone $summaryBase)->where('category', 'order')->count();
-        $financeAdsCount = (clone $summaryBase)->whereIn('category', ['finance', 'ads'])->count();
+        $agg = (clone $baseQuery)->selectRaw("
+            COUNT(*) as total_logs,
+            SUM(CASE WHEN category = 'auth' THEN 1 ELSE 0 END) as auth_count,
+            SUM(CASE WHEN category = 'order' THEN 1 ELSE 0 END) as order_count,
+            SUM(CASE WHEN category IN ('finance', 'ads') THEN 1 ELSE 0 END) as finance_ads_count
+        ")->first();
+
+        $totalLogs = (int) ($agg?->total_logs ?? 0);
+        $authCount = (int) ($agg?->auth_count ?? 0);
+        $orderCount = (int) ($agg?->order_count ?? 0);
+        $financeAdsCount = (int) ($agg?->finance_ads_count ?? 0);
 
         $perPage = $this->resolvePerPage($request);
         $logs = $baseQuery

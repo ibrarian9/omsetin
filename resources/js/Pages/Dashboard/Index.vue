@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { ref, onMounted, watch } from 'vue';
-import Chart from 'chart.js/auto';
+import { computed, ref, watch } from 'vue';
 import { TrendingUp, TrendingDown, ExternalLink } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox } from '@/utils/number';
@@ -17,6 +16,9 @@ import {
 } from '@/utils/chart';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
+import SortableTh from '@/Components/SortableTh.vue';
+import ChartModeToggle from '@/Components/ChartModeToggle.vue';
+import InteractiveChart from '@/Components/InteractiveChart.vue';
 
 const props = defineProps<{
     summary: any;
@@ -27,6 +29,8 @@ const props = defineProps<{
         end_date: string;
         team_id: string;
         per_page?: number;
+        sort_by?: string;
+        sort_dir?: 'asc' | 'desc';
     };
     activeTeam: any;
 }>();
@@ -34,8 +38,31 @@ const props = defineProps<{
 const startDate = ref(props.filters.start_date);
 const endDate = ref(props.filters.end_date);
 const perPage = ref<number>(Number(props.filters.per_page || 20));
-const chartCanvas = ref<HTMLCanvasElement | null>(null);
-let trendChart: Chart | null = null;
+const sortBy = ref<string>(props.filters.sort_by || 'order_date');
+const sortDir = ref<'asc' | 'desc'>(props.filters.sort_dir === 'asc' ? 'asc' : 'desc');
+
+watch(
+    () => props.filters,
+    (f) => {
+        if (!f) return;
+        startDate.value = f.start_date;
+        endDate.value = f.end_date;
+        perPage.value = Number(f.per_page || 20);
+        sortBy.value = f.sort_by || 'order_date';
+        sortDir.value = f.sort_dir === 'asc' ? 'asc' : 'desc';
+    },
+    { deep: true }
+);
+
+function handleSort(column: string) {
+    if (sortBy.value === column) {
+        sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc';
+    } else {
+        sortBy.value = column;
+        sortDir.value = column === 'shipping_status' ? 'asc' : 'desc';
+    }
+    applyFilter();
+}
 
 function formatCurrency(val: number): string {
     return formatFullCurrency(val);
@@ -46,6 +73,8 @@ function applyFilter() {
         start_date: startDate.value,
         end_date: endDate.value,
         per_page: perPage.value,
+        sort_by: sortBy.value,
+        sort_dir: sortDir.value,
     }, {
         preserveState: true,
         preserveScroll: true,
@@ -57,85 +86,69 @@ function handlePerPageChange(nextPerPage: number) {
     applyFilter();
 }
 
-function initTrendChart() {
-    if (trendChart) {
-        trendChart.destroy();
-        trendChart = null;
-    }
+const trendChartConfig = computed(() => {
+    const labels = (props.dailyTrend || []).map(d => formatShortChartDate(d.date));
+    const profitData = (props.dailyTrend || []).map(d => Number(d.gross_profit || 0));
+    const spendData = (props.dailyTrend || []).map(d => Number(d.ad_spend || 0));
+    const netData = (props.dailyTrend || []).map(d => Number(d.net_profit || 0));
 
-    if (chartCanvas.value && props.dailyTrend?.length > 0) {
-        const labels = props.dailyTrend.map(d => formatShortChartDate(d.date));
-        const profitData = props.dailyTrend.map(d => Number(d.gross_profit || 0));
-        const spendData = props.dailyTrend.map(d => Number(d.ad_spend || 0));
-        const netData = props.dailyTrend.map(d => Number(d.net_profit || 0));
-
-        trendChart = new Chart(chartCanvas.value, {
-            type: 'line',
-            data: {
-                labels,
-                datasets: [
-                    {
-                        label: 'Gross Profit',
-                        data: profitData,
-                        borderColor: '#10b981',
-                        backgroundColor: 'rgba(16, 185, 129, 0.1)',
-                        borderWidth: 2,
-                        pointRadius: 3,
-                        pointHoverRadius: 6,
-                        tension: 0.3,
-                        fill: false,
-                    },
-                    {
-                        label: 'Spend Iklan + PPN',
-                        data: spendData,
-                        borderColor: '#f43f5e',
-                        backgroundColor: 'rgba(244, 63, 94, 0.1)',
-                        borderWidth: 2,
-                        borderDash: [5, 4],
-                        pointRadius: 3,
-                        pointHoverRadius: 6,
-                        tension: 0.3,
-                        fill: false,
-                    },
-                    {
-                        label: 'Net Untung/Buntung',
-                        data: netData,
-                        borderColor: '#4f46e5',
-                        backgroundColor: 'rgba(79, 70, 229, 0.14)',
-                        borderWidth: 3,
-                        pointRadius: 4,
-                        pointHoverRadius: 7,
-                        pointBackgroundColor: '#4f46e5',
-                        tension: 0.3,
-                        fill: true,
-                    },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: baseChartLayoutPadding(),
-                interaction: { mode: 'index', intersect: false },
-                plugins: {
-                    legend: chartLegendOptions('top'),
-                    tooltip: chartTooltipOptions(),
+    return {
+        data: {
+            labels,
+            datasets: [
+                {
+                    label: 'Gross Profit',
+                    data: profitData,
+                    borderColor: '#10b981',
+                    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                    borderWidth: 2,
+                    pointRadius: 3,
+                    pointHoverRadius: 6,
+                    tension: 0.3,
+                    fill: false,
                 },
-                scales: {
-                    y: currencyYAxisOptions('left'),
-                    x: categoryXAxisOptions(),
+                {
+                    label: 'Spend Iklan + PPN',
+                    data: spendData,
+                    borderColor: '#f43f5e',
+                    backgroundColor: 'rgba(244, 63, 94, 0.1)',
+                    borderWidth: 2,
+                    borderDash: [5, 4],
+                    pointRadius: 3,
+                    pointHoverRadius: 6,
+                    tension: 0.3,
+                    fill: false,
                 },
+                {
+                    label: 'Net Untung/Buntung',
+                    data: netData,
+                    borderColor: '#4f46e5',
+                    backgroundColor: 'rgba(79, 70, 229, 0.14)',
+                    borderWidth: 3,
+                    pointRadius: 4,
+                    pointHoverRadius: 7,
+                    pointBackgroundColor: '#4f46e5',
+                    tension: 0.3,
+                    fill: true,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: chartLegendOptions('top'),
+                tooltip: chartTooltipOptions(),
             },
-        });
-    }
-}
-
-onMounted(() => {
-    initTrendChart();
+            scales: {
+                y: currencyYAxisOptions('left'),
+                x: categoryXAxisOptions(),
+            },
+        },
+    };
 });
-
-watch(() => props.dailyTrend, () => {
-    initTrendChart();
-}, { deep: true });
 </script>
 
 <template>
@@ -268,13 +281,21 @@ watch(() => props.dailyTrend, () => {
                         <h3 class="text-base font-bold text-slate-900">Grafik Laba Kotor vs Spend Iklan Harian</h3>
                         <p class="text-xs text-slate-500 mt-0.5">Arahkan kursor pada titik tanggal untuk melihat rincian nominal Rupiah per hari</p>
                     </div>
-                    <span class="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1 rounded-full w-fit">
-                        {{ formatDate(summary.period.start_date) }} – {{ formatDate(summary.period.end_date) }}
-                    </span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1 rounded-full w-fit">
+                            {{ formatDate(summary.period.start_date) }} - {{ formatDate(summary.period.end_date) }}
+                        </span>
+                        <ChartModeToggle />
+                    </div>
                 </div>
                 <div class="h-80 w-full">
-                    <canvas ref="chartCanvas" v-show="dailyTrend && dailyTrend.length > 0"></canvas>
-                    <div v-if="!dailyTrend || dailyTrend.length === 0" class="flex items-center justify-center h-full text-slate-400 text-xs">
+                    <InteractiveChart
+                        v-if="dailyTrend && dailyTrend.length > 0"
+                        type="line"
+                        :data="trendChartConfig.data"
+                        :options="trendChartConfig.options"
+                    />
+                    <div v-else class="flex items-center justify-center h-full text-slate-400 text-xs">
                         Belum ada data tren harian pada rentang tanggal ini.
                     </div>
                 </div>
@@ -299,33 +320,33 @@ watch(() => props.dailyTrend, () => {
                     <table class="om-table">
                         <thead>
                             <tr>
-                                <th class="px-4 py-3.5">No. Order &amp; Resi</th>
-                                <th class="px-4 py-3.5">Tanggal</th>
+                                <SortableTh label="Hari & Tanggal" column="order_date" :sort-by="sortBy" :sort-dir="sortDir" @sort="handleSort" />
+                                <th class="px-4 py-3.5">Resi Ekspedisi</th>
                                 <th class="px-4 py-3.5">CS &amp; Tim</th>
                                 <th class="px-4 py-3.5">Pelanggan</th>
                                 <th class="px-4 py-3.5">Kurir &amp; Bayar</th>
-                                <th class="px-4 py-3.5 text-right">Omset</th>
-                                <th class="px-4 py-3.5 text-right">Gross Profit</th>
-                                <th class="px-4 py-3.5 text-center">Status</th>
+                                <SortableTh label="Omset" column="gross_revenue" :sort-by="sortBy" :sort-dir="sortDir" align="right" @sort="handleSort" />
+                                <SortableTh label="Gross Profit" column="gross_profit" :sort-by="sortBy" :sort-dir="sortDir" align="right" @sort="handleSort" />
+                                <SortableTh label="Status" column="shipping_status" :sort-by="sortBy" :sort-dir="sortDir" align="center" @sort="handleSort" />
                             </tr>
                         </thead>
                         <tbody>
                             <tr v-for="order in (recentOrders.data || [])" :key="order.id">
                                 <td class="px-4 py-3.5 whitespace-nowrap">
-                                    <div class="font-bold text-slate-900">{{ order.order_number }}</div>
+                                    <div class="font-bold text-slate-900 capitalize">{{ formatDayName(order.order_date) }}</div>
+                                    <div class="text-xs text-slate-500">{{ formatDate(order.order_date) }}</div>
+                                </td>
+                                <td class="px-4 py-3.5 whitespace-nowrap">
                                     <a
                                         v-if="order.tracking_number"
                                         :href="order.tracking_url"
                                         target="_blank"
-                                        class="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1 font-mono mt-0.5 transition"
+                                        class="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1 font-mono transition"
                                     >
                                         <span>{{ order.tracking_number }}</span>
                                         <ExternalLink class="w-3 h-3 shrink-0" />
                                     </a>
-                                </td>
-                                <td class="px-4 py-3.5 whitespace-nowrap">
-                                    <div class="font-semibold text-slate-800">{{ formatDate(order.order_date) }}</div>
-                                    <div class="text-[11px] text-slate-400 capitalize">{{ formatDayName(order.order_date) }}</div>
+                                    <span v-else class="text-xs text-slate-400 italic">Belum ada resi</span>
                                 </td>
                                 <td class="px-4 py-3.5">
                                     <div class="font-semibold text-slate-900">{{ order.cs?.name }}</div>

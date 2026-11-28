@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { ref, computed, onMounted, watch } from 'vue';
-import Chart from 'chart.js/auto';
+import { ref, computed, watch } from 'vue';
 import { Users, ShoppingBag, TrendingUp, Award, AlertTriangle, ArrowLeft, BarChart3, PieChart, Megaphone } from 'lucide-vue-next';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ViewModeToggle from '@/Components/ViewModeToggle.vue';
+import ChartModeToggle from '@/Components/ChartModeToggle.vue';
+import InteractiveChart from '@/Components/InteractiveChart.vue';
 import { formatBox } from '@/utils/number';
 import {
     formatHandlingMode,
@@ -42,7 +43,11 @@ const props = defineProps<{
         totalNetProfitAfterAds?: number;
         totalReturn: number;
         avgReturnRate: number;
+        totalIncomingChats?: number;
+        totalFollowupChats?: number;
+        avgCsClosingRate?: number;
         closingBreakdown: Record<string, number>;
+        fuComplianceTotals?: Record<string, number>;
         totalCsCount: number;
         totalAdvCount?: number;
     };
@@ -99,13 +104,6 @@ watch([() => props.advertiserScorecard, advPerPage], () => {
     advPage.value = 1;
 });
 
-const profitChartCanvas = ref<HTMLCanvasElement | null>(null);
-const breakdownChartCanvas = ref<HTMLCanvasElement | null>(null);
-const advChartCanvas = ref<HTMLCanvasElement | null>(null);
-let profitChart: Chart | null = null;
-let breakdownChart: Chart | null = null;
-let advChart: Chart | null = null;
-
 const formatHandlingLabel = formatHandlingMode;
 
 function formatRoleLabel(item: any): string {
@@ -129,180 +127,162 @@ function applyFilter() {
     });
 }
 
-function initCharts() {
-    if (!props.chartData) return;
-
-    if (profitChart) profitChart.destroy();
-    if (breakdownChart) breakdownChart.destroy();
-    if (advChart) advChart.destroy();
-
-    if (advChartCanvas.value && props.chartData.advNames?.length) {
-        advChart = new Chart(advChartCanvas.value, {
-            type: 'bar',
-            data: {
-                labels: props.chartData.advNames,
-                datasets: [
-                    {
-                        label: 'Omset Dihasilkan • Rp',
-                        data: props.chartData.advRevenue || [],
-                        backgroundColor: 'rgba(79, 70, 229, 0.8)',
-                        borderColor: '#4338ca',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 28,
-                    },
-                    {
-                        label: 'Spend Iklan + PPN • Rp',
-                        data: props.chartData.advSpend || [],
-                        backgroundColor: 'rgba(245, 158, 11, 0.85)',
-                        borderColor: '#d97706',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 28,
-                    },
-                    {
-                        label: 'Net Profit Setelah Iklan • Rp',
-                        data: props.chartData.advNetProfit || [],
-                        backgroundColor: 'rgba(16, 185, 129, 0.85)',
-                        borderColor: '#059669',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 28,
-                    },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: baseChartLayoutPadding(),
-                interaction: { mode: 'index', intersect: false },
-                plugins: {
-                    legend: chartLegendOptions('top'),
-                    tooltip: chartTooltipOptions(),
+const advChartConfig = computed(() => {
+    const cd = props.chartData;
+    return {
+        data: {
+            labels: cd?.advNames || [],
+            datasets: [
+                {
+                    label: 'Omset Dihasilkan • Rp',
+                    data: cd?.advRevenue || [],
+                    backgroundColor: 'rgba(79, 70, 229, 0.8)',
+                    borderColor: '#4338ca',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
                 },
-                scales: {
-                    y: currencyYAxisOptions('left'),
-                    x: categoryXAxisOptions(),
+                {
+                    label: 'Spend Iklan + PPN • Rp',
+                    data: cd?.advSpend || [],
+                    backgroundColor: 'rgba(245, 158, 11, 0.85)',
+                    borderColor: '#d97706',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
                 },
-            },
-        });
-    }
-
-    if (!props.chartData.csNames?.length) return;
-
-    if (profitChartCanvas.value) {
-        profitChart = new Chart(profitChartCanvas.value, {
-            type: 'bar',
-            data: {
-                labels: props.chartData.csNames,
-                datasets: [
-                    {
-                        label: 'Gross Profit • Rp',
-                        data: props.chartData.profits,
-                        backgroundColor: 'rgba(16, 185, 129, 0.82)',
-                        borderColor: '#059669',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 32,
-                        yAxisID: 'yProfit',
-                        order: 2,
-                    },
-                    {
-                        label: 'Total Closing Order',
-                        data: props.chartData.orders,
-                        type: 'line',
-                        borderColor: '#4f46e5',
-                        backgroundColor: 'rgba(79, 70, 229, 0.2)',
-                        borderWidth: 2.5,
-                        pointRadius: 4.5,
-                        pointHoverRadius: 7,
-                        pointBackgroundColor: '#4f46e5',
-                        yAxisID: 'yOrders',
-                        order: 1,
-                    },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: baseChartLayoutPadding(),
-                interaction: { mode: 'index', intersect: false },
-                plugins: {
-                    legend: chartLegendOptions('top'),
-                    tooltip: chartTooltipOptions((ctx) => {
-                        if (ctx.datasetIndex === 1) return ` Total Closing: ${ctx.raw} order`;
-                        return ` Gross Profit: ${formatCurrency(Number(ctx.raw))}`;
-                    }),
+                {
+                    label: 'Net Profit Setelah Iklan • Rp',
+                    data: cd?.advNetProfit || [],
+                    backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                    borderColor: '#059669',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
                 },
-                scales: {
-                    yProfit: currencyYAxisOptions('left'),
-                    yOrders: countYAxisOptions('right', ' ord'),
-                    x: categoryXAxisOptions(),
-                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: chartLegendOptions('top'),
+                tooltip: chartTooltipOptions(),
             },
-        });
-    }
-
-    if (breakdownChartCanvas.value) {
-        breakdownChart = new Chart(breakdownChartCanvas.value, {
-            type: 'bar',
-            data: {
-                labels: props.chartData.csNames,
-                datasets: [
-                    {
-                        label: 'On The Spot • O',
-                        data: props.chartData.closing_O,
-                        backgroundColor: '#3b82f6',
-                        borderRadius: 4,
-                        maxBarThickness: 34,
-                    },
-                    {
-                        label: 'Follow Up • F',
-                        data: props.chartData.closing_F,
-                        backgroundColor: '#f59e0b',
-                        borderRadius: 4,
-                        maxBarThickness: 34,
-                    },
-                    {
-                        label: 'Repeat Order • R',
-                        data: props.chartData.closing_R,
-                        backgroundColor: '#10b981',
-                        borderRadius: 4,
-                        maxBarThickness: 34,
-                    },
-                ],
+            scales: {
+                y: currencyYAxisOptions('left'),
+                x: categoryXAxisOptions(),
             },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: baseChartLayoutPadding(),
-                interaction: { mode: 'index', intersect: false },
-                scales: {
-                    x: {
-                        ...categoryXAxisOptions(),
-                        stacked: true,
-                    },
-                    y: {
-                        ...countYAxisOptions('left', ''),
-                        stacked: true,
-                    },
-                },
-                plugins: {
-                    legend: chartLegendOptions('top'),
-                    tooltip: chartTooltipOptions((ctx) => ` ${ctx.dataset.label}: ${ctx.raw} order`),
-                },
-            },
-        });
-    }
-}
-
-onMounted(() => {
-    initCharts();
+        },
+    };
 });
 
-watch(() => props.chartData, () => {
-    initCharts();
-}, { deep: true });
+const profitChartConfig = computed(() => {
+    const cd = props.chartData;
+    return {
+        data: {
+            labels: cd?.csNames || [],
+            datasets: [
+                {
+                    label: 'Gross Profit • Rp',
+                    data: cd?.profits || [],
+                    backgroundColor: 'rgba(16, 185, 129, 0.82)',
+                    borderColor: '#059669',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 32,
+                    yAxisID: 'yProfit',
+                    order: 2,
+                },
+                {
+                    label: 'Total Closing Order',
+                    data: cd?.orders || [],
+                    type: 'line' as const,
+                    borderColor: '#4f46e5',
+                    backgroundColor: 'rgba(79, 70, 229, 0.2)',
+                    borderWidth: 2.5,
+                    pointRadius: 4.5,
+                    pointHoverRadius: 7,
+                    pointBackgroundColor: '#4f46e5',
+                    yAxisID: 'yOrders',
+                    order: 1,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: chartLegendOptions('top'),
+                tooltip: chartTooltipOptions((ctx) => {
+                    if (ctx.datasetIndex === 1) return ` Total Closing: ${ctx.raw} order`;
+                    return ` Gross Profit: ${formatCurrency(Number(ctx.raw))}`;
+                }),
+            },
+            scales: {
+                yProfit: currencyYAxisOptions('left'),
+                yOrders: countYAxisOptions('right', ' ord'),
+                x: categoryXAxisOptions(),
+            },
+        },
+    };
+});
+
+const breakdownChartConfig = computed(() => {
+    const cd = props.chartData;
+    return {
+        data: {
+            labels: cd?.csNames || [],
+            datasets: [
+                {
+                    label: 'On The Spot • O',
+                    data: cd?.closing_O || [],
+                    backgroundColor: '#3b82f6',
+                    borderRadius: 4,
+                    maxBarThickness: 34,
+                },
+                {
+                    label: 'Follow Up • F',
+                    data: cd?.closing_F || [],
+                    backgroundColor: '#f59e0b',
+                    borderRadius: 4,
+                    maxBarThickness: 34,
+                },
+                {
+                    label: 'Repeat Order • R',
+                    data: cd?.closing_R || [],
+                    backgroundColor: '#10b981',
+                    borderRadius: 4,
+                    maxBarThickness: 34,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            interaction: { mode: 'index', intersect: false },
+            scales: {
+                x: {
+                    ...categoryXAxisOptions(),
+                    stacked: true,
+                },
+                y: {
+                    ...countYAxisOptions('left', ''),
+                    stacked: true,
+                },
+            },
+            plugins: {
+                legend: chartLegendOptions('top'),
+                tooltip: chartTooltipOptions((ctx) => ` ${ctx.dataset.label}: ${ctx.raw} order`),
+            },
+        },
+    };
+});
 </script>
 
 <template>
@@ -357,7 +337,10 @@ watch(() => props.chartData, () => {
                         <span class="text-xs text-slate-500 font-semibold">Order</span>
                     </div>
                     <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100 font-medium">
-                        Setara <strong class="text-indigo-600">{{ formatBox(summary?.totalBox) }} Box</strong> produk
+                        Setara <strong class="text-indigo-600">{{ formatBox(summary?.totalBox) }} Box</strong>
+                        <span v-if="summary?.totalIncomingChats" class="ml-1.5 text-sky-700">
+                            • {{ summary.totalIncomingChats }} Chat ({{ summary.avgCsClosingRate || 0 }}% CR)
+                        </span>
                     </div>
                 </div>
 
@@ -445,10 +428,21 @@ watch(() => props.chartData, () => {
                                 Kontribusi Gross Profit &amp; Order per CS
                             </h3>
                         </div>
-                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Laba Kotor vs Order</span>
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Laba Kotor vs Order</span>
+                            <ChartModeToggle />
+                        </div>
                     </div>
                     <div class="h-80 w-full">
-                        <canvas ref="profitChartCanvas"></canvas>
+                        <InteractiveChart
+                            v-if="chartData.csNames?.length"
+                            type="bar"
+                            :data="profitChartConfig.data"
+                            :options="profitChartConfig.options"
+                        />
+                        <div v-else class="flex items-center justify-center h-full text-slate-400 text-xs">
+                            Belum ada data CS pada periode ini.
+                        </div>
                     </div>
                 </div>
 
@@ -462,10 +456,21 @@ watch(() => props.chartData, () => {
                                 Komposisi Tipe Closing per CS (O / F / R)
                             </h3>
                         </div>
-                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Stacked Volume</span>
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Stacked Volume</span>
+                            <ChartModeToggle />
+                        </div>
                     </div>
                     <div class="h-80 w-full">
-                        <canvas ref="breakdownChartCanvas"></canvas>
+                        <InteractiveChart
+                            v-if="chartData.csNames?.length"
+                            type="bar"
+                            :data="breakdownChartConfig.data"
+                            :options="breakdownChartConfig.options"
+                        />
+                        <div v-else class="flex items-center justify-center h-full text-slate-400 text-xs">
+                            Belum ada data komposisi closing pada periode ini.
+                        </div>
                     </div>
                 </div>
             </div>
@@ -482,10 +487,18 @@ watch(() => props.chartData, () => {
                                 Komparasi Omset, Spend Iklan &amp; Net Profit per Advertiser
                             </h3>
                         </div>
-                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full w-fit">Termasuk Dealer &amp; Advertiser</span>
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full w-fit">Termasuk Dealer &amp; Advertiser</span>
+                            <ChartModeToggle />
+                        </div>
                     </div>
                     <div class="h-80 w-full">
-                        <canvas ref="advChartCanvas"></canvas>
+                        <InteractiveChart
+                            v-if="chartData.advNames?.length"
+                            type="bar"
+                            :data="advChartConfig.data"
+                            :options="advChartConfig.options"
+                        />
                     </div>
                 </div>
 
@@ -784,6 +797,14 @@ watch(() => props.chartData, () => {
                                 </div>
 
                                 <div class="space-y-2 pt-1">
+                                    <div v-if="(cs.incoming_chats || 0) > 0" class="flex items-center justify-between gap-2 text-[11px]">
+                                        <span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Chat &amp; CR CS</span>
+                                        <div class="inline-flex items-center gap-1.5 font-mono">
+                                            <span class="bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200 px-2 py-0.5 rounded-full font-bold">{{ cs.incoming_chats || 0 }} Chat</span>
+                                            <span class="bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200 px-2 py-0.5 rounded-full font-bold">CR {{ cs.cs_closing_rate || 0 }}%</span>
+                                        </div>
+                                    </div>
+
                                     <div class="flex items-center justify-between gap-2 text-[11px]">
                                         <span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Tipe Closing</span>
                                         <div class="inline-flex items-center gap-1.5 font-mono">
@@ -795,13 +816,10 @@ watch(() => props.chartData, () => {
 
                                     <div class="flex items-center justify-between gap-2">
                                         <span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Checklist CRM</span>
-                                        <div class="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-xl border border-slate-200">
+                                        <div class="inline-flex flex-wrap items-center justify-end gap-1 text-[11px] font-mono font-bold text-slate-600 bg-slate-100 px-2 py-1 rounded-xl border border-slate-200">
                                             <span class="text-blue-700">O:{{ cs.fu_compliance.crm_order ?? 0 }}</span>
-                                            <span class="text-slate-300">&bull;</span>
                                             <span class="text-emerald-700">R:{{ cs.fu_compliance.crm_repeat ?? 0 }}</span>
-                                            <span class="text-slate-300">&bull;</span>
                                             <span class="text-amber-700">F:{{ cs.fu_compliance.crm_fu ?? 0 }}</span>
-                                            <span class="text-slate-300">&bull;</span>
                                             <span class="text-purple-700">DB:{{ cs.fu_compliance.crm_fu_db ?? 0 }}</span>
                                         </div>
                                     </div>
@@ -832,11 +850,11 @@ watch(() => props.chartData, () => {
                         <thead>
                             <tr>
                                 <th class="px-4 py-3.5">Nama CS / Inisial</th>
-                                <th class="px-4 py-3.5 text-center">Closing &amp; Box</th>
+                                <th class="px-4 py-3.5 text-center">Closing, Chat &amp; CR</th>
                                 <th class="px-4 py-3.5 text-right">Omset &amp; Gross Profit</th>
                                 <th class="px-4 py-3.5 text-center">Breakdown O / F / R</th>
                                 <th class="px-4 py-3.5 text-center">Rasio Return</th>
-                                <th class="px-4 py-3.5 text-center">Checklist CRM (O / R / F / DB)</th>
+                                <th class="px-4 py-3.5 text-center">Checklist CRM</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -865,6 +883,9 @@ watch(() => props.chartData, () => {
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ cs.total_orders }} Order</div>
                                     <div class="text-xs font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box</div>
+                                    <div v-if="(cs.incoming_chats || 0) > 0" class="text-[11px] font-mono text-sky-700 font-bold mt-0.5">
+                                        {{ cs.incoming_chats }} Chat • CR {{ cs.cs_closing_rate || 0 }}%
+                                    </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <div class="font-semibold text-slate-900">{{ formatCurrency(cs.gross_revenue) }}</div>

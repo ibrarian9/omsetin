@@ -46,6 +46,11 @@ class User extends Authenticatable
         return $this->hasMany(Order::class, 'cs_user_id');
     }
 
+    public function csDailyReports(): HasMany
+    {
+        return $this->hasMany(CsDailyReport::class, 'cs_user_id');
+    }
+
     public function createdOrders(): HasMany
     {
         return $this->hasMany(Order::class, 'created_by_user_id');
@@ -220,6 +225,62 @@ class User extends Authenticatable
     }
 
     /**
+     * Resolve team memberships & shared Inertia auth profile in minimal queries (eliminates duplicate team_user hits).
+     *
+     * @return array{active_team_id: ?int, is_team_finance: bool, is_team_leader: bool, permissions: array<string, mixed>}
+     */
+    public function resolveInertiaAuthContext(): array
+    {
+        $activeMemberships = $this->teamUsers()
+            ->where('is_active', true)
+            ->get(['team_id', 'team_role', 'is_advertiser', 'is_junior_dealer', 'is_cs', 'is_finance', 'handling_mode']);
+
+        $ledTeamIds = Team::where('leader_user_id', $this->id)
+            ->where('is_active', true)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $activeTeamIds = array_values(array_unique(array_merge(
+            $activeMemberships->pluck('team_id')->map(fn ($id) => (int) $id)->all(),
+            $ledTeamIds
+        )));
+
+        $sessionTeam = session('active_team_id');
+        $activeTeamId = null;
+        if ($sessionTeam && $sessionTeam !== 'all' && $sessionTeam !== 'none' && is_numeric($sessionTeam)) {
+            $candidate = (int) $sessionTeam;
+            if ($this->canAccessAllTeams() || in_array($candidate, $activeTeamIds, true)) {
+                $activeTeamId = $candidate;
+            }
+        }
+        if ($activeTeamId === null && !empty($activeTeamIds)) {
+            $activeTeamId = $activeTeamIds[0];
+        }
+
+        $scopedMembership = $activeTeamId ? $activeMemberships->firstWhere('team_id', $activeTeamId) : null;
+        $isTeamLeader = $activeTeamId
+            ? (in_array($activeTeamId, $ledTeamIds, true) || $scopedMembership?->team_role === 'leader')
+            : (!empty($ledTeamIds) || $activeMemberships->contains('team_role', 'leader'));
+
+        $isTeamFinance = $activeTeamId
+            ? (bool) ($scopedMembership && ($scopedMembership->is_finance || $scopedMembership->team_role === 'finance'))
+            : $activeMemberships->contains(fn ($m) => $m->is_finance || $m->team_role === 'finance');
+
+        return [
+            'active_team_id' => $activeTeamId,
+            'is_team_finance' => $isTeamFinance,
+            'is_team_leader' => $isTeamLeader,
+            'permissions' => $this->buildPermissionProfileFromLoaded(
+                $activeTeamId,
+                $activeMemberships,
+                $ledTeamIds,
+                $activeTeamIds
+            ),
+        ];
+    }
+
+    /**
      * Normalized role & permission profile for controllers and frontend Inertia UI.
      *
      * @return array<string, mixed>
@@ -227,33 +288,87 @@ class User extends Authenticatable
     public function teamPermissionProfile(?int $teamId = null): array
     {
         if ($this->canAccessAllTeams()) {
-            return [
-                'is_manager' => true,
-                'can_manage_all_data' => true,
-                'can_edit_orders' => true,
-                'can_delete_orders' => true,
-                'can_edit_ads' => true,
-                'can_delete_ads' => true,
-                'can_verify_ads' => true,
-                'can_reconcile_cod' => true,
-                'can_manage_jd_payouts' => true,
-                'can_manage_ai_settings' => true,
-                'can_input_order' => true,
-                'can_input_ads' => true,
-                'lock_advertiser_to_self' => false,
-                'lock_cs_to_self' => false,
-                'role_summary' => $this->isOwner() ? 'Owner' : 'Akuntansi Pusat',
-                'is_advertiser' => false,
-                'is_junior_dealer' => false,
-                'is_cs' => false,
-                'handling_mode' => 'manager',
-                'team_role' => $this->global_role,
-                'has_active_team' => true,
-            ];
+            return $this->globalAdminPermissionProfile();
         }
 
-        $resolvedTeamId = ($teamId !== null && $teamId > 0) ? $teamId : $this->currentTeamId();
-        $activeTeamIds = $this->activeTeamIds();
+        $activeMemberships = $this->teamUsers()
+            ->where('is_active', true)
+            ->get(['team_id', 'team_role', 'is_advertiser', 'is_junior_dealer', 'is_cs', 'is_finance', 'handling_mode']);
+
+        $ledTeamIds = Team::where('leader_user_id', $this->id)
+            ->where('is_active', true)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $activeTeamIds = array_values(array_unique(array_merge(
+            $activeMemberships->pluck('team_id')->map(fn ($id) => (int) $id)->all(),
+            $ledTeamIds
+        )));
+
+        $resolvedTeamId = ($teamId !== null && $teamId > 0) ? $teamId : null;
+        if ($resolvedTeamId === null) {
+            $sessionTeam = session('active_team_id');
+            if ($sessionTeam && $sessionTeam !== 'all' && $sessionTeam !== 'none' && is_numeric($sessionTeam)) {
+                $candidate = (int) $sessionTeam;
+                if (in_array($candidate, $activeTeamIds, true)) {
+                    $resolvedTeamId = $candidate;
+                }
+            }
+            $resolvedTeamId ??= ($activeTeamIds[0] ?? null);
+        }
+
+        return $this->buildPermissionProfileFromLoaded(
+            $resolvedTeamId,
+            $activeMemberships,
+            $ledTeamIds,
+            $activeTeamIds
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function globalAdminPermissionProfile(): array
+    {
+        return [
+            'is_manager' => true,
+            'can_manage_all_data' => true,
+            'can_edit_orders' => true,
+            'can_delete_orders' => true,
+            'can_edit_ads' => true,
+            'can_delete_ads' => true,
+            'can_verify_ads' => true,
+            'can_reconcile_cod' => true,
+            'can_manage_jd_payouts' => true,
+            'can_manage_ai_settings' => true,
+            'can_input_order' => true,
+            'can_input_ads' => true,
+            'can_input_cs_report' => true,
+            'can_manage_cs_followup' => true,
+            'lock_advertiser_to_self' => false,
+            'lock_cs_to_self' => false,
+            'role_summary' => $this->isOwner() ? 'Owner' : 'Akuntansi',
+            'is_advertiser' => false,
+            'is_junior_dealer' => false,
+            'is_cs' => false,
+            'handling_mode' => 'manager',
+            'team_role' => $this->global_role,
+            'has_active_team' => true,
+        ];
+    }
+
+    /**
+     * @param \Illuminate\Support\Collection<int, TeamUser> $activeMemberships
+     * @param array<int> $ledTeamIds
+     * @param array<int> $activeTeamIds
+     * @return array<string, mixed>
+     */
+    protected function buildPermissionProfileFromLoaded(?int $resolvedTeamId, $activeMemberships, array $ledTeamIds, array $activeTeamIds): array
+    {
+        if ($this->canAccessAllTeams()) {
+            return $this->globalAdminPermissionProfile();
+        }
 
         if (!$resolvedTeamId || !in_array($resolvedTeamId, $activeTeamIds, true)) {
             return [
@@ -269,6 +384,8 @@ class User extends Authenticatable
                 'can_manage_ai_settings' => false,
                 'can_input_order' => false,
                 'can_input_ads' => false,
+                'can_input_cs_report' => false,
+                'can_manage_cs_followup' => false,
                 'lock_advertiser_to_self' => false,
                 'lock_cs_to_self' => false,
                 'role_summary' => 'Belum Terhubung Tim',
@@ -281,8 +398,9 @@ class User extends Authenticatable
             ];
         }
 
-        $isLeader = $this->isTeamLeader($resolvedTeamId);
-        $isFinance = $this->isTeamFinance($resolvedTeamId);
+        $membership = $activeMemberships->firstWhere('team_id', $resolvedTeamId);
+        $isLeader = in_array($resolvedTeamId, $ledTeamIds, true) || $membership?->team_role === 'leader';
+        $isFinance = (bool) ($membership && ($membership->is_finance || $membership->team_role === 'finance'));
 
         if ($isLeader || $isFinance) {
             return [
@@ -298,9 +416,11 @@ class User extends Authenticatable
                 'can_manage_ai_settings' => true,
                 'can_input_order' => true,
                 'can_input_ads' => true,
+                'can_input_cs_report' => true,
+                'can_manage_cs_followup' => true,
                 'lock_advertiser_to_self' => false,
                 'lock_cs_to_self' => false,
-                'role_summary' => $isLeader ? 'Dealer / Ketua Tim' : 'Finance Tim',
+                'role_summary' => $isLeader ? 'Dealer' : 'Finance',
                 'is_advertiser' => $isLeader,
                 'is_junior_dealer' => false,
                 'is_cs' => false,
@@ -310,7 +430,6 @@ class User extends Authenticatable
             ];
         }
 
-        $membership = $this->activeMembershipForTeam($resolvedTeamId);
         $isAdv = (bool) ($membership?->is_advertiser || $membership?->team_role === 'advertiser');
         $isJd = (bool) ($membership?->is_junior_dealer ?? false);
         $isCs = (bool) ($membership?->is_cs || $membership?->team_role === 'cs');
@@ -320,12 +439,10 @@ class User extends Authenticatable
         $lockCsToSelf = ($isCs && !$isAdv) || ($isAdv && $isCs && $handlingMode === 'self_cs');
 
         $roleSummary = match (true) {
-            $isJd && $isCs => 'JD • Modal Sendiri & CS Mandiri',
-            $isJd => 'Junior Dealer • Modal Sendiri',
-            $isAdv && $isCs => 'Advertiser • CS Mandiri',
-            $isAdv => 'Advertiser • Modal Tim',
-            $isCs => 'Customer Service',
-            default => 'Anggota Tim',
+            $isJd => 'Junior Dealer',
+            $isAdv => 'Advertiser',
+            $isCs => 'CS',
+            default => 'Anggota',
         };
 
         return [
@@ -341,6 +458,8 @@ class User extends Authenticatable
             'can_manage_ai_settings' => false,
             'can_input_order' => $isAdv || $isCs,
             'can_input_ads' => $isAdv,
+            'can_input_cs_report' => $isCs,
+            'can_manage_cs_followup' => $isCs,
             'lock_advertiser_to_self' => $lockAdvToSelf,
             'lock_cs_to_self' => $lockCsToSelf,
             'role_summary' => $roleSummary,

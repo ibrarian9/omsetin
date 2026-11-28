@@ -2,7 +2,6 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
-import Chart from 'chart.js/auto';
 import {
     Users, ShoppingBag, TrendingUp, DollarSign, Megaphone,
     Award, BarChart3, PieChart, ArrowRight, Crown, Eye, X, ExternalLink
@@ -10,6 +9,9 @@ import {
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ViewModeToggle from '@/Components/ViewModeToggle.vue';
+import ChartModeToggle from '@/Components/ChartModeToggle.vue';
+import InteractiveChart from '@/Components/InteractiveChart.vue';
+import { useEscapeKey } from '@/composables/useEscapeKey';
 import { formatBox } from '@/utils/number';
 import {
     formatHandlingMode,
@@ -119,10 +121,13 @@ function closeTeamDetail() {
     selectedTeamDetail.value = null;
 }
 
-const financialChartCanvas = ref<HTMLCanvasElement | null>(null);
-const volumeChartCanvas = ref<HTMLCanvasElement | null>(null);
-let financialChart: Chart | null = null;
-let volumeChart: Chart | null = null;
+useEscapeKey(() => {
+    if (selectedAdvDetail.value) {
+        closeAdvDetail();
+    } else if (selectedTeamDetail.value) {
+        closeTeamDetail();
+    }
+});
 
 function formatCurrency(val: number): string {
     return formatFullCurrency(val);
@@ -140,127 +145,120 @@ function applyFilter() {
     });
 }
 
-function initCharts() {
-    if (!props.chartData || !props.chartData.advNames?.length) return;
+const financialChartConfig = computed(() => {
+    const cd = props.chartData;
+    return {
+        data: {
+            labels: cd?.advNames || [],
+            datasets: [
+                {
+                    label: 'Omset Penjualan • Rp',
+                    data: cd?.revenue || [],
+                    backgroundColor: 'rgba(79, 70, 229, 0.8)',
+                    borderColor: '#4338ca',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
+                },
+                {
+                    label: 'Spend Iklan + PPN • Rp',
+                    data: cd?.adSpend || [],
+                    backgroundColor: 'rgba(245, 158, 11, 0.85)',
+                    borderColor: '#d97706',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
+                },
+                {
+                    label: 'Net Untung Bersih • Rp',
+                    data: cd?.netProfit || [],
+                    backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                    borderColor: '#059669',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: chartLegendOptions('top'),
+                tooltip: chartTooltipOptions(),
+            },
+            scales: {
+                y: currencyYAxisOptions('left'),
+                x: categoryXAxisOptions(),
+            },
+        },
+    };
+});
 
-    if (financialChart) financialChart.destroy();
-    if (volumeChart) volumeChart.destroy();
-
-    if (financialChartCanvas.value) {
-        financialChart = new Chart(financialChartCanvas.value, {
-            type: 'bar',
-            data: {
-                labels: props.chartData.advNames,
-                datasets: [
-                    {
-                        label: 'Omset Penjualan • Rp',
-                        data: props.chartData.revenue,
-                        backgroundColor: 'rgba(79, 70, 229, 0.8)',
-                        borderColor: '#4338ca',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 28,
-                    },
-                    {
-                        label: 'Spend Iklan + PPN • Rp',
-                        data: props.chartData.adSpend,
-                        backgroundColor: 'rgba(245, 158, 11, 0.85)',
-                        borderColor: '#d97706',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 28,
-                    },
-                    {
-                        label: 'Net Untung Bersih • Rp',
-                        data: props.chartData.netProfit,
-                        backgroundColor: 'rgba(16, 185, 129, 0.85)',
-                        borderColor: '#059669',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 28,
-                    },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: baseChartLayoutPadding(),
-                interaction: { mode: 'index', intersect: false },
-                plugins: {
-                    legend: chartLegendOptions('top'),
-                    tooltip: chartTooltipOptions(),
+const volumeChartConfig = computed(() => {
+    const cd = props.chartData;
+    return {
+        data: {
+            labels: cd?.advNames || [],
+            datasets: [
+                {
+                    label: 'Total Chat Leads',
+                    data: cd?.chats || [],
+                    backgroundColor: 'rgba(14, 165, 233, 0.78)',
+                    borderColor: '#0284c7',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
+                    yAxisID: 'yVolume',
+                    order: 2,
                 },
-                scales: {
-                    y: currencyYAxisOptions('left'),
-                    x: categoryXAxisOptions(),
+                {
+                    label: 'Closing Order • Paket',
+                    data: cd?.orders || [],
+                    backgroundColor: 'rgba(139, 92, 246, 0.82)',
+                    borderColor: '#7c3aed',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
+                    yAxisID: 'yVolume',
+                    order: 1,
                 },
-            },
-        });
-    }
-
-    if (volumeChartCanvas.value) {
-        volumeChart = new Chart(volumeChartCanvas.value, {
-            type: 'bar',
-            data: {
-                labels: props.chartData.advNames,
-                datasets: [
-                    {
-                        label: 'Total Chat Leads',
-                        data: props.chartData.chats,
-                        backgroundColor: 'rgba(14, 165, 233, 0.78)',
-                        borderColor: '#0284c7',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 28,
-                        yAxisID: 'yVolume',
-                        order: 2,
-                    },
-                    {
-                        label: 'Closing Order • Paket',
-                        data: props.chartData.orders,
-                        backgroundColor: 'rgba(139, 92, 246, 0.82)',
-                        borderColor: '#7c3aed',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 28,
-                        yAxisID: 'yVolume',
-                        order: 1,
-                    },
-                    {
-                        label: 'ROAS',
-                        data: props.chartData.roas,
-                        type: 'line',
-                        borderColor: '#10b981',
-                        backgroundColor: '#059669',
-                        borderWidth: 2.5,
-                        pointRadius: 5,
-                        pointHoverRadius: 7,
-                        yAxisID: 'yRoas',
-                        order: 0,
-                    },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: baseChartLayoutPadding(),
-                interaction: { mode: 'index', intersect: false },
-                plugins: {
-                    legend: chartLegendOptions('top'),
-                    tooltip: chartTooltipOptions((ctx) => {
-                        if (ctx.datasetIndex === 2) return ` ROAS: ${ctx.raw}x`;
-                        return ` ${ctx.dataset.label}: ${ctx.raw}`;
-                    }),
+                {
+                    label: 'ROAS',
+                    data: cd?.roas || [],
+                    type: 'line' as const,
+                    borderColor: '#10b981',
+                    backgroundColor: '#059669',
+                    borderWidth: 2.5,
+                    pointRadius: 5,
+                    pointHoverRadius: 7,
+                    yAxisID: 'yRoas',
+                    order: 0,
                 },
-                scales: {
-                    yVolume: countYAxisOptions('left', ''),
-                    yRoas: countYAxisOptions('right', 'x'),
-                    x: categoryXAxisOptions(),
-                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: chartLegendOptions('top'),
+                tooltip: chartTooltipOptions((ctx) => {
+                    if (ctx.datasetIndex === 2) return ` ROAS: ${ctx.raw}x`;
+                    return ` ${ctx.dataset.label}: ${ctx.raw}`;
+                }),
             },
-        });
-    }
-}
+            scales: {
+                yVolume: countYAxisOptions('left', ''),
+                yRoas: countYAxisOptions('right', 'x'),
+                x: categoryXAxisOptions(),
+            },
+        },
+    };
+});
 
 function calcRatioPercent(part: number, total: number): number {
     if (!total || total <= 0) return 0;
@@ -280,17 +278,12 @@ function handleEscapeKey(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-    initCharts();
     window.addEventListener('keydown', handleEscapeKey);
 });
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', handleEscapeKey);
 });
-
-watch(() => props.chartData, () => {
-    initCharts();
-}, { deep: true });
 </script>
 
 <template>
@@ -418,10 +411,17 @@ watch(() => props.chartData, () => {
                                 Komparasi Omset, Spend Iklan &amp; Net Profit
                             </h3>
                         </div>
-                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Termasuk Dealer</span>
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Termasuk Dealer</span>
+                            <ChartModeToggle />
+                        </div>
                     </div>
                     <div class="h-80 w-full">
-                        <canvas ref="financialChartCanvas"></canvas>
+                        <InteractiveChart
+                            type="bar"
+                            :data="financialChartConfig.data"
+                            :options="financialChartConfig.options"
+                        />
                     </div>
                 </div>
 
@@ -435,10 +435,17 @@ watch(() => props.chartData, () => {
                                 Leads Chat vs Closing Order &amp; ROAS
                             </h3>
                         </div>
-                        <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Efektivitas Konversi</span>
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Efektivitas Konversi</span>
+                            <ChartModeToggle />
+                        </div>
                     </div>
                     <div class="h-80 w-full">
-                        <canvas ref="volumeChartCanvas"></canvas>
+                        <InteractiveChart
+                            type="bar"
+                            :data="volumeChartConfig.data"
+                            :options="volumeChartConfig.options"
+                        />
                     </div>
                 </div>
             </div>
@@ -914,6 +921,8 @@ watch(() => props.chartData, () => {
         <div
             v-if="selectedAdvDetail"
             @click.self="closeAdvDetail"
+            role="dialog"
+            aria-modal="true"
             class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-3 sm:p-5"
         >
             <div class="bg-white w-full max-w-5xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
@@ -1222,6 +1231,8 @@ watch(() => props.chartData, () => {
         <div
             v-if="selectedTeamDetail"
             @click.self="closeTeamDetail"
+            role="dialog"
+            aria-modal="true"
             class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-3 sm:p-5"
         >
             <div class="bg-white w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">

@@ -114,4 +114,20 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Public Self-Registration
+    |--------------------------------------------------------------------------
+    |
+    | Controls whether visitors can register new member accounts via /register
+    | or auto-create accounts on first Google OAuth login. Recommended false
+    | for closed internal deployments.
+    |
+    */
+
+    'allow_public_registration' => filter_var(
+        env('AUTH_ALLOW_PUBLIC_REGISTRATION', true),
+        FILTER_VALIDATE_BOOL
+    ),
+
 ];

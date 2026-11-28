@@ -5,6 +5,7 @@ import { Head, useForm, Link, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import { ArrowLeft, Sparkles, ChevronDown, ChevronUp, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo, modalRoleLabel } from '@/utils/performance';
+import { INDONESIA_PROVINCES } from '@/utils/regions';
 
 const props = defineProps<{
     bundles: any[];
@@ -30,6 +31,9 @@ const form = useForm({
     customer_name: '',
     customer_phone: '',
     customer_address: '',
+    customer_province: '',
+    customer_city: '',
+    customer_subdistrict: '',
     advertiser_user_id: (lockAdvToSelf.value ? currentUserId.value : '') as string | number,
     cs_user_id: (lockCsToSelf.value ? currentUserId.value : '') as string | number,
     closing_type: 'O',
@@ -322,9 +326,26 @@ function submit() {
                         </button>
 
                         <div v-if="showOptionalFields" class="mt-3 space-y-3 bg-slate-50/70 p-3.5 rounded-xl border border-slate-200/80">
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Provinsi Customer</label>
+                                    <input type="text" list="create-province-options" v-model="form.customer_province" placeholder="Cth: Jawa Barat" class="w-full text-xs rounded-lg border-slate-300 py-2" />
+                                    <datalist id="create-province-options">
+                                        <option v-for="prov in INDONESIA_PROVINCES" :key="prov" :value="prov" />
+                                    </datalist>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Kota / Kabupaten</label>
+                                    <input type="text" v-model="form.customer_city" placeholder="Cth: Kota Bandung" class="w-full text-xs rounded-lg border-slate-300 py-2" />
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Kecamatan</label>
+                                    <input type="text" v-model="form.customer_subdistrict" placeholder="Cth: Coblong" class="w-full text-xs rounded-lg border-slate-300 py-2" />
+                                </div>
+                            </div>
                             <div>
                                 <label class="block text-xs font-semibold text-slate-700 mb-1">Alamat Lengkap Pengiriman</label>
-                                <textarea v-model="form.customer_address" rows="2" placeholder="Nama Jalan, No. Rumah, RT/RW, Kec, Kota, Prov" class="w-full text-xs rounded-lg border-slate-300 py-2"></textarea>
+                                <textarea v-model="form.customer_address" rows="2" placeholder="Nama Jalan, No. Rumah, RT/RW, Kode Pos" class="w-full text-xs rounded-lg border-slate-300 py-2"></textarea>
                             </div>
                             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                                 <div>

@@ -30,16 +30,16 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $user = $request->user();
-        $activeTeamId = $user?->currentTeamId();
+        $authCtx = $user?->resolveInertiaAuthContext();
 
         return [
             ...parent::share($request),
             'auth' => [
                 'user' => $user,
                 'has_password' => filled($user?->password),
-                'is_team_finance' => $user?->isTeamFinance($activeTeamId) ?? false,
-                'is_team_leader' => $user?->isTeamLeader($activeTeamId) ?? false,
-                'permissions' => $user ? $user->teamPermissionProfile($activeTeamId) : null,
+                'is_team_finance' => $authCtx['is_team_finance'] ?? false,
+                'is_team_leader' => $authCtx['is_team_leader'] ?? false,
+                'permissions' => $authCtx['permissions'] ?? null,
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),

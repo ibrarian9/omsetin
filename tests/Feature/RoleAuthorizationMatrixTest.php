@@ -13,6 +13,7 @@ use App\Models\User;
 use Database\Seeders\MasterDataSeeder;
 use Database\Seeders\UserAndTeamSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class RoleAuthorizationMatrixTest extends TestCase
@@ -321,6 +322,152 @@ class RoleAuthorizationMatrixTest extends TestCase
             'shipping_cost' => 15000,
             'shipping_status' => 'dalam_proses',
         ])->assertForbidden();
+    }
+
+    public function test_cod_reconciliation_defaults_to_logged_in_adv_jd_or_dealer_while_cs_shows_all(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $owner = User::where('global_role', 'owner')->firstOrFail();
+        $financeAmel = User::where('email', 'finance-aziz@gmail.com')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $jdMela = User::where('email', 'adv-mela@gmail.com')->firstOrFail();
+        $advIbra = User::where('email', 'adv-ibra@gmail.com')->firstOrFail();
+        $advNabila = User::where('email', 'adv-nabila@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $csDinda = User::where('email', 'cs-dinda@gmail.com')->firstOrFail();
+
+        $bundle = ProductBundle::where('code', '1-BOX-DVN')->firstOrFail();
+        $courier = Courier::firstOrFail();
+        $cod = PaymentMethod::where('code', 'COD')->firstOrFail();
+
+        // Create 1 unreconciled COD order each for Dealer (Aziz), JD (Mela), Adv (Ibra), Adv (Nabila)
+        $this->actingAs($owner)->post('/orders/batch-store', [
+            'orders' => [
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-11-27',
+                    'customer_name' => 'COD Aziz',
+                    'customer_phone' => '081299110001',
+                    'cs_user_id' => $csViona->id,
+                    'advertiser_user_id' => $dealerAziz->id,
+                    'closing_type' => 'O',
+                    'product_bundle_id' => $bundle->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 15000,
+                    'shipping_status' => 'dalam_proses',
+                ],
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-11-27',
+                    'customer_name' => 'COD Mela',
+                    'customer_phone' => '081299110002',
+                    'cs_user_id' => $csDinda->id,
+                    'advertiser_user_id' => $jdMela->id,
+                    'closing_type' => 'O',
+                    'product_bundle_id' => $bundle->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 15000,
+                    'shipping_status' => 'dalam_proses',
+                ],
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-11-27',
+                    'customer_name' => 'COD Ibra',
+                    'customer_phone' => '081299110003',
+                    'cs_user_id' => $advIbra->id,
+                    'advertiser_user_id' => $advIbra->id,
+                    'closing_type' => 'O',
+                    'product_bundle_id' => $bundle->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 15000,
+                    'shipping_status' => 'dalam_proses',
+                ],
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-11-27',
+                    'customer_name' => 'COD Nabila',
+                    'customer_phone' => '081299110004',
+                    'cs_user_id' => $advNabila->id,
+                    'advertiser_user_id' => $advNabila->id,
+                    'closing_type' => 'O',
+                    'product_bundle_id' => $bundle->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 15000,
+                    'shipping_status' => 'dalam_proses',
+                ],
+            ],
+        ])->assertRedirect('/orders');
+
+        // 1. Dealer (Abdul Aziz) defaults to own COD orders, and can switch to 'all'
+        $this->actingAs($dealerAziz)
+            ->get('/finance/cod-reconciliation?start_date=2026-11-27&end_date=2026-11-27')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->component('Finance/CodReconciliation')
+                ->where('filters.advertiser_id', (string) $dealerAziz->id)
+                ->where('stats.totalOrders', 1)
+                ->where('orders.data.0.advertiser_user_id', $dealerAziz->id)
+            );
+
+        $this->actingAs($dealerAziz)
+            ->get('/finance/cod-reconciliation?start_date=2026-11-27&end_date=2026-11-27&advertiser_id=all')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->where('filters.advertiser_id', 'all')
+                ->where('stats.totalOrders', 4)
+            );
+
+        // 2. JD (Mela) defaults to own COD orders
+        $this->actingAs($jdMela)
+            ->get('/finance/cod-reconciliation?start_date=2026-11-27&end_date=2026-11-27')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->where('filters.advertiser_id', (string) $jdMela->id)
+                ->where('stats.totalOrders', 1)
+                ->where('orders.data.0.advertiser_user_id', $jdMela->id)
+            );
+
+        // 3. Adv Self-CS (Ibra) defaults to own COD orders
+        $this->actingAs($advIbra)
+            ->get('/finance/cod-reconciliation?start_date=2026-11-27&end_date=2026-11-27')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->where('filters.advertiser_id', (string) $advIbra->id)
+                ->where('stats.totalOrders', 1)
+                ->where('orders.data.0.advertiser_user_id', $advIbra->id)
+            );
+
+        // 4. CS (Viona) shows ALL COD orders by default ('all')
+        $this->actingAs($csViona)
+            ->get('/finance/cod-reconciliation?start_date=2026-11-27&end_date=2026-11-27')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->where('filters.advertiser_id', 'all')
+                ->where('stats.totalOrders', 4)
+            );
+
+        // 5. Finance & Owner also default to showing ALL COD orders
+        $this->actingAs($financeAmel)
+            ->get('/finance/cod-reconciliation?start_date=2026-11-27&end_date=2026-11-27')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->where('filters.advertiser_id', 'all')
+                ->where('stats.totalOrders', 4)
+            );
+
+        $this->actingAs($owner)
+            ->get('/finance/cod-reconciliation?start_date=2026-11-27&end_date=2026-11-27')
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->where('filters.advertiser_id', 'all')
+                ->where('stats.totalOrders', 4)
+            );
     }
 }
 

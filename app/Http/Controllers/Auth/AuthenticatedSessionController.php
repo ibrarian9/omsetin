@@ -21,7 +21,7 @@ class AuthenticatedSessionController extends Controller
     {
         return Inertia::render('Auth/Login', [
             'canResetPassword' => Route::has('password.request'),
-            'canRegister' => Route::has('register'),
+            'canRegister' => Route::has('register') && (bool) config('auth.allow_public_registration', true),
             'googleEnabled' => filled(config('services.google.client_id')) && filled(config('services.google.client_secret')),
             'firebaseEnabled' => filled(config('services.firebase.project_id')),
             'status' => session('status'),

@@ -5,12 +5,23 @@ import { ref, computed, watch } from 'vue';
 import {
     Wallet, ShoppingBag, PackageCheck, Clock, AlertTriangle,
     CheckCircle2, Banknote, Megaphone, ExternalLink, X,
-    Filter, CheckSquare
+    Filter, CheckSquare, BarChart3, PieChart
 } from 'lucide-vue-next';
 import { formatDate, formatDayName, formatDateTime } from '@/utils/date';
 import { formatBox } from '@/utils/number';
+import {
+    formatFullCurrency,
+    chartLegendOptions,
+    chartTooltipOptions,
+    currencyYAxisOptions,
+    categoryXAxisOptions,
+    baseChartLayoutPadding,
+} from '@/utils/chart';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
+import ChartModeToggle from '@/Components/ChartModeToggle.vue';
+import InteractiveChart from '@/Components/InteractiveChart.vue';
+import { useEscapeKey } from '@/composables/useEscapeKey';
 
 const props = defineProps<{
     summary: {
@@ -73,6 +84,12 @@ const transferForm = useForm({
 const transferTargetLabel = ref('');
 const transferTargetAmount = ref(0);
 
+useEscapeKey(() => {
+    if (showTransferModal.value && !transferForm.processing) {
+        showTransferModal.value = false;
+    }
+});
+
 const pageOrders = computed<any[]>(() => props.orders?.data || []);
 
 const eligibleSelectableOrders = computed(() =>
@@ -107,8 +124,112 @@ watch([() => props.payoutLogs, logsPerPage], () => {
 });
 
 function formatCurrency(val: number): string {
-    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val || 0);
+    return formatFullCurrency(val);
 }
+
+const hasFinancialChartActivity = computed(() =>
+    (props.advertiserSummaries || []).some(
+        (a: any) =>
+            Number(a.gross_revenue || 0) !== 0 ||
+            Number(a.ad_spend || 0) !== 0 ||
+            Number(a.net_delivered_after_ads || 0) !== 0
+    )
+);
+
+const hasPayoutChartActivity = computed(() => {
+    const siapCair = Math.max(0, Number(props.summary?.siapCairProfit || 0));
+    const sudahTf = Math.max(0, Number(props.summary?.sudahTfProfit || 0));
+    const gross = Math.max(0, Number(props.summary?.grossProfit || 0));
+    return siapCair > 0 || sudahTf > 0 || gross > 0;
+});
+
+const advFinancialChartConfig = computed(() => {
+    const list = (props.advertiserSummaries || []).slice(0, 12);
+    return {
+        data: {
+            labels: list.map((a: any) => a.cs_code || a.name),
+            datasets: [
+                {
+                    label: 'Omset • Rp',
+                    data: list.map((a: any) => Number(a.gross_revenue || 0)),
+                    backgroundColor: 'rgba(99, 102, 241, 0.8)',
+                    borderColor: '#4f46e5',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
+                },
+                {
+                    label: 'Spend Iklan + PPN • Rp',
+                    data: list.map((a: any) => Number(a.ad_spend || 0)),
+                    backgroundColor: 'rgba(244, 63, 94, 0.82)',
+                    borderColor: '#e11d48',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
+                },
+                {
+                    label: 'Net Profit Sampai • Rp',
+                    data: list.map((a: any) => Number(a.net_delivered_after_ads || 0)),
+                    backgroundColor: 'rgba(16, 185, 129, 0.84)',
+                    borderColor: '#059669',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 28,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: chartLegendOptions('top'),
+                tooltip: chartTooltipOptions(),
+            },
+            scales: {
+                y: currencyYAxisOptions('left'),
+                x: categoryXAxisOptions(),
+            },
+        },
+    };
+});
+
+const jdPayoutChartConfig = computed(() => {
+    const siapCair = Math.max(0, Number(props.summary?.siapCairProfit || 0));
+    const sudahTf = Math.max(0, Number(props.summary?.sudahTfProfit || 0));
+    const lainnya = Math.max(0, Number(props.summary?.grossProfit || 0) - siapCair - sudahTf);
+    const total = siapCair + sudahTf + lainnya;
+
+    return {
+        data: {
+            labels: ['Siap Cair (JD)', 'Sudah Dicairkan (JD)', 'Proses / Non-JD'],
+            datasets: [
+                {
+                    data: [siapCair, sudahTf, lainnya],
+                    backgroundColor: ['#0d9488', '#10b981', '#94a3b8'],
+                    borderColor: '#ffffff',
+                    borderWidth: 3,
+                    hoverOffset: 6,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            cutout: '64%',
+            plugins: {
+                legend: chartLegendOptions('bottom'),
+                tooltip: chartTooltipOptions((ctx) => {
+                    const val = Number(ctx.raw || 0);
+                    const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
+                    return ` ${ctx.label}: ${formatCurrency(val)} (${pct}%)`;
+                }),
+            },
+        },
+    };
+});
 
 function applyFilter() {
     selectedOrderIds.value = [];
@@ -159,7 +280,7 @@ function openTransferModalForOrders(ordersList: any[]) {
     transferForm.transfer_reference = '';
     transferForm.notes = '';
     transferTargetLabel.value = transferable.length === 1
-        ? `Order #${transferable[0].order_number} (${transferable[0].advertiser?.name || 'JD'})`
+        ? `Order ${transferable[0].customer?.name || transferable[0].advertiser?.name || 'JD'} (${formatDate(transferable[0].order_date)})`
         : `${transferable.length} Order Terpilih`;
     transferTargetAmount.value = transferable.reduce((s, o) => s + Number(o.gross_profit || 0), 0);
     showTransferModal.value = true;
@@ -391,6 +512,67 @@ function payoutBadgeInfo(order: any) {
                 </div>
             </div>
 
+            <!-- 2.5 Visual Charts: Perbandingan Performa Advertiser/JD & Status Pencairan -->
+            <div v-if="advertiserSummaries.length > 0" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div class="lg:col-span-2 om-panel p-5 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                        <div class="flex items-center gap-2">
+                            <div class="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">
+                                <BarChart3 class="w-4 h-4" />
+                            </div>
+                            <div>
+                                <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                                    Omset, Spend Iklan &amp; Net Profit per JD / Advertiser
+                                </h3>
+                                <p class="text-[11px] text-slate-500">Perbandingan efisiensi iklan terhadap profit terkirim masing-masing pengiklan</p>
+                            </div>
+                        </div>
+                        <ChartModeToggle />
+                    </div>
+                    <div class="h-80 w-full">
+                        <InteractiveChart
+                            v-if="hasFinancialChartActivity"
+                            type="bar"
+                            :data="advFinancialChartConfig.data"
+                            :options="advFinancialChartConfig.options"
+                        />
+                        <div v-else class="h-full flex flex-col items-center justify-center text-center text-slate-400 text-xs px-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/40">
+                            <BarChart3 class="w-8 h-8 text-slate-300 mb-1.5" />
+                            <span>Belum ada penjualan atau spend iklan JD &amp; Advertiser pada periode ini.</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="om-panel p-5 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                        <div class="flex items-center gap-2">
+                            <div class="p-1.5 rounded-lg bg-teal-50 text-teal-600">
+                                <PieChart class="w-4 h-4" />
+                            </div>
+                            <div>
+                                <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                                    Komposisi Dana Pencairan JD
+                                </h3>
+                                <p class="text-[11px] text-slate-500">Siap cair vs sudah TF vs non-cair</p>
+                            </div>
+                        </div>
+                        <ChartModeToggle />
+                    </div>
+                    <div class="h-80 w-full">
+                        <InteractiveChart
+                            v-if="hasPayoutChartActivity"
+                            type="doughnut"
+                            :data="jdPayoutChartConfig.data"
+                            :options="jdPayoutChartConfig.options"
+                        />
+                        <div v-else class="h-full flex flex-col items-center justify-center text-center text-slate-400 text-xs px-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/40">
+                            <PieChart class="w-8 h-8 text-slate-300 mb-1.5" />
+                            <span>Belum ada akumulasi profit atau pencairan JD pada periode ini.</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- 3. Rekap Per-JD & Advertiser (Readable spacious table) -->
             <div class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-teal-600">
@@ -560,7 +742,7 @@ function payoutBadgeInfo(order: any) {
                                         class="rounded border-slate-300 text-indigo-600"
                                     />
                                 </th>
-                                <th class="px-4 py-3.5">Order, Tgl &amp; Pengiklan</th>
+                                <th class="px-4 py-3.5">Hari, Tgl &amp; Pengiklan</th>
                                 <th class="px-4 py-3.5">Pelanggan &amp; Paket</th>
                                 <th class="px-4 py-3.5 text-right">Omset &amp; Tagihan</th>
                                 <th class="px-4 py-3.5 text-right">Gross Profit</th>
@@ -586,9 +768,8 @@ function payoutBadgeInfo(order: any) {
                                 </td>
 
                                 <td class="px-4 py-3.5 align-top whitespace-nowrap">
-                                    <div class="font-bold text-slate-900">{{ order.order_number }}</div>
-                                    <div class="text-xs text-slate-500 mt-0.5">
-                                        {{ formatDate(order.order_date) }} (<span class="capitalize">{{ formatDayName(order.order_date) }}</span>)
+                                    <div class="font-bold text-slate-900">
+                                        <span class="capitalize">{{ formatDayName(order.order_date) }}</span>, {{ formatDate(order.order_date) }}
                                     </div>
                                     <div class="mt-1 flex items-center gap-1.5 text-xs">
                                         <span class="font-semibold text-slate-800">{{ order.advertiser?.name || 'Umum' }}</span>
@@ -758,8 +939,8 @@ function payoutBadgeInfo(order: any) {
                                     <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold text-xs">
                                         {{ log.orders_count }} Paket
                                     </span>
-                                    <div v-if="log.orders?.length" class="text-[11px] font-mono text-slate-400 mt-1 max-w-[220px] truncate mx-auto">
-                                        {{ log.orders.map((o: any) => o.order_number).join(', ') }}
+                                    <div v-if="log.orders?.length" class="text-[11px] text-slate-500 mt-1 max-w-[220px] truncate mx-auto">
+                                        {{ Array.from(new Set(log.orders.map((o: any) => formatDate(o.order_date)))).join(', ') }}
                                     </div>
                                 </td>
 
@@ -810,7 +991,13 @@ function payoutBadgeInfo(order: any) {
         </div>
 
         <!-- Modal: Catat Pencairan / Tandai Sudah Cair (TF) -->
-        <div v-if="showTransferModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+        <div
+            v-if="showTransferModal"
+            @click.self="!transferForm.processing && (showTransferModal = false)"
+            role="dialog"
+            aria-modal="true"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
             <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-emerald-50">
                     <h3 class="text-sm font-bold text-emerald-900">Catat Pencairan Dana JD (Tandai Cair)</h3>

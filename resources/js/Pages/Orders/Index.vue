@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
-import { ref, computed, onMounted, watch } from 'vue';
-import Chart from 'chart.js/auto';
+import { ref, computed, watch } from 'vue';
 import {
     Plus, ShoppingBag, TrendingUp, DollarSign,
     Truck, Wallet, BarChart3, PieChart, ChevronDown, ChevronRight, Calendar,
-    CheckCircle2, List, X, Lock, AlertTriangle
+    CheckCircle2, List, X, Lock, AlertTriangle,
+    Eye, MapPin, Phone, Package, Trash2, RefreshCw, ExternalLink
 } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox } from '@/utils/number';
+import { INDONESIA_PROVINCES, formatWhatsAppUrl } from '@/utils/regions';
 import {
     formatFullCurrency,
     chartLegendOptions,
@@ -22,6 +23,9 @@ import {
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import OrdersDataTable from '@/Components/OrdersDataTable.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
+import ChartModeToggle from '@/Components/ChartModeToggle.vue';
+import InteractiveChart from '@/Components/InteractiveChart.vue';
+import { useEscapeKey } from '@/composables/useEscapeKey';
 
 const props = defineProps<{
     orders: any;
@@ -81,14 +85,20 @@ const props = defineProps<{
         can_edit_orders?: boolean;
         can_delete_orders?: boolean;
         can_input_order?: boolean;
+        is_advertiser?: boolean;
+        is_junior_dealer?: boolean;
         role_summary?: string;
     };
 }>();
 
 const page = usePage();
+const currentUserId = computed<number>(() => Number((page.props as any).auth?.user?.id || 0));
 const effectivePermissions = computed(() => props.permissions || (page.props as any).auth?.permissions || {});
 const canManageOrders = computed(() => Boolean(effectivePermissions.value?.can_manage_all_data));
 const canInputOrder = computed(() => effectivePermissions.value?.can_input_order !== false);
+const isAutoSelfFilteredRole = computed(() =>
+    Boolean(effectivePermissions.value?.is_advertiser || effectivePermissions.value?.is_junior_dealer)
+);
 
 // Edit & Delete Order modals (Finance Tim, Ketua Tim, Akuntansi, Owner)
 const showEditModal = ref(false);
@@ -98,6 +108,9 @@ const editForm = useForm({
     customer_name: '',
     customer_phone: '',
     customer_address: '',
+    customer_province: '',
+    customer_city: '',
+    customer_subdistrict: '',
     cs_user_id: '' as string | number,
     advertiser_user_id: '' as string | number,
     closing_type: 'O',
@@ -124,6 +137,9 @@ function openEditModal(order: any) {
     editForm.customer_name = order.customer?.name || '';
     editForm.customer_phone = order.customer?.phone_normalized || '';
     editForm.customer_address = order.customer?.address_detail || '';
+    editForm.customer_province = order.customer?.province || '';
+    editForm.customer_city = order.customer?.city || '';
+    editForm.customer_subdistrict = order.customer?.subdistrict || '';
     editForm.cs_user_id = order.cs_user_id || '';
     editForm.advertiser_user_id = order.advertiser_user_id || '';
     editForm.closing_type = order.closing_type || 'O';
@@ -171,20 +187,118 @@ function confirmDeleteOrder() {
     });
 }
 
+// Order Detail Modal (includes full customer shipping address)
+const showDetailModal = ref(false);
+const detailOrder = ref<any>(null);
+
+function openDetailModal(order: any) {
+    detailOrder.value = order;
+    showDetailModal.value = true;
+}
+
+function editOrderFromDetail() {
+    if (!detailOrder.value || !canManageOrders.value) return;
+    const target = detailOrder.value;
+    showDetailModal.value = false;
+    openEditModal(target);
+}
+
+// Bulk Selection & Actions (Finance Tim, Ketua Tim, Akuntansi, Owner)
+const selectedOrderIds = ref<number[]>([]);
+const bulkStatus = ref<'dalam_proses' | 'terkirim' | 'proses_cair' | 'return' | 'bermasalah'>('terkirim');
+const bulkShippingNotes = ref('');
+const bulkBusy = ref(false);
+const showBulkDeleteModal = ref(false);
+
+function clearSelection() {
+    selectedOrderIds.value = [];
+}
+
+function submitBulkStatus() {
+    if (!canManageOrders.value || selectedOrderIds.value.length === 0 || bulkBusy.value) return;
+    bulkBusy.value = true;
+    router.patch(route('orders.bulk-status'), {
+        order_ids: selectedOrderIds.value,
+        shipping_status: bulkStatus.value,
+        shipping_notes: bulkShippingNotes.value || undefined,
+    }, {
+        preserveScroll: true,
+        onSuccess: () => {
+            selectedOrderIds.value = [];
+            bulkShippingNotes.value = '';
+        },
+        onFinish: () => {
+            bulkBusy.value = false;
+        },
+    });
+}
+
+function confirmBulkDelete() {
+    if (!canManageOrders.value || selectedOrderIds.value.length === 0 || bulkBusy.value) return;
+    bulkBusy.value = true;
+    router.post(route('orders.bulk-destroy'), {
+        order_ids: selectedOrderIds.value,
+    }, {
+        preserveScroll: true,
+        onSuccess: () => {
+            showBulkDeleteModal.value = false;
+            selectedOrderIds.value = [];
+        },
+        onFinish: () => {
+            bulkBusy.value = false;
+        },
+    });
+}
+
+useEscapeKey(() => {
+    if (showBulkDeleteModal.value && !bulkBusy.value) {
+        showBulkDeleteModal.value = false;
+    } else if (showDeleteModal.value && !deletingBusy.value) {
+        showDeleteModal.value = false;
+    } else if (showEditModal.value && !editForm.processing) {
+        showEditModal.value = false;
+    } else if (showDetailModal.value) {
+        showDetailModal.value = false;
+    }
+});
+
 const currentTab = ref<'daily' | 'all'>(props.activeTab === 'daily' ? 'daily' : 'all');
 const search = ref(props.filters.search || '');
 const status = ref(props.filters.status || '');
 const payoutStatus = ref(props.filters.payout_status || '');
 const csId = ref(props.filters.cs_id || '');
-const advertiserId = ref(props.filters.advertiser_id || '');
+const advertiserId = ref(props.filters?.advertiser_id ? String(props.filters.advertiser_id) : 'all');
 const startDate = ref(props.filters.start_date || '');
 const endDate = ref(props.filters.end_date || '');
 const perPage = ref<number>(Number(props.filters.per_page || props.daysPagination?.per_page || 20));
+const sortBy = ref<string>(props.filters?.sort_by || 'order_date');
+const sortDir = ref<'asc' | 'desc'>(props.filters?.sort_dir === 'asc' ? 'asc' : 'desc');
 
 watch(() => props.activeTab, (val) => {
     if (val === 'daily' || val === 'all') {
         currentTab.value = val;
     }
+});
+
+watch(currentTab, () => {
+    selectedOrderIds.value = [];
+});
+
+watch(() => props.filters, (f) => {
+    search.value = f?.search || '';
+    status.value = f?.status || '';
+    payoutStatus.value = f?.payout_status || '';
+    csId.value = f?.cs_id || '';
+    advertiserId.value = f?.advertiser_id ? String(f.advertiser_id) : 'all';
+    startDate.value = f?.start_date || '';
+    endDate.value = f?.end_date || '';
+    perPage.value = Number(f?.per_page || props.daysPagination?.per_page || 20);
+    sortBy.value = f?.sort_by || 'order_date';
+    sortDir.value = f?.sort_dir === 'asc' ? 'asc' : 'desc';
+}, { deep: true });
+
+watch(() => [props.orders?.data, props.dailyGroups], () => {
+    selectedOrderIds.value = [];
 });
 
 // Expand More state per hari (default tidak expand; auto-open bila pencarian aktif)
@@ -216,133 +330,126 @@ function toggleAllDays() {
     expandedDates.value = next;
 }
 
-const trendChartCanvas = ref<HTMLCanvasElement | null>(null);
-const statusChartCanvas = ref<HTMLCanvasElement | null>(null);
-let trendChart: Chart | null = null;
-let statusChart: Chart | null = null;
-
 function formatCurrency(val: number): string {
     return formatFullCurrency(val);
 }
 
-function initCharts() {
-    if (!props.chartData) return;
-
-    if (trendChart) trendChart.destroy();
-    if (statusChart) statusChart.destroy();
-
-    if (trendChartCanvas.value && props.chartData.dates?.length) {
-        trendChart = new Chart(trendChartCanvas.value, {
-            type: 'bar',
-            data: {
-                labels: props.chartData.dates,
-                datasets: [
-                    {
-                        label: 'Omset Closing • Rp',
-                        data: props.chartData.dailyRevenue,
-                        backgroundColor: 'rgba(99, 102, 241, 0.72)',
-                        borderColor: '#4f46e5',
-                        borderWidth: 1.5,
-                        borderRadius: 6,
-                        maxBarThickness: 32,
-                        yAxisID: 'yRevenue',
-                        order: 2,
-                    },
-                    {
-                        label: 'Gross Profit • Rp',
-                        data: props.chartData.dailyProfit,
-                        type: 'line',
-                        borderColor: '#10b981',
-                        backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                        borderWidth: 2.5,
-                        pointRadius: 3.5,
-                        pointHoverRadius: 6,
-                        pointBackgroundColor: '#059669',
-                        fill: true,
-                        tension: 0.28,
-                        yAxisID: 'yRevenue',
-                        order: 1,
-                    },
-                    {
-                        label: 'Jumlah Paket',
-                        data: props.chartData.dailyOrdersCount,
-                        type: 'line',
-                        borderColor: '#0284c7',
-                        backgroundColor: '#0284c7',
-                        borderWidth: 2,
-                        pointRadius: 4,
-                        pointHoverRadius: 6,
-                        yAxisID: 'yOrders',
-                        order: 0,
-                    },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: baseChartLayoutPadding(),
-                interaction: { mode: 'index', intersect: false },
-                plugins: {
-                    legend: chartLegendOptions('top'),
-                    tooltip: chartTooltipOptions((ctx) => {
-                        if (ctx.datasetIndex === 2) {
-                            return ` ${ctx.dataset.label}: ${ctx.raw} paket`;
-                        }
-                        return ` ${ctx.dataset.label}: ${formatCurrency(Number(ctx.raw))}`;
-                    }),
+const trendChartConfig = computed(() => {
+    const cd = props.chartData;
+    return {
+        data: {
+            labels: cd?.dates || [],
+            datasets: [
+                {
+                    label: 'Omset Closing • Rp',
+                    data: cd?.dailyRevenue || [],
+                    backgroundColor: 'rgba(99, 102, 241, 0.72)',
+                    borderColor: '#4f46e5',
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: 32,
+                    yAxisID: 'yRevenue',
+                    order: 2,
                 },
-                scales: {
-                    yRevenue: currencyYAxisOptions('left'),
-                    yOrders: countYAxisOptions('right', ' pkt'),
-                    x: categoryXAxisOptions(),
+                {
+                    label: 'Gross Profit • Rp',
+                    data: cd?.dailyProfit || [],
+                    type: 'line' as const,
+                    borderColor: '#10b981',
+                    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                    borderWidth: 2.5,
+                    pointRadius: 3.5,
+                    pointHoverRadius: 6,
+                    pointBackgroundColor: '#059669',
+                    fill: true,
+                    tension: 0.28,
+                    yAxisID: 'yRevenue',
+                    order: 1,
                 },
-            },
-        });
-    }
-
-    if (statusChartCanvas.value && props.chartData.statusBreakdown?.data?.length) {
-        const statusTotal = (props.chartData.statusBreakdown.data || []).reduce((acc, n) => acc + Number(n || 0), 0);
-
-        statusChart = new Chart(statusChartCanvas.value, {
-            type: 'doughnut',
-            data: {
-                labels: props.chartData.statusBreakdown.labels,
-                datasets: [
-                    {
-                        data: props.chartData.statusBreakdown.data,
-                        backgroundColor: ['#10b981', '#f59e0b', '#0ea5e9', '#f43f5e', '#f97316'],
-                        borderWidth: 3,
-                        borderColor: '#ffffff',
-                        hoverOffset: 6,
-                    },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                cutout: '64%',
-                plugins: {
-                    legend: chartLegendOptions('bottom'),
-                    tooltip: chartTooltipOptions((ctx) => {
-                        const val = Number(ctx.raw || 0);
-                        const pct = statusTotal > 0 ? ((val / statusTotal) * 100).toFixed(1) : '0.0';
-                        return ` ${ctx.label}: ${val} paket (${pct}%)`;
-                    }),
+                {
+                    label: 'Jumlah Paket',
+                    data: cd?.dailyOrdersCount || [],
+                    type: 'line' as const,
+                    borderColor: '#0284c7',
+                    backgroundColor: '#0284c7',
+                    borderWidth: 2,
+                    pointRadius: 4,
+                    pointHoverRadius: 6,
+                    yAxisID: 'yOrders',
+                    order: 0,
                 },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: chartLegendOptions('top'),
+                tooltip: chartTooltipOptions((ctx) => {
+                    if (ctx.datasetIndex === 2) {
+                        return ` ${ctx.dataset.label}: ${ctx.raw} paket`;
+                    }
+                    return ` ${ctx.dataset.label}: ${formatCurrency(Number(ctx.raw))}`;
+                }),
             },
-        });
-    }
-}
-
-onMounted(() => {
-    initCharts();
+            scales: {
+                yRevenue: currencyYAxisOptions('left'),
+                yOrders: countYAxisOptions('right', ' pkt'),
+                x: categoryXAxisOptions(),
+            },
+        },
+    };
 });
 
-watch(() => props.chartData, () => {
-    initCharts();
-}, { deep: true });
+const statusChartConfig = computed(() => {
+    const sb = props.chartData?.statusBreakdown;
+    const rawData = sb?.data || [];
+    const statusTotal = rawData.reduce((acc, n) => acc + Number(n || 0), 0);
+
+    return {
+        data: {
+            labels: sb?.labels || [],
+            datasets: [
+                {
+                    data: rawData,
+                    backgroundColor: ['#10b981', '#f59e0b', '#0ea5e9', '#f43f5e', '#f97316'],
+                    borderWidth: 3,
+                    borderColor: '#ffffff',
+                    hoverOffset: 6,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: baseChartLayoutPadding(),
+            cutout: '64%',
+            plugins: {
+                legend: chartLegendOptions('bottom'),
+                tooltip: chartTooltipOptions((ctx) => {
+                    const val = Number(ctx.raw || 0);
+                    const pct = statusTotal > 0 ? ((val / statusTotal) * 100).toFixed(1) : '0.0';
+                    return ` ${ctx.label}: ${val} paket (${pct}%)`;
+                }),
+            },
+        },
+    };
+});
+
+function handleSort(column: string) {
+    if (sortBy.value === column) {
+        sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc';
+    } else {
+        sortBy.value = column;
+        sortDir.value = column === 'customer_name' || column === 'shipping_status' ? 'asc' : 'desc';
+    }
+    applyFilter();
+}
 
 function applyFilter() {
+    selectedOrderIds.value = [];
     router.get(route('orders.index'), {
         tab: currentTab.value,
         per_page: perPage.value,
@@ -350,13 +457,26 @@ function applyFilter() {
         status: status.value || undefined,
         payout_status: payoutStatus.value || undefined,
         cs_id: csId.value || undefined,
-        advertiser_id: advertiserId.value || undefined,
+        advertiser_id: advertiserId.value || 'all',
         start_date: startDate.value || undefined,
         end_date: endDate.value || undefined,
+        sort_by: sortBy.value,
+        sort_dir: sortDir.value,
     }, {
         preserveState: true,
         preserveScroll: true,
     });
+}
+
+function showAllAdvertisers() {
+    advertiserId.value = 'all';
+    applyFilter();
+}
+
+function showMyOrdersOnly() {
+    if (!currentUserId.value) return;
+    advertiserId.value = String(currentUserId.value);
+    applyFilter();
 }
 
 function handlePerPageChange(nextPerPage: number) {
@@ -412,7 +532,7 @@ function handlePerPageChange(nextPerPage: number) {
                     <input
                         type="text"
                         v-model="search"
-                        placeholder="Cari No Order, Resi, Nama, No HP..."
+                        placeholder="Cari Resi, Nama Pelanggan, No HP..."
                         @keyup.enter="applyFilter"
                         class="w-full text-xs rounded-lg border-slate-300 py-2 px-3"
                     />
@@ -442,8 +562,8 @@ function handlePerPageChange(nextPerPage: number) {
 
                 <div>
                     <select v-model="advertiserId" @change="applyFilter" class="text-xs rounded-lg border-slate-300 py-2 px-3">
-                        <option value="">Semua Pengiklan</option>
-                        <option v-for="adv in (advertiserList || [])" :key="adv.id" :value="adv.id">
+                        <option value="all">Semua Pengiklan</option>
+                        <option v-for="adv in (advertiserList || [])" :key="adv.id" :value="String(adv.id)">
                             {{ adv.name }}
                         </option>
                     </select>
@@ -472,6 +592,35 @@ function handlePerPageChange(nextPerPage: number) {
                     class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer"
                 >
                     Filter
+                </button>
+            </div>
+
+            <!-- Auto-Filter Notice for JD / Advertiser -->
+            <div
+                v-if="isAutoSelfFilteredRole"
+                class="rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs text-indigo-900 flex flex-wrap items-center justify-between gap-2"
+            >
+                <span v-if="advertiserId === String(currentUserId)">
+                    <strong>Filter Otomatis Akun Anda:</strong> Daftar order disaring otomatis ke orderan iklan milik Anda sendiri.
+                </span>
+                <span v-else>
+                    Menampilkan order dari semua pengiklan tim. Anda dapat kembali menyaring ke order akun Anda kapan saja.
+                </span>
+                <button
+                    v-if="advertiserId === String(currentUserId)"
+                    type="button"
+                    @click="showAllAdvertisers"
+                    class="px-3 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-700 font-bold hover:bg-indigo-100 transition cursor-pointer"
+                >
+                    Tampilkan Semua Pengiklan
+                </button>
+                <button
+                    v-else
+                    type="button"
+                    @click="showMyOrdersOnly"
+                    class="px-3 py-1 rounded-lg bg-indigo-600 text-white font-bold hover:bg-indigo-700 transition cursor-pointer"
+                >
+                    Filter ke Akun Saya
                 </button>
             </div>
 
@@ -581,10 +730,16 @@ function handlePerPageChange(nextPerPage: number) {
                                 <p class="text-[11px] text-slate-400">Ringkasan perolehan omset, laba kotor, dan jumlah paket per hari</p>
                             </div>
                         </div>
+                        <ChartModeToggle />
                     </div>
                     <div class="h-80 relative">
-                        <canvas ref="trendChartCanvas" v-show="chartData.dates && chartData.dates.length"></canvas>
-                        <div v-if="!chartData.dates || !chartData.dates.length" class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
+                        <InteractiveChart
+                            v-if="chartData.dates && chartData.dates.length"
+                            type="bar"
+                            :data="trendChartConfig.data"
+                            :options="trendChartConfig.options"
+                        />
+                        <div v-else class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
                             <BarChart3 class="w-8 h-8 text-slate-300 mb-1" />
                             <span>Belum ada data grafik untuk filter ini.</span>
                         </div>
@@ -604,10 +759,16 @@ function handlePerPageChange(nextPerPage: number) {
                                 <p class="text-[11px] text-slate-400">Persentase paket berdasarkan status</p>
                             </div>
                         </div>
+                        <ChartModeToggle />
                     </div>
                     <div class="h-80 flex items-center justify-center relative">
-                        <canvas ref="statusChartCanvas" v-show="chartData.statusBreakdown?.data?.length"></canvas>
-                        <div v-if="!chartData.statusBreakdown?.data?.length" class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
+                        <InteractiveChart
+                            v-if="chartData.statusBreakdown?.data?.length"
+                            type="doughnut"
+                            :data="statusChartConfig.data"
+                            :options="statusChartConfig.options"
+                        />
+                        <div v-else class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
                             <PieChart class="w-8 h-8 text-slate-300 mb-1" />
                             <span>Tidak ada data status.</span>
                         </div>
@@ -656,8 +817,64 @@ function handlePerPageChange(nextPerPage: number) {
                 </div>
 
                 <div class="px-2 text-[11px] text-slate-500">
-                    <span v-if="currentTab === 'daily'">Mode: <strong>Rekap Harian</strong> &bull; maks. {{ perPage }} hari/halaman</span>
-                    <span v-else>Mode: <strong>Semua Daftar Order</strong> &bull; maks. {{ perPage }} order/halaman</span>
+                    Klik baris tabel mana saja untuk detail &amp; alamat lengkap
+                </div>
+            </div>
+
+            <!-- Bulk Action Toolbar (Finance Tim, Ketua Tim, Akuntansi, Owner) -->
+            <div
+                v-if="canManageOrders && selectedOrderIds.length > 0"
+                class="bg-slate-900 text-white rounded-xl px-4 py-3 shadow-lg flex flex-wrap items-center justify-between gap-3"
+            >
+                <div class="flex items-center gap-2.5 text-xs">
+                    <span class="px-2.5 py-1 rounded-lg bg-indigo-500 font-extrabold text-white">
+                        {{ selectedOrderIds.length }} Dipilih
+                    </span>
+                    <span class="text-slate-300 hidden sm:inline">Aksi massal untuk order terpilih:</span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <select
+                        v-model="bulkStatus"
+                        class="text-xs rounded-lg bg-slate-800 border-slate-700 text-white py-1.5 px-3"
+                    >
+                        <option value="dalam_proses">Dalam Proses</option>
+                        <option value="terkirim">Terkirim</option>
+                        <option value="proses_cair">Proses Cair</option>
+                        <option value="return">Return</option>
+                        <option value="bermasalah">Bermasalah</option>
+                    </select>
+                    <input
+                        type="text"
+                        v-model="bulkShippingNotes"
+                        placeholder="Catatan status (opsional)"
+                        class="text-xs rounded-lg bg-slate-800 border-slate-700 text-white placeholder-slate-400 py-1.5 px-3 w-44 sm:w-52"
+                    />
+                    <button
+                        type="button"
+                        @click="submitBulkStatus"
+                        :disabled="bulkBusy"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                    >
+                        <RefreshCw class="w-3.5 h-3.5 shrink-0" />
+                        <span>Ubah Status Terpilih</span>
+                    </button>
+                    <button
+                        type="button"
+                        @click="showBulkDeleteModal = true"
+                        :disabled="bulkBusy"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                    >
+                        <Trash2 class="w-3.5 h-3.5 shrink-0" />
+                        <span>Hapus Terpilih</span>
+                    </button>
+                    <button
+                        type="button"
+                        @click="clearSelection"
+                        class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+                    >
+                        Batal
+                    </button>
                 </div>
             </div>
 
@@ -774,6 +991,9 @@ function handlePerPageChange(nextPerPage: number) {
                                             :payment-methods="paymentMethods"
                                             :show-date="false"
                                             :can-manage="canManageOrders"
+                                            :client-sort="true"
+                                            v-model:selected-ids="selectedOrderIds"
+                                            @detail="openDetailModal"
                                             @edit="openEditModal"
                                             @delete="openDeleteModal"
                                         />
@@ -813,13 +1033,10 @@ function handlePerPageChange(nextPerPage: number) {
                                 Seluruh Daftar Order (Urut Terbaru)
                             </h3>
                             <p class="text-[11px] text-slate-500 mt-0.5">
-                                Menampilkan seluruh order secara langsung dengan limit {{ perPage }} data per halaman (opsi 20 / 50 / 100)
+                                Klik baris mana saja untuk melihat detail &amp; alamat lengkap, atau klik judul kolom untuk mengurutkan
                             </p>
                         </div>
                     </div>
-                    <span class="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-3 py-1 rounded-full self-start sm:self-auto">
-                        Total: {{ orders?.total || 0 }} Order
-                    </span>
                 </div>
 
                 <div class="p-4 bg-slate-200/35">
@@ -828,7 +1045,12 @@ function handlePerPageChange(nextPerPage: number) {
                         :payment-methods="paymentMethods"
                         :show-date="true"
                         :can-manage="canManageOrders"
+                        :sort-by="sortBy"
+                        :sort-dir="sortDir"
+                        v-model:selected-ids="selectedOrderIds"
                         empty-text="Tidak ada order ditemukan pada filter ini."
+                        @sort="handleSort"
+                        @detail="openDetailModal"
                         @edit="openEditModal"
                         @delete="openDeleteModal"
                     />
@@ -848,11 +1070,19 @@ function handlePerPageChange(nextPerPage: number) {
         </div>
 
         <!-- Edit Order Modal (Finance Tim, Ketua Tim / Dealer, Akuntansi, Owner) -->
-        <div v-if="showEditModal && editingOrder" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+        <div
+            v-if="showEditModal && editingOrder"
+            @click.self="!editForm.processing && (showEditModal = false)"
+            role="dialog"
+            aria-modal="true"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
             <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
                     <div>
-                        <h3 class="text-sm font-extrabold text-slate-900">Ubah Detail Order #{{ editingOrder.order_number }}</h3>
+                        <h3 class="text-sm font-extrabold text-slate-900">
+                            Ubah Detail Order • {{ editingOrder.customer?.name }} (<span class="capitalize">{{ formatDayName(editingOrder.order_date) }}</span>, {{ formatDate(editingOrder.order_date) }})
+                        </h3>
                         <p class="text-[11px] text-slate-500">Omset, tagihan HPP, biaya COD &amp; gross profit akan dihitung ulang otomatis.</p>
                     </div>
                     <button type="button" @click="showEditModal = false" class="p-1 text-slate-400 hover:text-slate-700 rounded-lg">
@@ -939,6 +1169,21 @@ function handlePerPageChange(nextPerPage: number) {
                                 <option value="R_DB">R-DB — Repeat Database</option>
                             </select>
                         </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Provinsi</label>
+                            <input type="text" list="edit-order-province-options" v-model="editForm.customer_province" placeholder="Cth: Jawa Barat" class="w-full text-xs rounded-xl border-slate-300 py-2" />
+                            <datalist id="edit-order-province-options">
+                                <option v-for="prov in INDONESIA_PROVINCES" :key="prov" :value="prov" />
+                            </datalist>
+                        </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Kota / Kabupaten</label>
+                            <input type="text" v-model="editForm.customer_city" placeholder="Cth: Bandung" class="w-full text-xs rounded-xl border-slate-300 py-2" />
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block font-bold text-slate-700 mb-1">Kecamatan</label>
+                            <input type="text" v-model="editForm.customer_subdistrict" placeholder="Cth: Coblong" class="w-full text-xs rounded-xl border-slate-300 py-2" />
+                        </div>
                         <div class="sm:col-span-2">
                             <label class="block font-bold text-slate-700 mb-1">Alamat Lengkap</label>
                             <textarea v-model="editForm.customer_address" rows="2" class="w-full text-xs rounded-xl border-slate-300 py-2"></textarea>
@@ -962,14 +1207,22 @@ function handlePerPageChange(nextPerPage: number) {
         </div>
 
         <!-- Delete Order Confirmation Modal -->
-        <div v-if="showDeleteModal && deletingOrder" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+        <div
+            v-if="showDeleteModal && deletingOrder"
+            @click.self="!deletingBusy && (showDeleteModal = false)"
+            role="dialog"
+            aria-modal="true"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
             <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
                 <div class="flex items-start gap-3">
                     <div class="p-2.5 rounded-xl bg-rose-100 text-rose-600 shrink-0">
                         <AlertTriangle class="w-5 h-5" />
                     </div>
                     <div>
-                        <h3 class="text-sm font-extrabold text-slate-900">Hapus Order #{{ deletingOrder.order_number }}?</h3>
+                        <h3 class="text-sm font-extrabold text-slate-900">
+                            Hapus Order {{ deletingOrder.customer?.name }} (<span class="capitalize">{{ formatDayName(deletingOrder.order_date) }}</span>, {{ formatDate(deletingOrder.order_date) }})?
+                        </h3>
                         <p class="text-xs text-slate-600 mt-1 leading-relaxed">
                             Data order atas nama <strong>{{ deletingOrder.customer?.name }}</strong> senilai <strong>{{ formatCurrency(deletingOrder.gross_revenue) }}</strong> akan dihapus dari laporan harian &amp; tercatat di Log Aktivitas.
                         </p>
@@ -986,6 +1239,247 @@ function handlePerPageChange(nextPerPage: number) {
                         class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
                     >
                         {{ deletingBusy ? 'Menghapus...' : 'Ya, Hapus Order' }}
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bulk Delete Confirmation Modal -->
+        <div
+            v-if="showBulkDeleteModal && canManageOrders"
+            @click.self="!bulkBusy && (showBulkDeleteModal = false)"
+            role="dialog"
+            aria-modal="true"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
+                <div class="flex items-start gap-3">
+                    <div class="p-2.5 rounded-xl bg-rose-100 text-rose-600 shrink-0">
+                        <AlertTriangle class="w-5 h-5" />
+                    </div>
+                    <div>
+                        <h3 class="text-sm font-extrabold text-slate-900">Hapus {{ selectedOrderIds.length }} Order Terpilih?</h3>
+                        <p class="text-xs text-slate-600 mt-1 leading-relaxed">
+                            Seluruh <strong>{{ selectedOrderIds.length }} order</strong> yang Anda pilih akan dihapus dari daftar &amp; rekap harian, pengajuan JD yang masih terbuka akan disesuaikan otomatis, dan aksi tercatat di Log Aktivitas.
+                        </p>
+                    </div>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="showBulkDeleteModal = false" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600">
+                        Batal
+                    </button>
+                    <button
+                        type="button"
+                        @click="confirmBulkDelete"
+                        :disabled="bulkBusy"
+                        class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                    >
+                        {{ bulkBusy ? 'Menghapus...' : `Ya, Hapus ${selectedOrderIds.length} Order` }}
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Detail Order Modal (Full Shipping Address, Items & Financials) -->
+        <div
+            v-if="showDetailModal && detailOrder"
+            @click.self="showDetailModal = false"
+            role="dialog"
+            aria-modal="true"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
+        >
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden my-6">
+                <div class="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5">
+                        <div class="p-2 rounded-xl bg-indigo-100 text-indigo-700 shrink-0">
+                            <Eye class="w-4 h-4" />
+                        </div>
+                        <div>
+                            <h3 class="text-sm font-extrabold text-slate-900">Detail Order • {{ detailOrder.customer?.name }}</h3>
+                            <p class="text-[11px] text-slate-500 mt-0.5">
+                                {{ formatDate(detailOrder.order_date) }} (<span class="capitalize">{{ formatDayName(detailOrder.order_date) }}</span>) &bull; Status: <strong class="uppercase">{{ detailOrder.shipping_status }}</strong>
+                            </p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <Link
+                            :href="route('orders.show', detailOrder.id)"
+                            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 transition"
+                        >
+                            <span>Halaman Penuh</span>
+                            <ExternalLink class="w-3 h-3" />
+                        </Link>
+                        <button type="button" @click="showDetailModal = false" class="p-1 text-slate-400 hover:text-slate-700 cursor-pointer">
+                            <X class="w-4 h-4" />
+                        </button>
+                    </div>
+                </div>
+
+                <div class="p-5 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
+                    <!-- Pelanggan & Alamat Lengkap -->
+                    <div class="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-1.5 font-extrabold text-sky-900">
+                                <MapPin class="w-4 h-4 text-sky-600 shrink-0" />
+                                <span>Data Pelanggan &amp; Alamat Lengkap Pengiriman</span>
+                            </div>
+                            <a
+                                v-if="formatWhatsAppUrl(detailOrder.customer?.phone_normalized)"
+                                :href="formatWhatsAppUrl(detailOrder.customer?.phone_normalized) || '#'"
+                                target="_blank"
+                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition"
+                            >
+                                <Phone class="w-3 h-3" />
+                                <span>Chat WA ({{ detailOrder.customer?.phone_normalized }})</span>
+                            </a>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                            <div>
+                                <div class="text-[11px] text-slate-500">Nama Pelanggan</div>
+                                <div class="font-bold text-slate-900">{{ detailOrder.customer?.name || '-' }}</div>
+                            </div>
+                            <div>
+                                <div class="text-[11px] text-slate-500">No. HP / WhatsApp</div>
+                                <div class="font-mono font-semibold text-slate-800">{{ detailOrder.customer?.phone_normalized || '-' }}</div>
+                            </div>
+                        </div>
+
+                        <div class="pt-1 border-t border-sky-200/70">
+                            <div class="text-[11px] text-slate-500">Alamat Lengkap</div>
+                            <div class="font-medium text-slate-900 mt-0.5 leading-relaxed">
+                                {{ detailOrder.customer?.address_detail || 'Belum ada detail jalan/rumah.' }}
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                            <div>
+                                <div class="text-[10px] uppercase text-slate-500">Kecamatan</div>
+                                <div class="font-semibold text-slate-800">{{ detailOrder.customer?.subdistrict || '-' }}</div>
+                            </div>
+                            <div>
+                                <div class="text-[10px] uppercase text-slate-500">Kota / Kab</div>
+                                <div class="font-semibold text-slate-800">{{ detailOrder.customer?.city || '-' }}</div>
+                            </div>
+                            <div>
+                                <div class="text-[10px] uppercase text-slate-500">Provinsi</div>
+                                <div class="font-semibold text-slate-800">{{ detailOrder.customer?.province || '-' }}</div>
+                            </div>
+                            <div>
+                                <div class="text-[10px] uppercase text-slate-500">Kode Pos</div>
+                                <div class="font-mono font-semibold text-slate-800">{{ detailOrder.customer?.postal_code || '-' }}</div>
+                            </div>
+                        </div>
+
+                        <div v-if="detailOrder.shipping_notes" class="pt-1.5 border-t border-sky-200/70">
+                            <div class="text-[11px] text-slate-500">Catatan Pengiriman</div>
+                            <div class="text-slate-700 italic">{{ detailOrder.shipping_notes }}</div>
+                        </div>
+                    </div>
+
+                    <!-- Paket, Tim & Ekspedisi -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="rounded-xl border border-slate-200 p-3.5 space-y-2">
+                            <div class="flex items-center gap-1.5 font-bold text-slate-900">
+                                <Package class="w-4 h-4 text-indigo-600 shrink-0" />
+                                <span>Produk &amp; Ekspedisi</span>
+                            </div>
+                            <div v-if="detailOrder.items && detailOrder.items.length > 0" class="space-y-1">
+                                <div v-for="item in detailOrder.items" :key="item.id" class="flex justify-between gap-2 text-slate-700">
+                                    <span>{{ item.bundle?.name || 'Paket Order' }} ({{ formatBox(item.quantity_box) }} Box)</span>
+                                    <span class="font-mono font-semibold">{{ formatCurrency(item.subtotal_revenue) }}</span>
+                                </div>
+                            </div>
+                            <div v-else class="text-slate-600">Total Qty: <strong>{{ formatBox(detailOrder.total_box) }} Box</strong></div>
+
+                            <div class="pt-2 border-t border-slate-100 space-y-1 text-[11px]">
+                                <div class="flex justify-between">
+                                    <span class="text-slate-500">Ekspedisi &amp; Bayar:</span>
+                                    <span class="font-bold uppercase">{{ detailOrder.courier?.code }} • {{ detailOrder.payment_method?.code }}</span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-500">Nomor Resi:</span>
+                                    <a
+                                        v-if="detailOrder.tracking_number"
+                                        :href="detailOrder.tracking_url"
+                                        target="_blank"
+                                        class="font-mono font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1"
+                                    >
+                                        <span>{{ detailOrder.tracking_number }}</span>
+                                        <ExternalLink class="w-3 h-3" />
+                                    </a>
+                                    <span v-else class="text-slate-400 italic">Belum ada resi</span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-500">CS &amp; Pengiklan:</span>
+                                    <span class="font-semibold text-slate-800">
+                                        {{ detailOrder.cs?.name || '-' }}
+                                        <template v-if="detailOrder.advertiser">
+                                            / {{ detailOrder.advertiser_is_jd ? 'JD' : 'Adv' }}: {{ detailOrder.advertiser.name }}
+                                        </template>
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="rounded-xl border border-slate-200 p-3.5 space-y-1.5">
+                            <div class="font-bold text-slate-900 mb-1">Rincian Keuangan</div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Omset Bruto:</span>
+                                <span class="font-mono font-bold text-slate-900">{{ formatCurrency(detailOrder.gross_revenue) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Tagihan Dealer (COGS):</span>
+                                <span class="font-mono text-slate-700">{{ formatCurrency(detailOrder.cogs_total) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Ongkos Kirim:</span>
+                                <span class="font-mono text-slate-700">{{ formatCurrency(detailOrder.shipping_cost) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Fee Pembayaran (COD 3,33%):</span>
+                                <span class="font-mono text-amber-700">{{ formatCurrency(detailOrder.payment_fee_amount) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Biaya Promo / Lain:</span>
+                                <span class="font-mono text-slate-700">{{ formatCurrency(detailOrder.promo_other_cost) }}</span>
+                            </div>
+                            <div class="pt-2 border-t border-slate-100 flex justify-between font-extrabold text-sm">
+                                <span class="text-slate-900">Gross Profit:</span>
+                                <span class="font-mono" :class="detailOrder.gross_profit >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                                    {{ formatCurrency(detailOrder.gross_profit) }}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Checklist CRM -->
+                    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-bold text-slate-700 mr-1">Checklist CRM:</span>
+                            <span class="px-2 py-0.5 rounded font-bold" :class="detailOrder.checklist?.crm_order_at ? 'bg-blue-600 text-white' : 'bg-white text-slate-400 border border-slate-200'">O</span>
+                            <span class="px-2 py-0.5 rounded font-bold" :class="detailOrder.checklist?.crm_repeat_at ? 'bg-emerald-600 text-white' : 'bg-white text-slate-400 border border-slate-200'">R</span>
+                            <span class="px-2 py-0.5 rounded font-bold" :class="detailOrder.checklist?.crm_fu_at ? 'bg-amber-500 text-white' : 'bg-white text-slate-400 border border-slate-200'">F</span>
+                            <span class="px-2 py-0.5 rounded font-bold" :class="detailOrder.checklist?.crm_fu_db_at ? 'bg-purple-600 text-white' : 'bg-white text-slate-400 border border-slate-200'">F-DB</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="px-5 py-3.5 border-t border-slate-100 bg-slate-50 flex justify-end gap-2">
+                    <button
+                        v-if="canManageOrders"
+                        type="button"
+                        @click="editOrderFromDetail"
+                        class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                    >
+                        Ubah Order
+                    </button>
+                    <button
+                        type="button"
+                        @click="showDetailModal = false"
+                        class="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                        Tutup
                     </button>
                 </div>
             </div>

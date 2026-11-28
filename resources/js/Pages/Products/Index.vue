@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head } from '@inertiajs/vue3';
+import { Head, Link } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
-import { Search, Package } from 'lucide-vue-next';
+import { Search, Package, BarChart3 } from 'lucide-vue-next';
 import { formatBox } from '@/utils/number';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 
@@ -54,13 +54,22 @@ function entryPrice(b: any): number {
 
     <AuthenticatedLayout>
         <template #header>
-            <div>
-                <h2 class="text-xl font-bold leading-tight text-slate-900">
-                    Master Katalog Produk &amp; Paket Bundling
-                </h2>
-                <p class="text-xs text-slate-500 mt-1">
-                    Daftar {{ bundles.length }} paket aktif dengan tarif Tagihan Junior Dealer untuk JD Modal Sendiri &amp; Entry Dealer untuk Dealer dan Advertiser Modal Tim
-                </p>
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                    <h2 class="text-xl font-bold leading-tight text-slate-900">
+                        Master Katalog Produk &amp; Paket Bundling
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-1">
+                        Daftar {{ bundles.length }} paket aktif dengan tarif Tagihan Junior Dealer untuk JD Modal Sendiri &amp; Entry Dealer untuk Dealer dan Advertiser Modal Tim
+                    </p>
+                </div>
+                <Link
+                    :href="route('analytics.products-regions')"
+                    class="self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition"
+                >
+                    <BarChart3 class="w-3.5 h-3.5" />
+                    <span>Analisa Terjual, Repeat &amp; Return</span>
+                </Link>
             </div>
         </template>
 

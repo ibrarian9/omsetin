@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { Link, router } from '@inertiajs/vue3';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { Link, router, usePage } from '@inertiajs/vue3';
 import TeamSwitcher from '@/Components/TeamSwitcher.vue';
 import {
     LayoutGrid,
@@ -27,7 +27,38 @@ import {
     ChevronDown,
     User as UserIcon,
     History,
+    MessageSquareCheck,
+    MapPinned,
+    CheckCircle2,
+    AlertCircle,
+    Info,
 } from 'lucide-vue-next';
+
+interface FlashBag {
+    success?: string | null;
+    error?: string | null;
+    status?: string | null;
+}
+
+const page = usePage();
+const isFlashDismissed = ref(false);
+
+watch(
+    () => page.props,
+    () => {
+        isFlashDismissed.value = false;
+    }
+);
+
+const activeFlash = computed<{ tone: 'error' | 'success' | 'status'; message: string } | null>(() => {
+    if (isFlashDismissed.value) return null;
+    const flash = (page.props as { flash?: FlashBag }).flash;
+    if (!flash) return null;
+    if (flash.error) return { tone: 'error', message: flash.error };
+    if (flash.success) return { tone: 'success', message: flash.success };
+    if (flash.status) return { tone: 'status', message: flash.status };
+    return null;
+});
 
 const isSidebarOpen = ref(true);
 const isMobileMenuOpen = ref(false);
@@ -46,10 +77,10 @@ function handleDocumentClick(event: MouseEvent) {
 
 function formatGlobalRole(role?: string, isTeamFinance?: boolean, roleSummary?: string): string {
     if (role === 'owner') return 'Owner';
-    if (role === 'accounting') return 'Akuntansi Pusat';
+    if (role === 'accounting') return 'Akuntansi';
     if (roleSummary) return roleSummary;
-    if (isTeamFinance) return 'Finance Tim';
-    return 'Anggota Tim';
+    if (isTeamFinance) return 'Finance';
+    return 'Anggota';
 }
 
 onMounted(() => {
@@ -112,6 +143,13 @@ const navGroups = [
                     route().current('orders.create'),
                 icon: FilePlus,
             },
+            {
+                label: 'Report Chat CS',
+                routeName: 'cs-activity.index',
+                title: 'Report Chat Harian & Closing Rate CS',
+                active: () => route().current('cs-activity.*'),
+                icon: MessageSquareCheck,
+            },
         ],
     },
     {
@@ -156,6 +194,13 @@ const navGroups = [
                 title: 'Scorecard Anggota CS & Advertiser',
                 active: () => route().current('performance.members'),
                 icon: Users,
+            },
+            {
+                label: 'Produk & Wilayah',
+                routeName: 'analytics.products-regions',
+                title: 'Analisa Produk Terlaris, Repeat, Return & Persebaran Daerah',
+                active: () => route().current('analytics.*'),
+                icon: MapPinned,
             },
             {
                 label: 'Kelola Tim',
@@ -226,12 +271,12 @@ const navGroups = [
                     @click="isMobileMenuOpen = false"
                     class="flex items-center gap-3 overflow-hidden"
                 >
-                    <div class="h-9 w-9 shrink-0 rounded-xl bg-gradient-to-tr from-indigo-500 to-violet-600 flex items-center justify-center text-white font-black text-lg shadow-md shadow-indigo-500/20">
+                    <div class="h-9 w-9 shrink-0 rounded-xl bg-indigo-600 flex items-center justify-center text-white font-black text-lg">
                         O
                     </div>
                     <div v-if="isSidebarOpen" class="flex flex-col overflow-hidden">
                         <span class="font-extrabold text-sm text-white tracking-tight leading-tight truncate">Omsetin</span>
-                        <span class="text-[10px] text-slate-400 font-medium tracking-wide">omsetin.my.id</span>
+                        <span class="text-[11px] text-slate-300 font-medium tracking-wide truncate">Operasional &amp; Keuangan</span>
                     </div>
                 </Link>
 
@@ -497,7 +542,7 @@ const navGroups = [
 
                 <div
                     v-if="isPageLoading"
-                    class="fixed inset-0 z-40 bg-slate-900/10 backdrop-blur-[1px] flex items-start justify-center pt-28 pointer-events-none"
+                    class="fixed inset-0 z-50 bg-slate-900/15 backdrop-blur-[1px] flex items-center justify-center p-4 pointer-events-none"
                 >
                     <div class="bg-white/95 border border-indigo-200/80 shadow-xl rounded-2xl px-5 py-3.5 flex items-center gap-3">
                         <Loader2 class="w-5 h-5 text-indigo-600 animate-spin shrink-0" />
@@ -509,11 +554,37 @@ const navGroups = [
                 </div>
 
                 <div
+                    v-if="activeFlash"
+                    :role="activeFlash.tone === 'error' ? 'alert' : 'status'"
+                    class="mb-4 rounded-xl border px-4 py-3 text-xs font-medium flex items-center justify-between gap-3 shadow-xs"
+                    :class="{
+                        'border-rose-200 bg-rose-50 text-rose-900': activeFlash.tone === 'error',
+                        'border-emerald-200 bg-emerald-50 text-emerald-900': activeFlash.tone === 'success',
+                        'border-indigo-200 bg-indigo-50 text-indigo-900': activeFlash.tone === 'status',
+                    }"
+                >
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <AlertCircle v-if="activeFlash.tone === 'error'" class="w-4 h-4 shrink-0 text-rose-600" aria-hidden="true" />
+                        <CheckCircle2 v-else-if="activeFlash.tone === 'success'" class="w-4 h-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                        <Info v-else class="w-4 h-4 shrink-0 text-indigo-600" aria-hidden="true" />
+                        <span class="break-words">{{ activeFlash.message }}</span>
+                    </div>
+                    <button
+                        type="button"
+                        @click="isFlashDismissed = true"
+                        aria-label="Tutup notifikasi"
+                        class="p-1 rounded-lg hover:bg-black/5 transition cursor-pointer shrink-0"
+                    >
+                        <X class="w-4 h-4" />
+                    </button>
+                </div>
+
+                <div
                     v-if="$page.props.auth.permissions && !$page.props.auth.permissions.has_active_team"
                     class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-3"
                 >
                     <span>
-                        <strong>Akun Anda belum tergabung ke tim aktif.</strong> Silakan hubungi Owner atau Dealer / Ketua Tim untuk dimasukkan ke tim sebelum menginput order atau memantau data.
+                        <strong>Akun Anda belum tergabung ke tim aktif.</strong> Silakan hubungi Owner atau Dealer untuk dimasukkan ke tim sebelum menginput order atau memantau data.
                     </span>
                 </div>
 

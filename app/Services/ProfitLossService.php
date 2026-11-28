@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Concerns\TeamScope;
 use App\Models\AdDailyMetric;
 use App\Models\DailyFinancialSnapshot;
 use App\Models\OperationalExpense;
@@ -19,36 +20,43 @@ class ProfitLossService
         $startDate = $startDate ?? Carbon::now()->startOfMonth()->toDateString();
         $endDate = $endDate ?? Carbon::now()->endOfMonth()->toDateString();
 
-        // Orders aggregation
-        $ordersQuery = Order::withoutGlobalScopes()
+        // Orders SQL aggregation (preserves SoftDeletingScope while bypassing TeamScope)
+        $ordersQuery = Order::withoutGlobalScope(TeamScope::class)
             ->whereBetween('order_date', [$startDate, $endDate]);
 
         if ($teamId) {
             $ordersQuery->where('team_id', $teamId);
         }
 
-        $allOrders = (clone $ordersQuery)->get();
-        $totalOrders = $allOrders->count();
-        $returnOrders = $allOrders->where('shipping_status', 'return')->count();
-        $deliveredOrders = $allOrders->where('shipping_status', 'terkirim')->count();
+        $orderAgg = $ordersQuery->selectRaw("
+            COUNT(*) as total_orders,
+            SUM(CASE WHEN shipping_status = 'return' THEN 1 ELSE 0 END) as return_orders,
+            SUM(CASE WHEN shipping_status = 'terkirim' THEN 1 ELSE 0 END) as delivered_orders,
+            COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN gross_revenue ELSE 0 END), 0) as gross_revenue,
+            COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN cogs_total ELSE 0 END), 0) as cogs_total,
+            COALESCE(SUM(shipping_cost), 0) as shipping_total,
+            COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN payment_fee_amount ELSE 0 END), 0) as cod_cc_fee_total,
+            COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN promo_other_cost ELSE 0 END), 0) as promo_cost_total,
+            COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN total_box ELSE 0 END), 0) as total_box,
+            COALESCE(SUM(CASE WHEN shipping_status = 'return' THEN gross_profit ELSE 0 END), 0) as return_profit_raw,
+            COALESCE(SUM(gross_profit), 0) as gross_profit,
+            COALESCE(SUM(CASE WHEN reconciliation_status = 'unreconciled' THEN pending_payout_amount ELSE 0 END), 0) as pending_payout_total
+        ")->first();
 
-        // Non-return orders for revenue and cogs
-        $successfulOrders = $allOrders->where('shipping_status', '!=', 'return');
+        $totalOrders = (int) ($orderAgg?->total_orders ?? 0);
+        $returnOrders = (int) ($orderAgg?->return_orders ?? 0);
+        $deliveredOrders = (int) ($orderAgg?->delivered_orders ?? 0);
+        $grossRevenue = round((float) ($orderAgg?->gross_revenue ?? 0), 2);
+        $cogsTotal = round((float) ($orderAgg?->cogs_total ?? 0), 2);
+        $shippingTotal = round((float) ($orderAgg?->shipping_total ?? 0), 2);
+        $codCcFeeTotal = round((float) ($orderAgg?->cod_cc_fee_total ?? 0), 2);
+        $promoCostTotal = round((float) ($orderAgg?->promo_cost_total ?? 0), 2);
+        $totalBox = round((float) ($orderAgg?->total_box ?? 0), 2);
+        $returnLossTotal = round((float) abs((float) ($orderAgg?->return_profit_raw ?? 0)), 2);
+        $grossProfit = round((float) ($orderAgg?->gross_profit ?? 0), 2);
+        $pendingPayoutTotal = (float) ($orderAgg?->pending_payout_total ?? 0);
 
-        $grossRevenue = round((float) $successfulOrders->sum('gross_revenue'), 2);
-        $cogsTotal = round((float) $successfulOrders->sum('cogs_total'), 2);
-        $shippingTotal = round((float) $allOrders->sum('shipping_cost'), 2);
-        $codCcFeeTotal = round((float) $successfulOrders->sum('payment_fee_amount'), 2);
-        $promoCostTotal = round((float) $successfulOrders->sum('promo_other_cost'), 2);
-        $totalBox = round((float) $successfulOrders->sum('total_box'), 2);
-
-        // Return losses
-        $returnLossTotal = round((float) abs($allOrders->where('shipping_status', 'return')->sum('gross_profit')), 2);
-
-        // Gross profit = sum of all orders gross_profit
-        $grossProfit = round((float) $allOrders->sum('gross_profit'), 2);
-
-        // Ad Metrics aggregation
+        // Ad Metrics SQL aggregation
         $adQuery = AdDailyMetric::withoutGlobalScopes()
             ->whereBetween('metric_date', [$startDate, $endDate]);
 
@@ -56,11 +64,17 @@ class ProfitLossService
             $adQuery->where('team_id', $teamId);
         }
 
-        $adMetrics = $adQuery->get();
-        $adSpendBeforeTax = (float) $adMetrics->sum('spend_before_tax');
-        $adTaxTotal = (float) $adMetrics->sum('tax_amount');
-        $adSpendTotal = (float) $adMetrics->sum('total_spend_with_tax');
-        $totalChats = (int) $adMetrics->sum('total_chats');
+        $adAgg = $adQuery->selectRaw('
+            COALESCE(SUM(spend_before_tax), 0) as spend_before_tax,
+            COALESCE(SUM(tax_amount), 0) as tax_amount,
+            COALESCE(SUM(total_spend_with_tax), 0) as ad_spend_total,
+            COALESCE(SUM(total_chats), 0) as total_chats
+        ')->first();
+
+        $adSpendBeforeTax = (float) ($adAgg?->spend_before_tax ?? 0);
+        $adTaxTotal = (float) ($adAgg?->tax_amount ?? 0);
+        $adSpendTotal = (float) ($adAgg?->ad_spend_total ?? 0);
+        $totalChats = (int) ($adAgg?->total_chats ?? 0);
         $cpl = $totalChats > 0 ? round($adSpendTotal / $totalChats, 2) : 0.00;
         $cpa = $totalOrders > 0 ? round($adSpendTotal / $totalOrders, 2) : 0.00;
         $roas = $adSpendTotal > 0 ? round($grossRevenue / $adSpendTotal, 2) : 0.00;
@@ -79,9 +93,6 @@ class ProfitLossService
         // Net Profits
         $netProfitAfterAds = round($grossProfit - $adSpendTotal, 2);
         $netProfitFinal = round($netProfitAfterAds - $operationalExpenses, 2);
-
-        // COD pending payouts
-        $pendingPayoutTotal = (float) $allOrders->where('reconciliation_status', 'unreconciled')->sum('pending_payout_amount');
 
         return [
             'period' => [

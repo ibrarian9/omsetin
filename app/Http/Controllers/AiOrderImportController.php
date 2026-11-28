@@ -9,7 +9,9 @@ use App\Models\ProductBundle;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\Concerns\InteractsWithNineRouter;
 use App\Services\NineRouterOrderParserService;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -25,6 +27,11 @@ class AiOrderImportController extends Controller
     {
         $user = $request->user();
         $activeTeamId = $this->resolveScopedTeamId($request);
+        if ($activeTeamId === -1) {
+            abort(403, 'Akun Anda belum terhubung ke tim aktif untuk mengakses impor order AI.');
+        }
+
+        $permissions = $user->teamPermissionProfile($activeTeamId);
 
         $bundles = ProductBundle::where('is_active', true)->orderBy('id')->get();
         $couriers = Courier::where('is_active', true)->get();
@@ -64,15 +71,41 @@ class AiOrderImportController extends Controller
         ]);
     }
 
+    /**
+     * Shared validation rules for external 9Router base URLs (with SSRF guard).
+     *
+     * @return array<int, mixed>
+     */
+    protected function baseUrlValidationRules(bool $required = false): array
+    {
+        $allowPrivate = (bool) config('services.nine_router.allow_private_urls', false);
+
+        return [
+            $required ? 'required' : 'nullable',
+            'url:http,https',
+            'max:255',
+            function (string $attribute, mixed $value, Closure $fail) use ($allowPrivate): void {
+                $error = InteractsWithNineRouter::validateExternalBaseUrl(
+                    is_string($value) ? $value : null,
+                    $allowPrivate
+                );
+
+                if ($error !== null) {
+                    $fail($error);
+                }
+            },
+        ];
+    }
+
     public function parse(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'raw_text' => 'required|string|min:5',
+            'raw_text' => 'required|string|min:5|max:250000',
             'mode' => 'nullable|in:ai,local',
             'model' => 'nullable|string|max:150',
             'team_id' => 'nullable|exists:teams,id',
             'default_cs_user_id' => 'nullable|exists:users,id',
-            'base_url' => 'nullable|url|max:255',
+            'base_url' => $this->baseUrlValidationRules(),
             'api_key' => 'nullable|string|max:500',
         ]);
 
@@ -88,13 +121,15 @@ class AiOrderImportController extends Controller
             abort(403, 'Akun Anda tidak memiliki izin menginput order di tim ini.');
         }
 
+        $canOverrideAiCredentials = (bool) ($profile['can_manage_ai_settings'] ?? false);
+
         $result = $this->parser->parseOrdersText($validated['raw_text'], [
             'mode' => $validated['mode'] ?? 'ai',
             'model' => $validated['model'] ?? null,
             'team_id' => $effectiveTeamId,
             'default_cs_user_id' => $profile['lock_cs_to_self'] ? $user->id : ($validated['default_cs_user_id'] ?? null),
-            'base_url' => $validated['base_url'] ?? null,
-            'api_key' => $validated['api_key'] ?? null,
+            'base_url' => $canOverrideAiCredentials ? ($validated['base_url'] ?? null) : null,
+            'api_key' => $canOverrideAiCredentials ? ($validated['api_key'] ?? null) : null,
         ]);
 
         // Clamp parsed drafts automatically to the user's allowed role portion for CS / Adv / JD
@@ -116,14 +151,27 @@ class AiOrderImportController extends Controller
 
     public function models(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $scopedTeamId = $this->resolveScopedTeamId($request);
+        if ($scopedTeamId === -1) {
+            abort(403, 'Akun Anda belum terhubung ke tim aktif untuk memuat model AI.');
+        }
+
+        $profile = $user->teamPermissionProfile($scopedTeamId);
+        if (!$profile['can_input_order'] && !$profile['can_manage_ai_settings']) {
+            abort(403, 'Akun Anda tidak memiliki izin mengakses konfigurasi model AI.');
+        }
+
         $validated = $request->validate([
-            'base_url' => 'nullable|url|max:255',
+            'base_url' => $this->baseUrlValidationRules(),
             'api_key' => 'nullable|string|max:500',
         ]);
 
+        $canOverrideAiCredentials = (bool) ($profile['can_manage_ai_settings'] ?? false);
+
         $result = $this->parser->fetchModels(
-            $validated['base_url'] ?? null,
-            $validated['api_key'] ?? null
+            $canOverrideAiCredentials ? ($validated['base_url'] ?? null) : null,
+            $canOverrideAiCredentials ? ($validated['api_key'] ?? null) : null
         );
 
         return response()->json($result);
@@ -137,7 +185,7 @@ class AiOrderImportController extends Controller
         }
 
         $validated = $request->validate([
-            'base_url' => 'required|url|max:255',
+            'base_url' => $this->baseUrlValidationRules(required: true),
             'default_model' => 'required|string|max:150',
             'api_key' => 'nullable|string|max:500',
             'clear_api_key' => 'nullable|boolean',

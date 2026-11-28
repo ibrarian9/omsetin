@@ -18,7 +18,16 @@ class GoogleAuthController extends Controller
 {
     public function redirect(Request $request): RedirectResponse
     {
-        $mode = $request->query('mode') === 'register' ? 'register' : 'login';
+        $allowPublicRegistration = (bool) config('auth.allow_public_registration', true);
+        $requestedMode = $request->query('mode') === 'register' ? 'register' : 'login';
+
+        if ($requestedMode === 'register' && ! $allowPublicRegistration) {
+            return redirect()->route('login')->withErrors([
+                'oauth' => 'Pendaftaran akun publik sedang dinonaktifkan. Silakan masuk dengan akun yang sudah terdaftar.',
+            ]);
+        }
+
+        $mode = $requestedMode;
         session(['google_auth_mode' => $mode]);
 
         if (! $this->isGoogleConfigured()) {
@@ -84,7 +93,8 @@ class GoogleAuthController extends Controller
             return redirect()->route('profile.edit');
         }
 
-        $fallbackRoute = $mode === 'register' ? 'register' : 'login';
+        $allowPublicRegistration = (bool) config('auth.allow_public_registration', true);
+        $fallbackRoute = ($mode === 'register' && $allowPublicRegistration) ? 'register' : 'login';
 
         if ($request->filled('error')) {
             return redirect()->route($fallbackRoute)->withErrors([
@@ -133,7 +143,8 @@ class GoogleAuthController extends Controller
             'mode' => 'nullable|in:login,register',
         ]);
 
-        $fallbackRoute = ($validated['mode'] ?? 'login') === 'register' ? 'register' : 'login';
+        $allowPublicRegistration = (bool) config('auth.allow_public_registration', true);
+        $fallbackRoute = (($validated['mode'] ?? 'login') === 'register' && $allowPublicRegistration) ? 'register' : 'login';
 
         try {
             $verified = $verifier->verifyIdToken($validated['id_token']);
@@ -259,6 +270,18 @@ class GoogleAuthController extends Controller
             ])->save();
             $wasRegistered = false;
         } else {
+            if (! config('auth.allow_public_registration', true)) {
+                app(ActivityLogger::class)->log('auth', 'register_blocked', "Percobaan pendaftaran Google ditolak karena registrasi publik nonaktif ({$googleEmail})", [
+                    'actor_email' => $googleEmail,
+                    'subject_label' => $googleEmail,
+                    'request' => $request,
+                ]);
+
+                return redirect()->route('login')->withErrors([
+                    'oauth' => 'Akun Google Anda belum terdaftar. Pendaftaran publik dinonaktifkan—silakan hubungi Owner tim.',
+                ]);
+            }
+
             $safeName = Str::limit(trim($rawName) !== '' ? trim($rawName) : Str::before($googleEmail, '@'), 120, '');
 
             $user = User::create([
