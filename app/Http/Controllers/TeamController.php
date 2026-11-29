@@ -156,6 +156,8 @@ class TeamController extends Controller
             }
         });
 
+        $user->flushRequestTeamAccessCache();
+
         $label = $isJd ? 'Junior Dealer / JD (Bisa Cairkan Profit)' : 'Advertiser Biasa (Modal Tim - Tanpa Pencairan)';
 
         app(ActivityLogger::class)->log(

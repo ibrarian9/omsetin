@@ -215,7 +215,7 @@ class TeamPerformanceService
      */
     public function getAdvertisersScorecard(?int $teamId, string $startDate, string $endDate): array
     {
-        $advQuery = TeamUser::with('user')
+        $advQuery = TeamUser::with('user:id,name,cs_code')
             ->where('is_active', true)
             ->where(function ($q) {
                 $q->where('is_advertiser', true)
@@ -226,7 +226,10 @@ class TeamPerformanceService
             $advQuery->where('team_id', $teamId);
         }
 
-        $teamAdvertisers = $advQuery->get();
+        $teamAdvertisers = $advQuery->get([
+            'id', 'team_id', 'user_id', 'team_role', 'is_advertiser',
+            'is_junior_dealer', 'is_cs', 'handling_mode',
+        ]);
 
         $metricsQuery = AdDailyMetric::withoutGlobalScopes()
             ->whereBetween('metric_date', [$startDate, $endDate]);

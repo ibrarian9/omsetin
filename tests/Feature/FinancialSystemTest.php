@@ -132,7 +132,7 @@ class FinancialSystemTest extends TestCase
         $team = Team::first() ?? Team::create(['code' => 'TEST', 'name' => 'Tim Test', 'is_active' => true]);
         $bundle = ProductBundle::first() ?? ProductBundle::create(['code' => 'BUN1', 'name' => 'Paket 1', 'selling_price' => 200000, 'cogs_price' => 100000, 'total_box' => 1, 'is_active' => true]);
         $courier = Courier::first() ?? Courier::create(['code' => 'JNT', 'name' => 'J&T Express', 'is_active' => true]);
-        $payment = PaymentMethod::first() ?? PaymentMethod::create(['code' => 'COD', 'name' => 'Cash on Delivery', 'fee_percent' => 0.03, 'tax_on_fee_percent' => 0.11, 'is_active' => true]);
+        $payment = PaymentMethod::first() ?? PaymentMethod::create(['code' => 'COD', 'name' => 'Cash on Delivery', 'fee_percent' => 0.03, 'tax_on_fee_percent' => 0.11]);
         $cs = User::where('global_role', 'member')->first() ?? $owner;
 
         // Render batch create
@@ -262,7 +262,7 @@ class FinancialSystemTest extends TestCase
             'is_active' => true,
         ]);
         $courier = Courier::first() ?? Courier::create(['code' => 'JNT', 'name' => 'J&T', 'is_active' => true]);
-        $payment = PaymentMethod::first() ?? PaymentMethod::create(['code' => 'COD', 'name' => 'COD', 'fee_percent' => 0.03, 'tax_on_fee_percent' => 0.11, 'is_active' => true]);
+        $payment = PaymentMethod::first() ?? PaymentMethod::create(['code' => 'COD', 'name' => 'COD', 'fee_percent' => 0.03, 'tax_on_fee_percent' => 0.11]);
 
         // Input budget harian 2 pengiklan berbeda pada tanggal yang sama (PPN default 1%)
         $this->actingAs($owner)->post('/ads/daily-analysis/batch', [

@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Concerns\BelongsToTeam;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -39,6 +41,16 @@ class AdDailyMetric extends Model
             'cost_per_chat' => 'decimal:2',
             'verified_by_accounting_at' => 'datetime',
         ];
+    }
+
+    #[Scope]
+    protected function forScopedTeam(Builder $query, ?int $teamId): void
+    {
+        if ($teamId === -1) {
+            $query->whereRaw('1 = 0');
+        } elseif ($teamId !== null) {
+            $query->where($this->getTable() . '.team_id', $teamId);
+        }
     }
 
     public function platform(): BelongsTo

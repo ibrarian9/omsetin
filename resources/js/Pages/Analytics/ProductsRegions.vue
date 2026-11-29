@@ -5,8 +5,9 @@ import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ViewModeToggle from '@/Components/ViewModeToggle.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
-import InteractiveChart from '@/Components/InteractiveChart.vue';
-import { Head, Link, router } from '@inertiajs/vue3';
+import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
+import { Deferred, Head, Link, router } from '@inertiajs/vue3';
+import { useClientPagination } from '@/composables/useClientPagination';
 import { formatBox } from '@/utils/number';
 import {
     formatFullCurrency,
@@ -56,7 +57,7 @@ const props = defineProps<{
         city: any[];
         subdistrict: any[];
     };
-    charts: {
+    charts?: {
         productLabels: string[];
         productNewAndFu: number[];
         productRepeat: number[];
@@ -100,6 +101,7 @@ watch(
 );
 
 function applyFilter() {
+    const teamChanged = String(teamId.value || 'all') !== String(props.filters?.team_id || 'all');
     router.get(
         route('analytics.products-regions'),
         {
@@ -110,7 +112,13 @@ function applyFilter() {
             cs_id: csId.value || undefined,
             closing_type: closingType.value || undefined,
         },
-        { preserveState: true, preserveScroll: true }
+        {
+            only: teamChanged
+                ? ['summary', 'products', 'regions', 'charts', 'advertisers', 'csList', 'filters']
+                : ['summary', 'products', 'regions', 'charts', 'filters'],
+            preserveState: true,
+            preserveScroll: true,
+        }
     );
 }
 
@@ -118,8 +126,6 @@ function applyFilter() {
 const productViewMode = ref<'table' | 'card'>('table');
 const productSearch = ref('');
 const productSort = ref<'orders_count' | 'gross_revenue' | 'closing_R' | 'return_orders' | 'gross_profit'>('orders_count');
-const productPerPage = ref(20);
-const productPage = ref(1);
 
 const filteredProducts = computed(() => {
     const q = productSearch.value.trim().toLowerCase();
@@ -129,25 +135,20 @@ const filteredProducts = computed(() => {
     return [...list].sort((a: any, b: any) => Number(b[productSort.value] || 0) - Number(a[productSort.value] || 0));
 });
 
-const paginatedProducts = computed(() => {
-    const start = (productPage.value - 1) * productPerPage.value;
-    return filteredProducts.value.slice(start, start + productPerPage.value);
-});
-const productTotalPages = computed(() => Math.max(1, Math.ceil(filteredProducts.value.length / productPerPage.value)));
-const productFrom = computed(() => (filteredProducts.value.length ? (productPage.value - 1) * productPerPage.value + 1 : 0));
-const productTo = computed(() => Math.min(productPage.value * productPerPage.value, filteredProducts.value.length));
-
-watch([productSearch, productSort, productPerPage, () => props.products], () => {
-    productPage.value = 1;
-});
+const {
+    pageSize: productPerPage,
+    currentPage: productPage,
+    totalPages: productTotalPages,
+    paginatedItems: paginatedProducts,
+    from: productFrom,
+    to: productTo,
+} = useClientPagination(() => filteredProducts.value, 20);
 
 // Region Level, Search, Sort, View & Pagination
 const regionLevel = ref<'province' | 'city' | 'subdistrict'>('province');
 const regionViewMode = ref<'table' | 'card'>('table');
 const regionSearch = ref('');
 const regionSort = ref<'orders_count' | 'closing_R' | 'return_orders' | 'gross_revenue'>('orders_count');
-const regionPerPage = ref(20);
-const regionPage = ref(1);
 
 const filteredRegions = computed(() => {
     const rawList = props.regions?.[regionLevel.value] || [];
@@ -165,17 +166,14 @@ const filteredRegions = computed(() => {
     });
 });
 
-const paginatedRegions = computed(() => {
-    const start = (regionPage.value - 1) * regionPerPage.value;
-    return filteredRegions.value.slice(start, start + regionPerPage.value);
-});
-const regionTotalPages = computed(() => Math.max(1, Math.ceil(filteredRegions.value.length / regionPerPage.value)));
-const regionFrom = computed(() => (filteredRegions.value.length ? (regionPage.value - 1) * regionPerPage.value + 1 : 0));
-const regionTo = computed(() => Math.min(regionPage.value * regionPerPage.value, filteredRegions.value.length));
-
-watch([regionLevel, regionSearch, regionSort, regionPerPage, () => props.regions], () => {
-    regionPage.value = 1;
-});
+const {
+    pageSize: regionPerPage,
+    currentPage: regionPage,
+    totalPages: regionTotalPages,
+    paginatedItems: paginatedRegions,
+    from: regionFrom,
+    to: regionTo,
+} = useClientPagination(() => filteredRegions.value, 20);
 
 const regionLevelLabel = computed(() => {
     if (regionLevel.value === 'city') return 'Kota / Kabupaten';
@@ -397,15 +395,23 @@ const provinceChartConfig = computed(() => ({
                         <ChartModeToggle />
                     </div>
                     <div class="p-4 h-72">
-                        <InteractiveChart
-                            v-if="charts.productLabels?.length"
-                            type="bar"
-                            :data="productChartConfig.data"
-                            :options="productChartConfig.options"
-                        />
-                        <div v-else class="h-full flex items-center justify-center text-xs text-slate-400">
-                            Belum ada transaksi produk pada filter ini.
-                        </div>
+                        <Deferred data="charts">
+                            <template #fallback>
+                                <div class="h-full w-full rounded-xl bg-slate-100/80 animate-pulse flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                                    <div class="w-7 h-7 rounded-full border-2 border-indigo-200 border-t-indigo-600 animate-spin" />
+                                    <span>Memuat grafik top produk...</span>
+                                </div>
+                            </template>
+                            <AsyncInteractiveChart
+                                v-if="charts?.productLabels?.length"
+                                type="bar"
+                                :data="productChartConfig.data"
+                                :options="productChartConfig.options"
+                            />
+                            <div v-else class="h-full flex items-center justify-center text-xs text-slate-400">
+                                Belum ada transaksi produk pada filter ini.
+                            </div>
+                        </Deferred>
                     </div>
                 </div>
 
@@ -420,15 +426,23 @@ const provinceChartConfig = computed(() => ({
                         <ChartModeToggle />
                     </div>
                     <div class="p-4 h-72">
-                        <InteractiveChart
-                            v-if="charts.provinceLabels?.length"
-                            type="bar"
-                            :data="provinceChartConfig.data"
-                            :options="provinceChartConfig.options"
-                        />
-                        <div v-else class="h-full flex items-center justify-center text-xs text-slate-400">
-                            Belum ada data provinsi customer pada filter ini.
-                        </div>
+                        <Deferred data="charts">
+                            <template #fallback>
+                                <div class="h-full w-full rounded-xl bg-slate-100/80 animate-pulse flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                                    <div class="w-7 h-7 rounded-full border-2 border-sky-200 border-t-sky-600 animate-spin" />
+                                    <span>Memuat grafik provinsi...</span>
+                                </div>
+                            </template>
+                            <AsyncInteractiveChart
+                                v-if="charts?.provinceLabels?.length"
+                                type="bar"
+                                :data="provinceChartConfig.data"
+                                :options="provinceChartConfig.options"
+                            />
+                            <div v-else class="h-full flex items-center justify-center text-xs text-slate-400">
+                                Belum ada data provinsi customer pada filter ini.
+                            </div>
+                        </Deferred>
                     </div>
                 </div>
             </div>

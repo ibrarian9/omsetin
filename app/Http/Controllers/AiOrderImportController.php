@@ -201,16 +201,20 @@ class AiOrderImportController extends Controller
             $newApiKey = trim($validated['api_key']);
         }
 
-        $record = AiSetting::updateOrCreate(
-            ['id' => $existing?->id ?? 1],
-            [
-                'provider' => '9router',
-                'base_url' => $normalizedBaseUrl,
-                'default_model' => trim($validated['default_model']),
-                'api_key' => $newApiKey,
-                'updated_by_user_id' => auth()->id(),
-            ]
-        );
+        $payload = [
+            'provider' => '9router',
+            'base_url' => $normalizedBaseUrl,
+            'default_model' => trim($validated['default_model']),
+            'api_key' => $newApiKey,
+            'updated_by_user_id' => auth()->id(),
+        ];
+
+        if ($existing) {
+            $existing->update($payload);
+            $record = $existing;
+        } else {
+            $record = AiSetting::create($payload);
+        }
 
         app(ActivityLogger::class)->log('ai_setting', 'ai_settings_updated', 'Memperbarui konfigurasi endpoint & model 9Router AI', [
             'subject' => $record,

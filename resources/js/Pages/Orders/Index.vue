@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
+import { Head, Link, Deferred, router, useForm, usePage } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
 import {
     Plus, ShoppingBag, TrendingUp, DollarSign,
@@ -24,8 +24,10 @@ import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import OrdersDataTable from '@/Components/OrdersDataTable.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
-import InteractiveChart from '@/Components/InteractiveChart.vue';
+import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
 import { useEscapeKey } from '@/composables/useEscapeKey';
+import { useServerTableSort } from '@/composables/useServerTableSort';
+import { useDebouncedCallback } from '@/composables/useDebounce';
 
 const props = defineProps<{
     orders: any;
@@ -271,8 +273,13 @@ const advertiserId = ref(props.filters?.advertiser_id ? String(props.filters.adv
 const startDate = ref(props.filters.start_date || '');
 const endDate = ref(props.filters.end_date || '');
 const perPage = ref<number>(Number(props.filters.per_page || props.daysPagination?.per_page || 20));
-const sortBy = ref<string>(props.filters?.sort_by || 'order_date');
-const sortDir = ref<'asc' | 'desc'>(props.filters?.sort_dir === 'asc' ? 'asc' : 'desc');
+
+const { sortBy, sortDir, handleSort, syncFromFilters } = useServerTableSort(
+    props.filters?.sort_by || 'order_date',
+    props.filters?.sort_dir === 'asc' ? 'asc' : 'desc',
+    ['customer_name', 'shipping_status'],
+    () => applyTableReload()
+);
 
 watch(() => props.activeTab, (val) => {
     if (val === 'daily' || val === 'all') {
@@ -293,8 +300,7 @@ watch(() => props.filters, (f) => {
     startDate.value = f?.start_date || '';
     endDate.value = f?.end_date || '';
     perPage.value = Number(f?.per_page || props.daysPagination?.per_page || 20);
-    sortBy.value = f?.sort_by || 'order_date';
-    sortDir.value = f?.sort_dir === 'asc' ? 'asc' : 'desc';
+    syncFromFilters(f?.sort_by, f?.sort_dir);
 }, { deep: true });
 
 watch(() => [props.orders?.data, props.dailyGroups], () => {
@@ -438,19 +444,8 @@ const statusChartConfig = computed(() => {
     };
 });
 
-function handleSort(column: string) {
-    if (sortBy.value === column) {
-        sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc';
-    } else {
-        sortBy.value = column;
-        sortDir.value = column === 'customer_name' || column === 'shipping_status' ? 'asc' : 'desc';
-    }
-    applyFilter();
-}
-
-function applyFilter() {
-    selectedOrderIds.value = [];
-    router.get(route('orders.index'), {
+function buildOrderFilterParams() {
+    return {
         tab: currentTab.value,
         per_page: perPage.value,
         search: search.value || undefined,
@@ -462,11 +457,28 @@ function applyFilter() {
         end_date: endDate.value || undefined,
         sort_by: sortBy.value,
         sort_dir: sortDir.value,
-    }, {
+    };
+}
+
+function applyFilter() {
+    selectedOrderIds.value = [];
+    router.get(route('orders.index'), buildOrderFilterParams(), {
+        only: ['orders', 'dailyGroups', 'daysPagination', 'activeTab', 'stats', 'chartData', 'filters'],
         preserveState: true,
         preserveScroll: true,
     });
 }
+
+function applyTableReload() {
+    selectedOrderIds.value = [];
+    router.get(route('orders.index'), buildOrderFilterParams(), {
+        only: ['orders', 'dailyGroups', 'daysPagination', 'filters'],
+        preserveState: true,
+        preserveScroll: true,
+    });
+}
+
+const debouncedSearchFilter = useDebouncedCallback(applyFilter, 350);
 
 function showAllAdvertisers() {
     advertiserId.value = 'all';
@@ -481,7 +493,7 @@ function showMyOrdersOnly() {
 
 function handlePerPageChange(nextPerPage: number) {
     perPage.value = nextPerPage;
-    applyFilter();
+    applyTableReload();
 }
 </script>
 
@@ -533,6 +545,7 @@ function handlePerPageChange(nextPerPage: number) {
                         type="text"
                         v-model="search"
                         placeholder="Cari Resi, Nama Pelanggan, No HP..."
+                        @input="debouncedSearchFilter"
                         @keyup.enter="applyFilter"
                         class="w-full text-xs rounded-lg border-slate-300 py-2 px-3"
                     />
@@ -715,66 +728,79 @@ function handlePerPageChange(nextPerPage: number) {
                 </div>
             </div>
 
-            <!-- 2. Interactive Charts Section (Larger height, compact IDR ticks, readable tooltips) -->
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4" v-if="chartData">
-                <div class="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-3 border-b border-slate-100 gap-2">
-                        <div class="flex items-center gap-2">
-                            <div class="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
-                                <BarChart3 class="w-4 h-4" />
-                            </div>
-                            <div>
-                                <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                                    Tren Closing Harian: Omset vs Profit vs Paket
-                                </h3>
-                                <p class="text-[11px] text-slate-400">Ringkasan perolehan omset, laba kotor, dan jumlah paket per hari</p>
-                            </div>
+            <!-- 2. Interactive Charts Section (Deferred load + Async Chart bundle) -->
+            <Deferred data="chartData">
+                <template #fallback>
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                        <div class="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm h-96 animate-pulse flex items-center justify-center text-xs text-slate-400">
+                            Memuat grafik tren closing...
                         </div>
-                        <ChartModeToggle />
-                    </div>
-                    <div class="h-80 relative">
-                        <InteractiveChart
-                            v-if="chartData.dates && chartData.dates.length"
-                            type="bar"
-                            :data="trendChartConfig.data"
-                            :options="trendChartConfig.options"
-                        />
-                        <div v-else class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
-                            <BarChart3 class="w-8 h-8 text-slate-300 mb-1" />
-                            <span>Belum ada data grafik untuk filter ini.</span>
+                        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm h-96 animate-pulse flex items-center justify-center text-xs text-slate-400">
+                            Memuat grafik proporsi status...
                         </div>
                     </div>
-                </div>
+                </template>
 
-                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-                    <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-                        <div class="flex items-center gap-2">
-                            <div class="p-2 bg-emerald-50 text-emerald-600 rounded-lg">
-                                <PieChart class="w-4 h-4" />
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4" v-if="chartData">
+                    <div class="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-3 border-b border-slate-100 gap-2">
+                            <div class="flex items-center gap-2">
+                                <div class="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
+                                    <BarChart3 class="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                                        Tren Closing Harian: Omset vs Profit vs Paket
+                                    </h3>
+                                    <p class="text-[11px] text-slate-400">Ringkasan perolehan omset, laba kotor, dan jumlah paket per hari</p>
+                                </div>
                             </div>
-                            <div>
-                                <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                                    Proporsi Status Kirim
-                                </h3>
-                                <p class="text-[11px] text-slate-400">Persentase paket berdasarkan status</p>
+                            <ChartModeToggle />
+                        </div>
+                        <div class="h-80 relative">
+                            <AsyncInteractiveChart
+                                v-if="chartData.dates && chartData.dates.length"
+                                type="bar"
+                                :data="trendChartConfig.data"
+                                :options="trendChartConfig.options"
+                            />
+                            <div v-else class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
+                                <BarChart3 class="w-8 h-8 text-slate-300 mb-1" />
+                                <span>Belum ada data grafik untuk filter ini.</span>
                             </div>
                         </div>
-                        <ChartModeToggle />
                     </div>
-                    <div class="h-80 flex items-center justify-center relative">
-                        <InteractiveChart
-                            v-if="chartData.statusBreakdown?.data?.length"
-                            type="doughnut"
-                            :data="statusChartConfig.data"
-                            :options="statusChartConfig.options"
-                        />
-                        <div v-else class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
-                            <PieChart class="w-8 h-8 text-slate-300 mb-1" />
-                            <span>Tidak ada data status.</span>
+
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                        <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                            <div class="flex items-center gap-2">
+                                <div class="p-2 bg-emerald-50 text-emerald-600 rounded-lg">
+                                    <PieChart class="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                                        Proporsi Status Kirim
+                                    </h3>
+                                    <p class="text-[11px] text-slate-400">Persentase paket berdasarkan status</p>
+                                </div>
+                            </div>
+                            <ChartModeToggle />
+                        </div>
+                        <div class="h-80 flex items-center justify-center relative">
+                            <AsyncInteractiveChart
+                                v-if="chartData.statusBreakdown?.data?.length"
+                                type="doughnut"
+                                :data="statusChartConfig.data"
+                                :options="statusChartConfig.options"
+                            />
+                            <div v-else class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
+                                <PieChart class="w-8 h-8 text-slate-300 mb-1" />
+                                <span>Tidak ada data status.</span>
+                            </div>
                         </div>
                     </div>
                 </div>
-            </div>
+            </Deferred>
 
             <!-- 2-Tab Navigation Bar -->
             <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs">

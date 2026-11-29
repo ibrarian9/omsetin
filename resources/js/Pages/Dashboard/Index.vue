@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, Link, Deferred, router } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import { TrendingUp, TrendingDown, ExternalLink } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
@@ -18,11 +18,12 @@ import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import SortableTh from '@/Components/SortableTh.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
-import InteractiveChart from '@/Components/InteractiveChart.vue';
+import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
+import { useServerTableSort } from '@/composables/useServerTableSort';
 
 const props = defineProps<{
     summary: any;
-    dailyTrend: any[];
+    dailyTrend?: any[];
     recentOrders: any;
     filters: {
         start_date: string;
@@ -38,8 +39,13 @@ const props = defineProps<{
 const startDate = ref(props.filters.start_date);
 const endDate = ref(props.filters.end_date);
 const perPage = ref<number>(Number(props.filters.per_page || 20));
-const sortBy = ref<string>(props.filters.sort_by || 'order_date');
-const sortDir = ref<'asc' | 'desc'>(props.filters.sort_dir === 'asc' ? 'asc' : 'desc');
+
+const { sortBy, sortDir, handleSort, syncFromFilters } = useServerTableSort(
+    props.filters.sort_by || 'order_date',
+    props.filters.sort_dir === 'asc' ? 'asc' : 'desc',
+    ['shipping_status'],
+    () => applyTableReload()
+);
 
 watch(
     () => props.filters,
@@ -48,34 +54,36 @@ watch(
         startDate.value = f.start_date;
         endDate.value = f.end_date;
         perPage.value = Number(f.per_page || 20);
-        sortBy.value = f.sort_by || 'order_date';
-        sortDir.value = f.sort_dir === 'asc' ? 'asc' : 'desc';
+        syncFromFilters(f.sort_by, f.sort_dir);
     },
     { deep: true }
 );
-
-function handleSort(column: string) {
-    if (sortBy.value === column) {
-        sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc';
-    } else {
-        sortBy.value = column;
-        sortDir.value = column === 'shipping_status' ? 'asc' : 'desc';
-    }
-    applyFilter();
-}
 
 function formatCurrency(val: number): string {
     return formatFullCurrency(val);
 }
 
-function applyFilter() {
-    router.get(route('dashboard'), {
+function buildQueryParams() {
+    return {
         start_date: startDate.value,
         end_date: endDate.value,
         per_page: perPage.value,
         sort_by: sortBy.value,
         sort_dir: sortDir.value,
-    }, {
+    };
+}
+
+function applyFilter() {
+    router.get(route('dashboard'), buildQueryParams(), {
+        only: ['summary', 'dailyTrend', 'recentOrders', 'filters'],
+        preserveState: true,
+        preserveScroll: true,
+    });
+}
+
+function applyTableReload() {
+    router.get(route('dashboard'), buildQueryParams(), {
+        only: ['recentOrders', 'filters'],
         preserveState: true,
         preserveScroll: true,
     });
@@ -83,7 +91,7 @@ function applyFilter() {
 
 function handlePerPageChange(nextPerPage: number) {
     perPage.value = nextPerPage;
-    applyFilter();
+    applyTableReload();
 }
 
 const trendChartConfig = computed(() => {
@@ -289,15 +297,22 @@ const trendChartConfig = computed(() => {
                     </div>
                 </div>
                 <div class="h-80 w-full">
-                    <InteractiveChart
-                        v-if="dailyTrend && dailyTrend.length > 0"
-                        type="line"
-                        :data="trendChartConfig.data"
-                        :options="trendChartConfig.options"
-                    />
-                    <div v-else class="flex items-center justify-center h-full text-slate-400 text-xs">
-                        Belum ada data tren harian pada rentang tanggal ini.
-                    </div>
+                    <Deferred data="dailyTrend">
+                        <template #fallback>
+                            <div class="h-full w-full rounded-xl bg-slate-50 border border-slate-200/80 animate-pulse flex items-center justify-center text-xs text-slate-400">
+                                Memuat tren laba-rugi harian...
+                            </div>
+                        </template>
+                        <AsyncInteractiveChart
+                            v-if="dailyTrend && dailyTrend.length > 0"
+                            type="line"
+                            :data="trendChartConfig.data"
+                            :options="trendChartConfig.options"
+                        />
+                        <div v-else class="flex items-center justify-center h-full text-slate-400 text-xs">
+                            Belum ada data tren harian pada rentang tanggal ini.
+                        </div>
+                    </Deferred>
                 </div>
             </div>
 

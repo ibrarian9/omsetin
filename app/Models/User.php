@@ -5,6 +5,9 @@ namespace App\Models;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -18,6 +21,16 @@ class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, SoftDeletes;
+
+    /**
+     * Default attributes aligning fresh instances with DB defaults under strict mode.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'global_role' => 'member',
+        'is_active' => true,
+    ];
 
     protected function casts(): array
     {
@@ -57,21 +70,28 @@ class User extends Authenticatable
     }
 
     /**
-     * All active team IDs accessible to this user.
+     * Resolve and cache active memberships + led teams on the current HTTP Request
+     * so repeated middleware/controller calls execute zero duplicate DB queries,
+     * while leaking zero mutable state across Octane/RoadRunner requests.
      *
-     * @return array<int>
+     * @return array{
+     *     activeMemberships: Collection<int, TeamUser>,
+     *     ledTeamIds: array<int>,
+     *     activeTeamIds: array<int>
+     * }
      */
-    public function activeTeamIds(): array
+    public function resolveTeamAccessSnapshot(): array
     {
-        if ($this->canAccessAllTeams()) {
-            return Team::where('is_active', true)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $request = app()->bound('request') ? request() : null;
+        $cacheKey = 'omsetin.team_snapshot.' . $this->id;
+
+        if ($request && $request->attributes->has($cacheKey)) {
+            return $request->attributes->get($cacheKey);
         }
 
-        $pivotTeamIds = $this->teamUsers()
+        $activeMemberships = $this->teamUsers()
             ->where('is_active', true)
-            ->pluck('team_id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
+            ->get(['team_id', 'team_role', 'is_advertiser', 'is_junior_dealer', 'is_cs', 'is_finance', 'handling_mode']);
 
         $ledTeamIds = Team::where('leader_user_id', $this->id)
             ->where('is_active', true)
@@ -79,7 +99,80 @@ class User extends Authenticatable
             ->map(fn ($id) => (int) $id)
             ->all();
 
-        return array_values(array_unique(array_merge($pivotTeamIds, $ledTeamIds)));
+        $activeTeamIds = array_values(array_unique(array_merge(
+            $activeMemberships->pluck('team_id')->map(fn ($id) => (int) $id)->all(),
+            $ledTeamIds
+        )));
+
+        $snapshot = [
+            'activeMemberships' => $activeMemberships,
+            'ledTeamIds' => $ledTeamIds,
+            'activeTeamIds' => $activeTeamIds,
+        ];
+
+        if ($request) {
+            $request->attributes->set($cacheKey, $snapshot);
+        }
+
+        return $snapshot;
+    }
+
+    public function flushRequestTeamAccessCache(): void
+    {
+        if (app()->bound('request')) {
+            request()->attributes->remove('omsetin.team_snapshot.' . $this->id);
+        }
+    }
+
+    #[Scope]
+    protected function csMembersForTeam(Builder $query, ?int $teamId): void
+    {
+        $query->where('global_role', 'member');
+        if ($teamId === -1) {
+            $query->whereRaw('1 = 0');
+        } elseif ($teamId !== null) {
+            $query->whereHas('teams', fn (Builder $q) => $q->where('teams.id', $teamId)->where(function (Builder $sub) {
+                $sub->where('team_user.is_cs', true)->orWhere('team_user.team_role', 'cs');
+            }));
+        }
+    }
+
+    #[Scope]
+    protected function advertiserMembersForTeam(Builder $query, ?int $teamId): void
+    {
+        $query->where('global_role', 'member');
+        if ($teamId === -1) {
+            $query->whereRaw('1 = 0');
+        } elseif ($teamId !== null) {
+            $query->whereHas('teams', fn (Builder $q) => $q->where('teams.id', $teamId)->where(function (Builder $sub) {
+                $sub->where('team_user.is_advertiser', true)->orWhereIn('team_user.team_role', ['advertiser', 'leader']);
+            }));
+        }
+    }
+
+    /**
+     * All active team IDs accessible to this user.
+     *
+     * @return array<int>
+     */
+    public function activeTeamIds(): array
+    {
+        if ($this->canAccessAllTeams()) {
+            $request = app()->bound('request') ? request() : null;
+            $key = 'omsetin.all_active_team_ids';
+            if ($request && $request->attributes->has($key)) {
+                return $request->attributes->get($key);
+            }
+
+            $ids = Team::where('is_active', true)->pluck('id')->map(fn ($id) => (int) $id)->all();
+            if ($request) {
+                $request->attributes->set($key, $ids);
+            }
+
+            return $ids;
+        }
+
+        return $this->resolveTeamAccessSnapshot()['activeTeamIds'];
     }
 
     public function activeMembershipForTeam(int $teamId): ?TeamUser
@@ -231,20 +324,10 @@ class User extends Authenticatable
      */
     public function resolveInertiaAuthContext(): array
     {
-        $activeMemberships = $this->teamUsers()
-            ->where('is_active', true)
-            ->get(['team_id', 'team_role', 'is_advertiser', 'is_junior_dealer', 'is_cs', 'is_finance', 'handling_mode']);
-
-        $ledTeamIds = Team::where('leader_user_id', $this->id)
-            ->where('is_active', true)
-            ->pluck('id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-
-        $activeTeamIds = array_values(array_unique(array_merge(
-            $activeMemberships->pluck('team_id')->map(fn ($id) => (int) $id)->all(),
-            $ledTeamIds
-        )));
+        $snapshot = $this->resolveTeamAccessSnapshot();
+        $activeMemberships = $snapshot['activeMemberships'];
+        $ledTeamIds = $snapshot['ledTeamIds'];
+        $activeTeamIds = $snapshot['activeTeamIds'];
 
         $sessionTeam = session('active_team_id');
         $activeTeamId = null;
@@ -291,20 +374,10 @@ class User extends Authenticatable
             return $this->globalAdminPermissionProfile();
         }
 
-        $activeMemberships = $this->teamUsers()
-            ->where('is_active', true)
-            ->get(['team_id', 'team_role', 'is_advertiser', 'is_junior_dealer', 'is_cs', 'is_finance', 'handling_mode']);
-
-        $ledTeamIds = Team::where('leader_user_id', $this->id)
-            ->where('is_active', true)
-            ->pluck('id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-
-        $activeTeamIds = array_values(array_unique(array_merge(
-            $activeMemberships->pluck('team_id')->map(fn ($id) => (int) $id)->all(),
-            $ledTeamIds
-        )));
+        $snapshot = $this->resolveTeamAccessSnapshot();
+        $activeMemberships = $snapshot['activeMemberships'];
+        $ledTeamIds = $snapshot['ledTeamIds'];
+        $activeTeamIds = $snapshot['activeTeamIds'];
 
         $resolvedTeamId = ($teamId !== null && $teamId > 0) ? $teamId : null;
         if ($resolvedTeamId === null) {

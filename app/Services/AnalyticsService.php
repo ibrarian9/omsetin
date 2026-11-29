@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Concerns\TeamScope;
 use App\Models\Order;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 /**
@@ -11,6 +12,17 @@ use Illuminate\Support\Collection;
  */
 class AnalyticsService
 {
+    /**
+     * Request-local string normalization memoization (cleared per report call).
+     *
+     * @var array<string, string>
+     */
+    private array $localProvinceMemo = [];
+
+    /**
+     * @var array<string, string>
+     */
+    private array $localGenericRegionMemo = [];
     /**
      * Canonical mapping for common Indonesian province abbreviations and variants.
      *
@@ -116,59 +128,81 @@ class AnalyticsService
             return $this->emptyReport();
         }
 
-        $query = Order::withoutGlobalScope(TeamScope::class)
-            ->with([
-                'customer:id,name,province,city,subdistrict',
-                'items:id,order_id,product_bundle_id,item_label,box_qty,subtotal_revenue,subtotal_cogs',
-                'items.bundle:id,code,name',
-            ])
-            ->whereBetween('order_date', [$startDate, $endDate]);
+        $query = $this->buildScopedOrderQuery($teamId, $startDate, $endDate, $advertiserId, $csId, $closingType);
 
-        if ($teamId !== null) {
-            $query->where('team_id', $teamId);
-        }
-        if ($advertiserId !== null) {
-            $query->where('advertiser_user_id', $advertiserId);
-        }
-        if ($csId !== null) {
-            $query->where('cs_user_id', $csId);
-        }
-        if ($closingType !== null && $closingType !== '') {
-            $query->where('closing_type', $closingType);
-        }
+        $orders = new Collection();
+        $totalOrders = 0;
+        $totalBoxSum = 0.0;
+        $grossRevenueSum = 0.0;
+        $grossProfitSum = 0.0;
+        $returnOrders = 0;
+        $repeatOrders = 0;
+        $followupOrders = 0;
+        $newOrders = 0;
+        $filledProvinceOrders = 0;
 
-        $orders = $query->get([
-            'id', 'customer_id', 'shipping_status', 'closing_type',
-            'total_box', 'gross_revenue', 'cogs_total', 'gross_profit',
-        ]);
+        $query->chunkById(500, function (Collection $chunk) use (
+            &$orders,
+            &$totalOrders,
+            &$totalBoxSum,
+            &$grossRevenueSum,
+            &$grossProfitSum,
+            &$returnOrders,
+            &$repeatOrders,
+            &$followupOrders,
+            &$newOrders,
+            &$filledProvinceOrders
+        ) {
+            foreach ($chunk as $order) {
+                $orders->push($order);
+                $totalOrders++;
+                $grossProfitSum += (float) $order->gross_profit;
+
+                if ($order->shipping_status === 'return') {
+                    $returnOrders++;
+                } else {
+                    $totalBoxSum += (float) $order->total_box;
+                    $grossRevenueSum += (float) $order->gross_revenue;
+                }
+
+                if ($order->closing_type === 'O') {
+                    $newOrders++;
+                } elseif (in_array($order->closing_type, ['F', 'F_DB'], true)) {
+                    $followupOrders++;
+                } elseif (in_array($order->closing_type, ['R', 'R_DB'], true)) {
+                    $repeatOrders++;
+                }
+
+                if (trim((string) ($order->customer?->province ?? '')) !== '') {
+                    $filledProvinceOrders++;
+                }
+            }
+        });
+
+        $this->localProvinceMemo = [];
+        $this->localGenericRegionMemo = [];
 
         $products = $this->aggregateProducts($orders);
         $regionsByProvince = $this->aggregateRegions($orders, 'province');
         $regionsByCity = $this->aggregateRegions($orders, 'city');
         $regionsBySubdistrict = $this->aggregateRegions($orders, 'subdistrict');
 
-        $totalOrders = $orders->count();
-        $validOrders = $orders->where('shipping_status', '!=', 'return');
-        $returnOrders = $orders->where('shipping_status', 'return')->count();
-        $repeatOrders = $orders->whereIn('closing_type', ['R', 'R_DB'])->count();
-        $followupOrders = $orders->whereIn('closing_type', ['F', 'F_DB'])->count();
-        $newOrders = $orders->where('closing_type', 'O')->count();
-        $filledProvinceOrders = $orders->filter(fn ($o) => trim((string) ($o->customer?->province ?? '')) !== '')->count();
-
         $topProduct = $products[0] ?? null;
         $topRepeatProduct = collect($products)->sortByDesc('closing_R')->first();
         $highestReturnProduct = collect($products)->filter(fn ($p) => $p['return_orders'] > 0)->sortByDesc('return_orders')->first();
         $topProvince = collect($regionsByProvince)->first(fn ($r) => !$r['is_missing']) ?? ($regionsByProvince[0] ?? null);
 
-        $top10Products = array_slice($products, 0, 10);
-        $top10Provinces = array_values(array_slice(array_filter($regionsByProvince, fn ($r) => !$r['is_missing']), 0, 10));
+        // Release temporary collections & caches immediately for Octane worker memory hygiene
+        $this->localProvinceMemo = [];
+        $this->localGenericRegionMemo = [];
+        unset($orders);
 
         return [
             'summary' => [
                 'total_orders' => $totalOrders,
-                'total_box' => round((float) $validOrders->sum('total_box'), 2),
-                'gross_revenue' => round((float) $validOrders->sum('gross_revenue'), 2),
-                'gross_profit' => round((float) $orders->sum('gross_profit'), 2),
+                'total_box' => round($totalBoxSum, 2),
+                'gross_revenue' => round($grossRevenueSum, 2),
+                'gross_profit' => round($grossProfitSum, 2),
                 'new_orders' => $newOrders,
                 'followup_orders' => $followupOrders,
                 'repeat_orders' => $repeatOrders,
@@ -193,16 +227,107 @@ class AnalyticsService
                 'city' => $regionsByCity,
                 'subdistrict' => $regionsBySubdistrict,
             ],
-            'charts' => [
-                'productLabels' => array_map(fn ($p) => $p['label'], $top10Products),
-                'productNewAndFu' => array_map(fn ($p) => $p['closing_O'] + $p['closing_F'], $top10Products),
-                'productRepeat' => array_map(fn ($p) => $p['closing_R'], $top10Products),
-                'productReturn' => array_map(fn ($p) => $p['return_orders'], $top10Products),
-                'provinceLabels' => array_map(fn ($r) => $r['region_name'], $top10Provinces),
-                'provinceOrders' => array_map(fn ($r) => $r['orders_count'], $top10Provinces),
-                'provinceRepeat' => array_map(fn ($r) => $r['closing_R'], $top10Provinces),
-                'provinceReturn' => array_map(fn ($r) => $r['return_orders'], $top10Provinces),
-            ],
+        ];
+    }
+
+    /**
+     * Build only the Top-10 chart datasets cleanly (used for deferred Inertia chart loading).
+     *
+     * @return array<string, mixed>
+     */
+    public function getDeferredChartsOnly(
+        ?int $teamId,
+        string $startDate,
+        string $endDate,
+        ?int $advertiserId = null,
+        ?int $csId = null,
+        ?string $closingType = null
+    ): array {
+        if ($teamId === -1) {
+            return $this->emptyReport()['charts'];
+        }
+
+        $query = $this->buildScopedOrderQuery($teamId, $startDate, $endDate, $advertiserId, $csId, $closingType);
+
+        $orders = new Collection();
+        $query->chunkById(500, function (Collection $chunk) use (&$orders) {
+            foreach ($chunk as $order) {
+                $orders->push($order);
+            }
+        });
+
+        $this->localProvinceMemo = [];
+        $this->localGenericRegionMemo = [];
+
+        $products = $this->aggregateProducts($orders);
+        $regionsByProvince = $this->aggregateRegions($orders, 'province');
+        $charts = $this->buildChartsPayload($products, $regionsByProvince);
+
+        $this->localProvinceMemo = [];
+        $this->localGenericRegionMemo = [];
+        unset($orders);
+
+        return $charts;
+    }
+
+    /**
+     * @return Builder<Order>
+     */
+    protected function buildScopedOrderQuery(
+        ?int $teamId,
+        string $startDate,
+        string $endDate,
+        ?int $advertiserId,
+        ?int $csId,
+        ?string $closingType
+    ): Builder {
+        $query = Order::withoutGlobalScope(TeamScope::class)
+            ->select([
+                'id', 'customer_id', 'shipping_status', 'closing_type',
+                'total_box', 'gross_revenue', 'cogs_total', 'gross_profit',
+            ])
+            ->with([
+                'customer:id,name,province,city,subdistrict',
+                'items:id,order_id,product_bundle_id,item_label,box_qty,subtotal_revenue,subtotal_cogs',
+                'items.bundle:id,code,name',
+            ])
+            ->whereBetween('order_date', [$startDate, $endDate]);
+
+        if ($teamId !== null) {
+            $query->where('team_id', $teamId);
+        }
+        if ($advertiserId !== null) {
+            $query->where('advertiser_user_id', $advertiserId);
+        }
+        if ($csId !== null) {
+            $query->where('cs_user_id', $csId);
+        }
+        if ($closingType !== null && $closingType !== '') {
+            $query->where('closing_type', $closingType);
+        }
+
+        return $query;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $products
+     * @param array<int, array<string, mixed>> $regionsByProvince
+     * @return array<string, mixed>
+     */
+    protected function buildChartsPayload(array $products, array $regionsByProvince): array
+    {
+        $top10Products = array_slice($products, 0, 10);
+        $top10Provinces = array_values(array_slice(array_filter($regionsByProvince, fn ($r) => !$r['is_missing']), 0, 10));
+
+        return [
+            'productLabels' => array_map(fn ($p) => $p['label'], $top10Products),
+            'productNewAndFu' => array_map(fn ($p) => $p['closing_O'] + $p['closing_F'], $top10Products),
+            'productRepeat' => array_map(fn ($p) => $p['closing_R'], $top10Products),
+            'productReturn' => array_map(fn ($p) => $p['return_orders'], $top10Products),
+            'provinceLabels' => array_map(fn ($r) => $r['region_name'], $top10Provinces),
+            'provinceOrders' => array_map(fn ($r) => $r['orders_count'], $top10Provinces),
+            'provinceRepeat' => array_map(fn ($r) => $r['closing_R'], $top10Provinces),
+            'provinceReturn' => array_map(fn ($r) => $r['return_orders'], $top10Provinces),
         ];
     }
 
@@ -469,27 +594,35 @@ class AnalyticsService
 
     public function normalizeProvince(string $raw): string
     {
+        if (isset($this->localProvinceMemo[$raw])) {
+            return $this->localProvinceMemo[$raw];
+        }
+
         $clean = trim((string) preg_replace('/\s+/u', ' ', str_replace(['.', ','], ' ', $raw)));
         if ($clean === '') {
-            return '';
+            return $this->localProvinceMemo[$raw] = '';
         }
 
         $lookup = mb_strtolower($clean);
         if (isset(self::PROVINCE_ALIASES[$lookup])) {
-            return self::PROVINCE_ALIASES[$lookup];
+            return $this->localProvinceMemo[$raw] = self::PROVINCE_ALIASES[$lookup];
         }
 
-        return mb_convert_case($lookup, MB_CASE_TITLE, 'UTF-8');
+        return $this->localProvinceMemo[$raw] = mb_convert_case($lookup, MB_CASE_TITLE, 'UTF-8');
     }
 
     public function normalizeGenericRegion(string $raw): string
     {
-        $clean = trim((string) preg_replace('/\s+/u', ' ', $raw));
-        if ($clean === '') {
-            return '';
+        if (isset($this->localGenericRegionMemo[$raw])) {
+            return $this->localGenericRegionMemo[$raw];
         }
 
-        return mb_convert_case(mb_strtolower($clean), MB_CASE_TITLE, 'UTF-8');
+        $clean = trim((string) preg_replace('/\s+/u', ' ', $raw));
+        if ($clean === '') {
+            return $this->localGenericRegionMemo[$raw] = '';
+        }
+
+        return $this->localGenericRegionMemo[$raw] = mb_convert_case(mb_strtolower($clean), MB_CASE_TITLE, 'UTF-8');
     }
 
     /**

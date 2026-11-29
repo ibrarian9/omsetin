@@ -36,7 +36,7 @@ class ActivityLogController extends Controller
                 $selectedTeamId = $memberTeamIds[0] ?? null;
             }
 
-            $baseQuery = ActivityLog::query()->with('team:id,name,code');
+            $baseQuery = ActivityLog::query();
             if ($selectedTeamId) {
                 $baseQuery->where('team_id', $selectedTeamId);
             } else {
@@ -51,7 +51,7 @@ class ActivityLogController extends Controller
             $requestedTeam = $request->query('team_id', $activeTeamId);
             $selectedTeamId = ($requestedTeam === 'all' || !$requestedTeam) ? null : (int) $requestedTeam;
 
-            $baseQuery = ActivityLog::query()->with('team:id,name,code');
+            $baseQuery = ActivityLog::query();
             if ($selectedTeamId) {
                 $baseQuery->where('team_id', $selectedTeamId);
             }
@@ -100,7 +100,8 @@ class ActivityLogController extends Controller
         $financeAdsCount = (int) ($agg?->finance_ads_count ?? 0);
 
         $perPage = $this->resolvePerPage($request);
-        $logs = $baseQuery
+        $logs = (clone $baseQuery)
+            ->with('team:id,name,code')
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->paginate($perPage)

@@ -145,7 +145,7 @@ class ProfitLossService
             $current->addDay();
         }
 
-        // Fetch daily snapshots or fallback to orders + metrics
+        // Fetch daily snapshots with explicit columns (zero model bloat)
         $snapshotsQuery = DailyFinancialSnapshot::withoutGlobalScopes()
             ->whereBetween('snapshot_date', [$startDate, $endDate]);
 
@@ -153,7 +153,10 @@ class ProfitLossService
             $snapshotsQuery->where('team_id', $teamId);
         }
 
-        $snapshots = $snapshotsQuery->get()->groupBy(fn($item) => Carbon::parse($item->snapshot_date)->toDateString());
+        $snapshots = $snapshotsQuery->get([
+            'id', 'team_id', 'snapshot_date', 'gross_revenue', 'gross_profit',
+            'ad_spend_total', 'net_profit_after_ads', 'total_chats', 'total_orders',
+        ])->groupBy(fn (DailyFinancialSnapshot $item) => $item->snapshot_date?->format('Y-m-d') ?? '');
 
         $trend = [];
         foreach ($dates as $date) {

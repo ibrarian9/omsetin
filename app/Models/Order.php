@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Concerns\BelongsToTeam;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -130,6 +132,16 @@ class Order extends Model
     public function jdTransferredBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'jd_transferred_by_user_id');
+    }
+
+    #[Scope]
+    protected function forScopedTeam(Builder $query, ?int $teamId): void
+    {
+        if ($teamId === -1) {
+            $query->whereRaw('1 = 0');
+        } elseif ($teamId !== null) {
+            $query->where($this->getTable() . '.team_id', $teamId);
+        }
     }
 
     public function getTrackingUrlAttribute(): ?string

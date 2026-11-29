@@ -1,0 +1,51 @@
+<?php
+
+namespace App\Actions\Teams;
+
+use App\Models\Team;
+use App\Models\User;
+use Illuminate\Support\Collection;
+
+class TeamFilterOptionsAction
+{
+    /**
+     * @return Collection<int, Team>
+     */
+    public function accessibleTeams(User $user, bool $withActiveMembers = false): Collection
+    {
+        $query = Team::query()->active();
+        if (!$user->canAccessAllTeams()) {
+            $query->whereIn('id', $user->activeTeamIds() ?: [-1]);
+        }
+        if ($withActiveMembers) {
+            $query->with('activeMembers');
+        }
+
+        return $withActiveMembers
+            ? $query->get()
+            : $query->get(['id', 'code', 'name']);
+    }
+
+    /**
+     * @return Collection<int, User>
+     */
+    public function csUsersForTeam(?int $teamId): Collection
+    {
+        return User::query()
+            ->csMembersForTeam($teamId)
+            ->orderBy('name')
+            ->get(['id', 'name', 'cs_code']);
+    }
+
+    /**
+     * @return Collection<int, User>
+     */
+    public function advertiserUsersForTeam(?int $teamId): Collection
+    {
+        return User::query()
+            ->advertiserMembersForTeam($teamId)
+            ->orderBy('name')
+            ->get(['id', 'name', 'cs_code']);
+    }
+}
+

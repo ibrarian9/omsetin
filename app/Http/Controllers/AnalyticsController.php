@@ -2,8 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Team;
-use App\Models\User;
+use App\Actions\Teams\TeamFilterOptionsAction;
 use App\Services\AnalyticsService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -13,7 +12,8 @@ use Inertia\Response;
 class AnalyticsController extends Controller
 {
     public function __construct(
-        protected AnalyticsService $analyticsService
+        protected AnalyticsService $analyticsService,
+        protected TeamFilterOptionsAction $teamOptions
     ) {}
 
     public function productsAndRegions(Request $request): Response
@@ -21,8 +21,8 @@ class AnalyticsController extends Controller
         $user = $request->user();
         $teamId = $this->resolveScopedTeamId($request, $request->query('team_id'));
 
-        $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
-        $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
+        $startDate = (string) $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
+        $endDate = (string) $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
 
         $advertiserId = $request->filled('advertiser_id') && is_numeric($request->query('advertiser_id'))
             ? (int) $request->query('advertiser_id')
@@ -32,41 +32,35 @@ class AnalyticsController extends Controller
             : null;
         $closingType = $request->filled('closing_type') ? (string) $request->query('closing_type') : null;
 
-        $report = $this->analyticsService->getProductsAndRegionsReport(
-            $teamId,
-            $startDate,
-            $endDate,
-            $advertiserId,
-            $csId,
-            $closingType
-        );
-
-        $teams = $user->canAccessAllTeams()
-            ? Team::where('is_active', true)->get(['id', 'code', 'name'])
-            : Team::whereIn('id', $user->activeTeamIds())->where('is_active', true)->get(['id', 'code', 'name']);
-
-        $advQuery = User::where('global_role', 'member');
-        $csQuery = User::where('global_role', 'member');
-        if ($teamId === -1) {
-            $advQuery->whereRaw('1 = 0');
-            $csQuery->whereRaw('1 = 0');
-        } elseif ($teamId !== null) {
-            $advQuery->whereHas('teams', fn ($q) => $q->where('teams.id', $teamId)->where(function ($sub) {
-                $sub->where('team_user.is_advertiser', true)->orWhereIn('team_user.team_role', ['advertiser', 'leader']);
-            }));
-            $csQuery->whereHas('teams', fn ($q) => $q->where('teams.id', $teamId)->where(function ($sub) {
-                $sub->where('team_user.is_cs', true)->orWhere('team_user.team_role', 'cs');
-            }));
-        }
+        $report = null;
+        $resolveReport = function () use (&$report, $teamId, $startDate, $endDate, $advertiserId, $csId, $closingType) {
+            return $report ??= $this->analyticsService->getProductsAndRegionsReport(
+                $teamId,
+                $startDate,
+                $endDate,
+                $advertiserId,
+                $csId,
+                $closingType
+            );
+        };
 
         return Inertia::render('Analytics/ProductsRegions', [
-            'summary' => $report['summary'],
-            'products' => $report['products'],
-            'regions' => $report['regions'],
-            'charts' => $report['charts'],
-            'teams' => $teams,
-            'advertisers' => $advQuery->orderBy('name')->get(['id', 'name', 'cs_code']),
-            'csList' => $csQuery->orderBy('name')->get(['id', 'name', 'cs_code']),
+            'summary' => fn () => $resolveReport()['summary'],
+            'products' => fn () => $resolveReport()['products'],
+            'regions' => fn () => $resolveReport()['regions'],
+            'charts' => Inertia::defer(
+                fn () => $this->analyticsService->getDeferredChartsOnly(
+                    $teamId,
+                    $startDate,
+                    $endDate,
+                    $advertiserId,
+                    $csId,
+                    $closingType
+                )
+            ),
+            'teams' => fn () => $this->teamOptions->accessibleTeams($user),
+            'advertisers' => fn () => $this->teamOptions->advertiserUsersForTeam($teamId),
+            'csList' => fn () => $this->teamOptions->csUsersForTeam($teamId),
             'filters' => [
                 'team_id' => $teamId === -1 ? 'none' : ($teamId ? (string) $teamId : 'all'),
                 'start_date' => $startDate,
@@ -78,4 +72,3 @@ class AnalyticsController extends Controller
         ]);
     }
 }
-

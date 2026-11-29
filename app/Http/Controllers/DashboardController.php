@@ -22,16 +22,8 @@ class DashboardController extends Controller
         $user = $request->user();
         $teamId = $this->resolveScopedTeamId($request);
 
-        $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
-        $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
-
-        if ($teamId === -1) {
-            $summary = $this->profitLossService->getSummary(-1, $startDate, $endDate);
-            $dailyTrend = [];
-        } else {
-            $summary = $this->profitLossService->getSummary($teamId, $startDate, $endDate);
-            $dailyTrend = $this->profitLossService->getDailyTrend($teamId, $startDate, $endDate);
-        }
+        $startDate = (string) $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
+        $endDate = (string) $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
 
         $perPage = $this->resolvePerPage($request);
         $allowedSorts = ['order_date', 'gross_revenue', 'gross_profit', 'shipping_status'];
@@ -40,28 +32,49 @@ class DashboardController extends Controller
             : 'order_date';
         $sortDir = strtolower((string) $request->query('sort_dir', 'desc')) === 'asc' ? 'asc' : 'desc';
 
-        $recentOrdersQuery = Order::withoutGlobalScope(TeamScope::class)
-            ->with(['customer', 'cs', 'courier', 'paymentMethod', 'team']);
+        $selectColumns = [
+            'id',
+            'team_id',
+            'order_number',
+            'order_date',
+            'customer_id',
+            'cs_user_id',
+            'courier_id',
+            'payment_method_id',
+            'tracking_number',
+            'gross_revenue',
+            'gross_profit',
+            'shipping_status',
+        ];
 
-        $recentOrdersQuery->orderBy($sortBy, $sortDir)->orderBy('id', 'desc');
+        $recentOrders = Order::withoutGlobalScope(TeamScope::class)
+            ->forScopedTeam($teamId)
+            ->select($selectColumns)
+            ->with([
+                'customer:id,name,phone_normalized',
+                'cs:id,name',
+                'courier:id,code,tracking_url_template',
+                'paymentMethod:id,code',
+                'team:id,code,name',
+            ])
+            ->orderBy($sortBy, $sortDir)
+            ->orderBy('id', 'desc')
+            ->paginate($perPage, $selectColumns)
+            ->withQueryString();
 
-        if ($teamId === -1) {
-            $recentOrdersQuery->whereRaw('1 = 0');
-        } elseif ($teamId !== null) {
-            $recentOrdersQuery->where('team_id', $teamId);
-        }
-
-        $recentOrders = $recentOrdersQuery->paginate($perPage)->withQueryString();
-        $recentOrders->getCollection()->transform(function ($o) {
+        $recentOrders->getCollection()->transform(function (Order $o) {
             $o->setAttribute('tracking_url', $o->tracking_url);
+
             return $o;
         });
 
-        $activeTeam = ($teamId !== null && $teamId > 0) ? Team::find($teamId) : null;
-
         return Inertia::render('Dashboard/Index', [
-            'summary' => $summary,
-            'dailyTrend' => $dailyTrend,
+            'summary' => fn () => $this->profitLossService->getSummary($teamId === -1 ? -1 : $teamId, $startDate, $endDate),
+            'dailyTrend' => Inertia::defer(
+                fn () => $teamId === -1
+                    ? []
+                    : $this->profitLossService->getDailyTrend($teamId, $startDate, $endDate)
+            ),
             'recentOrders' => $recentOrders,
             'filters' => [
                 'start_date' => $startDate,
@@ -71,8 +84,10 @@ class DashboardController extends Controller
                 'sort_by' => $sortBy,
                 'sort_dir' => $sortDir,
             ],
-            'activeTeam' => $activeTeam,
-            'permissions' => $user->teamPermissionProfile($teamId),
+            'activeTeam' => fn () => ($teamId !== null && $teamId > 0)
+                ? Team::find($teamId, ['id', 'code', 'name', 'monthly_revenue_target', 'monthly_box_target'])
+                : null,
+            'permissions' => fn () => $user->teamPermissionProfile($teamId),
         ]);
     }
 }

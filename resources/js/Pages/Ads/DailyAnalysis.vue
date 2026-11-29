@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, useForm, router, usePage } from '@inertiajs/vue3';
+import { Head, Deferred, useForm, router, usePage } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
 import axios from 'axios';
 import { 
@@ -15,8 +15,9 @@ import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
-import InteractiveChart from '@/Components/InteractiveChart.vue';
+import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
 import { useEscapeKey } from '@/composables/useEscapeKey';
+import { useClientPagination } from '@/composables/useClientPagination';
 import {
     formatFullCurrency,
     chartLegendOptions,
@@ -29,7 +30,7 @@ import {
 
 const props = defineProps<{
     metrics: any[];
-    snapshots: Record<string, any>;
+    snapshots?: Record<string, any>;
     advertisers?: any[];
     advertiserStats?: any[];
     stats?: {
@@ -264,35 +265,25 @@ function getVisibleCsList(adv: any): any[] {
 }
 
 // Pagination (limit 20 data default, pilihan 20 / 50 / 100 untuk tabel Log Harian)
-const pageSize = ref<number>(20);
-const currentPage = ref<number>(1);
-const totalPages = computed(() => Math.max(1, Math.ceil((props.metrics?.length || 0) / pageSize.value)));
-const paginatedMetrics = computed(() => {
-    const start = (currentPage.value - 1) * pageSize.value;
-    return (props.metrics || []).slice(start, start + pageSize.value);
-});
-const paginatedStart = computed(() => (props.metrics?.length ? (currentPage.value - 1) * pageSize.value + 1 : 0));
-const paginatedEnd = computed(() => Math.min(currentPage.value * pageSize.value, props.metrics?.length || 0));
-
-watch([() => props.metrics, pageSize], () => {
-    currentPage.value = 1;
-});
+const {
+    pageSize,
+    currentPage,
+    totalPages,
+    paginatedItems: paginatedMetrics,
+    from: paginatedStart,
+    to: paginatedEnd,
+} = useClientPagination(() => props.metrics || [], 20);
 
 // Pagination for Detail Modal orders table (limit 20 / 50 / 100)
-const modalOrdersPerPage = ref<number>(20);
-const modalOrdersPage = ref<number>(1);
 const modalOrdersList = computed<any[]>(() => detailPayload.value?.sales_detail?.orders || []);
-const modalOrdersTotalPages = computed(() => Math.max(1, Math.ceil(modalOrdersList.value.length / modalOrdersPerPage.value)));
-const paginatedModalOrders = computed(() => {
-    const start = (modalOrdersPage.value - 1) * modalOrdersPerPage.value;
-    return modalOrdersList.value.slice(start, start + modalOrdersPerPage.value);
-});
-const modalOrdersStart = computed(() => (modalOrdersList.value.length ? (modalOrdersPage.value - 1) * modalOrdersPerPage.value + 1 : 0));
-const modalOrdersEnd = computed(() => Math.min(modalOrdersPage.value * modalOrdersPerPage.value, modalOrdersList.value.length));
-
-watch(modalOrdersPerPage, () => {
-    modalOrdersPage.value = 1;
-});
+const {
+    pageSize: modalOrdersPerPage,
+    currentPage: modalOrdersPage,
+    totalPages: modalOrdersTotalPages,
+    paginatedItems: paginatedModalOrders,
+    from: modalOrdersStart,
+    to: modalOrdersEnd,
+} = useClientPagination(() => modalOrdersList.value, 20);
 
 interface BatchRow {
     team_id: number;
@@ -481,6 +472,7 @@ function applyFilter() {
         start_date: startDate.value,
         end_date: endDate.value,
     }, {
+        only: ['metrics', 'snapshots', 'advertisers', 'advertiserStats', 'stats', 'chartData', 'filters', 'permissions'],
         preserveState: true,
         preserveScroll: true,
     });
@@ -1089,16 +1081,24 @@ const trendChartConfig = computed(() => {
                     </div>
                 </div>
                 <div class="mt-4 relative h-80">
-                    <InteractiveChart
-                        v-if="chartData && chartData.labels && chartData.labels.length"
-                        type="bar"
-                        :data="trendChartConfig.data"
-                        :options="trendChartConfig.options"
-                    />
-                    <div v-else class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
-                        <BarChart3 class="w-10 h-10 stroke-[1.5] text-slate-300 mb-2" />
-                        <span>Belum ada data grafik untuk ditampilkan pada filter ini.</span>
-                    </div>
+                    <Deferred :data="['chartData', 'snapshots']">
+                        <template #fallback>
+                            <div class="h-full w-full rounded-xl bg-slate-100/80 animate-pulse flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                                <div class="w-8 h-8 rounded-full border-2 border-indigo-200 border-t-indigo-600 animate-spin" />
+                                <span>Memuat grafik tren iklan &amp; profit...</span>
+                            </div>
+                        </template>
+                        <AsyncInteractiveChart
+                            v-if="chartData && chartData.labels && chartData.labels.length"
+                            type="bar"
+                            :data="trendChartConfig.data"
+                            :options="trendChartConfig.options"
+                        />
+                        <div v-else class="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
+                            <BarChart3 class="w-10 h-10 stroke-[1.5] text-slate-300 mb-2" />
+                            <span>Belum ada data grafik untuk ditampilkan pada filter ini.</span>
+                        </div>
+                    </Deferred>
                 </div>
             </div>
 
