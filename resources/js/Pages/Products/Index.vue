@@ -4,6 +4,8 @@ import { Head, Link } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
 import { Search, Package, BarChart3 } from 'lucide-vue-next';
 import { formatBox } from '@/utils/number';
+import { primaryProductBrand } from '@/utils/badges';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 
 const props = defineProps<{
@@ -115,9 +117,17 @@ function entryPrice(b: any): number {
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="b in paginatedBundles" :key="b.id">
+                            <tr
+                                v-for="b in paginatedBundles"
+                                :key="b.id"
+                                class="border-l-4"
+                                :class="primaryProductBrand(`${b.name} ${b.code}`).rowBorderClass"
+                            >
                                 <td class="px-4 py-3.5">
-                                    <div class="font-bold text-slate-900">{{ b.name }}</div>
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <ProductBrandBadges :label="b.name" :code="b.code" size="xs" />
+                                        <span class="font-bold text-slate-900">{{ b.name }}</span>
+                                    </div>
                                     <div class="text-xs font-mono text-slate-400 mt-0.5">{{ b.code }}</div>
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
@@ -188,8 +198,18 @@ function entryPrice(b: any): number {
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="p in products" :key="p.id">
-                                <td class="px-4 py-3.5 font-mono font-bold text-slate-900">{{ p.sku }}</td>
+                            <tr
+                                v-for="p in products"
+                                :key="p.id"
+                                class="border-l-4"
+                                :class="primaryProductBrand(`${p.name} ${p.sku}`).rowBorderClass"
+                            >
+                                <td class="px-4 py-3.5 font-mono font-bold text-slate-900">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <ProductBrandBadges :label="p.name" :code="p.sku" size="xs" />
+                                        <span>{{ p.sku }}</span>
+                                    </div>
+                                </td>
                                 <td class="px-4 py-3.5 font-medium">{{ p.name }}</td>
                                 <td class="px-4 py-3.5 text-center uppercase font-bold text-[11px] text-slate-500">{{ p.type }}</td>
                                 <td class="px-4 py-3.5 text-center font-bold text-indigo-600">{{ p.box_equivalent }}</td>

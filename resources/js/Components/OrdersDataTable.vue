@@ -4,6 +4,9 @@ import { ref, computed } from 'vue';
 import { ExternalLink, CheckCircle2, Pencil, Trash2, Eye } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox } from '@/utils/number';
+import { courierBadgeMeta, paymentMethodMeta, shippingStatusMeta } from '@/utils/badges';
+import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 import SortableTh from '@/Components/SortableTh.vue';
 
 const props = withDefaults(defineProps<{
@@ -145,17 +148,6 @@ function toggleChecklist(orderId: number, field: 'crm_order' | 'crm_repeat' | 'c
     });
 }
 
-function shippingStatusLabel(status: string): string {
-    switch (status) {
-        case 'terkirim': return 'Terkirim';
-        case 'dalam_proses': return 'Dalam Proses';
-        case 'proses_cair': return 'Proses Cair';
-        case 'return': return 'Return';
-        case 'bermasalah': return 'Bermasalah';
-        default: return status;
-    }
-}
-
 function disbursementBadge(order: any) {
     if (order.advertiser_is_jd && order.advertiser_user_id) {
         if (order.jd_payout_status === 'sudah_tf') {
@@ -213,14 +205,10 @@ function disbursementBadge(order: any) {
                     @click="emit('detail', order)"
                     title="Klik baris untuk melihat detail order"
                     class="border-l-4 cursor-pointer hover:bg-indigo-50/40 transition-colors"
-                    :class="{
-                        'border-l-emerald-500': order.shipping_status === 'terkirim',
-                        'border-l-amber-400': order.shipping_status === 'dalam_proses',
-                        'border-l-sky-500': order.shipping_status === 'proses_cair',
-                        'border-l-rose-500': order.shipping_status === 'return',
-                        'border-l-orange-500': order.shipping_status === 'bermasalah',
-                        'bg-indigo-50/40': isManager && selectedIds.includes(Number(order.id)),
-                    }"
+                    :class="[
+                        shippingStatusMeta(order.shipping_status).rowBorderClass,
+                        { 'bg-indigo-50/40': isManager && selectedIds.includes(Number(order.id)) },
+                    ]"
                 >
                     <td v-if="isManager" @click.stop class="px-3 py-3.5 text-center align-top cursor-default">
                         <input
@@ -272,42 +260,43 @@ function disbursementBadge(order: any) {
                         </div>
                     </td>
 
-                    <!-- 3. Ekspedisi, Pembayaran, Box -->
+                    <!-- 3. Ekspedisi, Pembayaran, Produk & Box -->
                     <td class="px-4 py-3.5 whitespace-nowrap align-top">
                         <div class="flex items-center gap-1.5">
-                            <span class="inline-flex items-center uppercase font-bold text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                                {{ order.courier?.code }}
+                            <span
+                                class="inline-flex items-center gap-1.5 uppercase font-bold text-[11px] px-2 py-0.5 rounded-full ring-1 ring-inset"
+                                :class="courierBadgeMeta(order.courier?.code).badgeClass"
+                            >
+                                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="courierBadgeMeta(order.courier?.code).dotClass"></span>
+                                <span>{{ order.courier?.code }}</span>
                             </span>
                             <select
                                 v-if="isManager"
                                 :value="order.payment_method_id"
                                 @click.stop
                                 @change="updateOrderPaymentMethod(order.id, $event)"
-                                title="Ubah Metode Bayar (COD 3,33% / Transfer Rp 0)"
-                                class="text-[11px] uppercase font-bold rounded-lg py-0.5 pl-2 pr-6 border-0 cursor-pointer ring-1 ring-inset transition"
-                                :class="String(order.payment_method?.code || '').toUpperCase() === 'COD'
-                                    ? 'bg-amber-50 text-amber-800 ring-amber-600/30 hover:bg-amber-100'
-                                    : String(order.payment_method?.code || '').toUpperCase() === 'TRANSFER'
-                                        ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/30 hover:bg-emerald-100'
-                                        : 'bg-indigo-50 text-indigo-700 ring-indigo-200/80 hover:bg-indigo-100'"
+                                title="Ubah Metode Bayar (COD 3,33% / TF Rp 0)"
+                                class="text-[11px] uppercase font-extrabold rounded-full py-0.5 pl-2.5 pr-6 border-0 cursor-pointer ring-1 ring-inset transition"
+                                :class="paymentMethodMeta(order.payment_method?.code).selectClass"
                             >
                                 <option v-for="pm in paymentMethods" :key="pm.id" :value="pm.id">
-                                    {{ pm.code }}
+                                    {{ paymentMethodMeta(pm.code).shortLabel }}
                                 </option>
                             </select>
-                            <span
+                            <PaymentMethodBadge
                                 v-else
-                                class="inline-flex items-center text-[11px] uppercase font-bold rounded-lg py-0.5 px-2 ring-1 ring-inset"
-                                :class="String(order.payment_method?.code || '').toUpperCase() === 'COD'
-                                    ? 'bg-amber-50 text-amber-800 ring-amber-600/30'
-                                    : String(order.payment_method?.code || '').toUpperCase() === 'TRANSFER'
-                                        ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/30'
-                                        : 'bg-indigo-50 text-indigo-700 ring-indigo-200/80'"
-                            >
-                                {{ order.payment_method?.code }}
+                                :code="order.payment_method?.code"
+                                :name="order.payment_method?.name"
+                                size="sm"
+                            />
+                        </div>
+                        <div v-if="order.items?.[0]?.item_label" class="mt-1.5 flex items-center gap-1.5 max-w-[230px]">
+                            <ProductBrandBadges :label="order.items[0].item_label" size="xs" />
+                            <span class="text-[11px] text-slate-600 font-medium truncate" :title="order.items[0].item_label">
+                                {{ order.items[0].item_label }}
                             </span>
                         </div>
-                        <div class="text-xs text-slate-500 font-medium mt-1.5">
+                        <div class="text-xs text-slate-500 font-medium mt-1">
                             Qty: <strong class="text-slate-800">{{ formatBox(order.total_box) }} Box</strong>
                         </div>
                     </td>
@@ -321,7 +310,7 @@ function disbursementBadge(order: any) {
                         <div class="text-[11px] text-slate-500 font-sans mt-0.5">
                             Ongkir {{ formatCurrency(order.shipping_cost) }}
                             <template v-if="Number(order.payment_fee_amount || 0) > 0">
-                                &bull; <span class="text-amber-700 font-semibold">Fee COD: {{ formatCurrency(order.payment_fee_amount) }}</span>
+                                &bull; <span class="text-amber-800 font-semibold">Fee COD: {{ formatCurrency(order.payment_fee_amount) }}</span>
                             </template>
                         </div>
                     </td>
@@ -339,13 +328,7 @@ function disbursementBadge(order: any) {
                             @click.stop
                             @change="updateOrderStatus(order.id, $event)"
                             class="w-full min-w-[130px] text-xs rounded-xl py-1.5 pl-2.5 pr-7 font-bold transition-all shadow-2xs cursor-pointer ring-1 ring-inset"
-                            :class="{
-                                'bg-emerald-50 text-emerald-800 ring-emerald-600/30 hover:bg-emerald-100': order.shipping_status === 'terkirim',
-                                'bg-amber-50 text-amber-800 ring-amber-600/30 hover:bg-amber-100': order.shipping_status === 'dalam_proses',
-                                'bg-sky-50 text-sky-800 ring-sky-600/30 hover:bg-sky-100': order.shipping_status === 'proses_cair',
-                                'bg-rose-50 text-rose-800 ring-rose-600/30 hover:bg-rose-100': order.shipping_status === 'return',
-                                'bg-orange-50 text-orange-800 ring-orange-600/30 hover:bg-orange-100': order.shipping_status === 'bermasalah',
-                            }"
+                            :class="shippingStatusMeta(order.shipping_status).selectClass"
                         >
                             <option value="dalam_proses">Dalam Proses</option>
                             <option value="terkirim">Terkirim</option>
@@ -355,16 +338,11 @@ function disbursementBadge(order: any) {
                         </select>
                         <span
                             v-else
-                            class="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold ring-1 ring-inset"
-                            :class="{
-                                'bg-emerald-50 text-emerald-800 ring-emerald-600/30': order.shipping_status === 'terkirim',
-                                'bg-amber-50 text-amber-800 ring-amber-600/30': order.shipping_status === 'dalam_proses',
-                                'bg-sky-50 text-sky-800 ring-sky-600/30': order.shipping_status === 'proses_cair',
-                                'bg-rose-50 text-rose-800 ring-rose-600/30': order.shipping_status === 'return',
-                                'bg-orange-50 text-orange-800 ring-orange-600/30': order.shipping_status === 'bermasalah',
-                            }"
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold ring-1 ring-inset"
+                            :class="shippingStatusMeta(order.shipping_status).badgeClass"
                         >
-                            {{ shippingStatusLabel(order.shipping_status) }}
+                            <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(order.shipping_status).dotClass"></span>
+                            <span>{{ shippingStatusMeta(order.shipping_status).label }}</span>
                         </span>
 
                         <div v-if="disbursementBadge(order).label || order.advertiser_is_jd" class="mt-1.5 flex flex-col items-start gap-0.5">

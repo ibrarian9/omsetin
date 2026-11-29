@@ -19,6 +19,9 @@ import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import SortableTh from '@/Components/SortableTh.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
+import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
+import { courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
 import { useServerTableSort } from '@/composables/useServerTableSort';
 
 const props = defineProps<{
@@ -373,11 +376,23 @@ const trendChartConfig = computed(() => {
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
                                     <div class="flex items-center gap-1.5">
-                                        <span class="uppercase text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200">
-                                            {{ order.courier?.code }}
+                                        <span
+                                            class="inline-flex items-center gap-1.5 uppercase text-[11px] font-bold px-2 py-0.5 rounded-full ring-1 ring-inset"
+                                            :class="courierBadgeMeta(order.courier?.code).badgeClass"
+                                        >
+                                            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="courierBadgeMeta(order.courier?.code).dotClass"></span>
+                                            <span>{{ order.courier?.code }}</span>
                                         </span>
-                                        <span class="uppercase text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200">
-                                            {{ order.payment_method?.code }}
+                                        <PaymentMethodBadge
+                                            :code="order.payment_method?.code"
+                                            :name="order.payment_method?.name"
+                                            size="sm"
+                                        />
+                                    </div>
+                                    <div v-if="order.item_label" class="mt-1.5 flex items-center gap-1.5 max-w-[220px]">
+                                        <ProductBrandBadges :label="order.item_label" size="xs" />
+                                        <span class="text-[11px] text-slate-600 font-medium truncate" :title="order.item_label">
+                                            {{ order.item_label }}
                                         </span>
                                     </div>
                                 </td>
@@ -389,25 +404,11 @@ const trendChartConfig = computed(() => {
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <span
-                                        :class="{
-                                            'bg-emerald-50 text-emerald-800 ring-emerald-600/30': order.shipping_status === 'terkirim',
-                                            'bg-amber-50 text-amber-800 ring-amber-600/30': order.shipping_status === 'dalam_proses',
-                                            'bg-sky-50 text-sky-800 ring-sky-600/30': order.shipping_status === 'proses_cair',
-                                            'bg-rose-50 text-rose-800 ring-rose-600/30': order.shipping_status === 'return',
-                                            'bg-orange-50 text-orange-800 ring-orange-600/30': order.shipping_status === 'bermasalah',
-                                        }"
-                                        class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-full capitalize ring-1 ring-inset"
+                                        :class="shippingStatusMeta(order.shipping_status).badgeClass"
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-full ring-1 ring-inset"
                                     >
-                                        <span class="w-1.5 h-1.5 rounded-full"
-                                            :class="{
-                                                'bg-emerald-500': order.shipping_status === 'terkirim',
-                                                'bg-amber-500 animate-pulse': order.shipping_status === 'dalam_proses',
-                                                'bg-sky-500': order.shipping_status === 'proses_cair',
-                                                'bg-rose-500': order.shipping_status === 'return',
-                                                'bg-orange-500': order.shipping_status === 'bermasalah',
-                                            }"
-                                        ></span>
-                                        <span>{{ order.shipping_status.replace('_', ' ') }}</span>
+                                        <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(order.shipping_status).dotClass"></span>
+                                        <span>{{ shippingStatusMeta(order.shipping_status).label }}</span>
                                     </span>
                                 </td>
                             </tr>

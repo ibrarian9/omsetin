@@ -5,6 +5,9 @@ import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox } from '@/utils/number';
 import { formatFullCurrency } from '@/utils/chart';
 import { formatWhatsAppUrl } from '@/utils/regions';
+import { courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
+import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 import {
     ArrowLeft,
     ExternalLink,
@@ -17,16 +20,6 @@ import {
 const props = defineProps<{
     order: any;
 }>();
-
-const shippingStatusText = (s: string) => {
-    switch (s) {
-        case 'terkirim': return 'Terkirim';
-        case 'proses_cair': return 'Proses Cair';
-        case 'return': return 'Return';
-        case 'bermasalah': return 'Bermasalah';
-        default: return 'Dalam Proses';
-    }
-};
 </script>
 
 <template>
@@ -135,18 +128,39 @@ const shippingStatusText = (s: string) => {
                                 </div>
                             </div>
                             <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                                <div class="text-[10px] font-bold uppercase text-slate-400">Ekspedisi &amp; Resi</div>
-                                <div class="font-bold text-slate-900 mt-1">{{ order.courier?.name || '-' }}</div>
-                                <a v-if="order.tracking_number" :href="order.tracking_url" target="_blank" class="inline-flex items-center gap-1 font-mono text-indigo-600 hover:underline mt-0.5">
+                                <div class="text-[10px] font-bold uppercase text-slate-400">Ekspedisi, Bayar &amp; Resi</div>
+                                <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                                    <span
+                                        class="inline-flex items-center gap-1.5 uppercase font-bold text-[11px] px-2 py-0.5 rounded-full ring-1 ring-inset"
+                                        :class="courierBadgeMeta(order.courier?.code).badgeClass"
+                                    >
+                                        <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="courierBadgeMeta(order.courier?.code).dotClass"></span>
+                                        <span>{{ order.courier?.name || order.courier?.code || '-' }}</span>
+                                    </span>
+                                    <PaymentMethodBadge
+                                        :code="order.payment_method?.code"
+                                        :name="order.payment_method?.name"
+                                        size="xs"
+                                    />
+                                </div>
+                                <a v-if="order.tracking_number" :href="order.tracking_url" target="_blank" class="inline-flex items-center gap-1 font-mono text-indigo-600 hover:underline mt-1">
                                     <span>{{ order.tracking_number }}</span>
                                     <ExternalLink class="w-3 h-3" />
                                 </a>
-                                <span v-else class="text-slate-400 italic block mt-0.5">Belum ada resi</span>
+                                <span v-else class="text-slate-400 italic block mt-1">Belum ada resi</span>
                             </div>
                             <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
                                 <div class="text-[10px] font-bold uppercase text-slate-400">Status &amp; Closing</div>
-                                <div class="font-bold text-slate-900 mt-1">{{ shippingStatusText(order.shipping_status) }}</div>
-                                <div class="text-slate-600 font-mono mt-0.5">Tipe: {{ order.closing_type }} • Lead: {{ order.lead_source_code || '-' }}</div>
+                                <div class="mt-1">
+                                    <span
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ring-1 ring-inset"
+                                        :class="shippingStatusMeta(order.shipping_status).badgeClass"
+                                    >
+                                        <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(order.shipping_status).dotClass"></span>
+                                        <span>{{ shippingStatusMeta(order.shipping_status).label }}</span>
+                                    </span>
+                                </div>
+                                <div class="text-slate-600 font-mono mt-1">Tipe: {{ order.closing_type }} • Lead: {{ order.lead_source_code || '-' }}</div>
                             </div>
                         </div>
 
@@ -162,7 +176,12 @@ const shippingStatusText = (s: string) => {
                                 </thead>
                                 <tbody>
                                     <tr v-for="item in order.items" :key="item.id">
-                                        <td class="px-4 py-2.5 font-bold text-slate-900">{{ item.item_label }}</td>
+                                        <td class="px-4 py-2.5 font-bold text-slate-900">
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <ProductBrandBadges :label="item.item_label" size="xs" />
+                                                <span>{{ item.item_label }}</span>
+                                            </div>
+                                        </td>
                                         <td class="px-4 py-2.5 text-center font-mono">{{ formatBox(item.box_qty) }} Box</td>
                                         <td class="px-4 py-2.5 text-right font-mono">{{ formatFullCurrency(item.subtotal_revenue) }}</td>
                                         <td class="px-4 py-2.5 text-right font-mono text-slate-600">{{ formatFullCurrency(item.subtotal_cogs) }}</td>

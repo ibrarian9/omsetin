@@ -16,6 +16,9 @@ import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
+import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
+import { adPlatformMeta, courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
 import { useEscapeKey } from '@/composables/useEscapeKey';
 import { useClientPagination } from '@/composables/useClientPagination';
 import {
@@ -1136,7 +1139,17 @@ const trendChartConfig = computed(() => {
                                 </td>
                                 <td class="px-4 py-3.5">
                                     <div class="font-bold text-slate-900">{{ m.advertiser?.name || m.team?.name }}</div>
-                                    <div class="text-xs text-slate-400">{{ m.team?.name }}</div>
+                                    <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                                        <span
+                                            v-if="m.platform"
+                                            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ring-1 ring-inset"
+                                            :class="adPlatformMeta(m.platform?.code || m.platform?.name).badgeClass"
+                                        >
+                                            <span class="w-1.5 h-1.5 rounded-full" :class="adPlatformMeta(m.platform?.code || m.platform?.name).dotClass"></span>
+                                            <span>{{ adPlatformMeta(m.platform?.code || m.platform?.name).label }}</span>
+                                        </span>
+                                        <span class="text-xs text-slate-400">{{ m.team?.name }}</span>
+                                    </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ formatCurrency(m.total_spend_with_tax) }}</div>
@@ -1351,7 +1364,12 @@ const trendChartConfig = computed(() => {
                                 </thead>
                                 <tbody class="divide-y divide-slate-100">
                                     <tr v-for="prod in (detailPayload.sales_detail?.product_breakdown || [])" :key="prod.label" class="hover:bg-slate-50">
-                                        <td class="px-4 py-2.5 font-bold text-slate-900">{{ prod.label }}</td>
+                                        <td class="px-4 py-2.5 font-bold text-slate-900">
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <ProductBrandBadges :label="prod.label" size="xs" />
+                                                <span>{{ prod.label }}</span>
+                                            </div>
+                                        </td>
                                         <td class="px-4 py-2.5 text-center font-semibold">{{ prod.orders_count }} Order</td>
                                         <td class="px-4 py-2.5 text-center font-bold text-indigo-600">{{ formatBox(prod.box_qty) }} Box</td>
                                         <td class="px-4 py-2.5 text-right font-mono font-semibold text-slate-900">{{ formatCurrency(prod.revenue) }}</td>
@@ -1412,8 +1430,21 @@ const trendChartConfig = computed(() => {
                                             <div class="text-[11px] text-indigo-600 font-semibold">CS: {{ ord.cs_name }}</div>
                                         </td>
                                         <td class="px-4 py-3">
-                                            <div class="font-medium text-slate-800">{{ ord.item_label }}</div>
-                                            <div class="text-[11px] text-slate-500">{{ formatBox(ord.total_box) }} Box &bull; {{ ord.courier_code }} ({{ ord.payment_code }})</div>
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <ProductBrandBadges :label="ord.item_label" size="xs" />
+                                                <span class="font-medium text-slate-800">{{ ord.item_label }}</span>
+                                            </div>
+                                            <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                                <span>{{ formatBox(ord.total_box) }} Box</span>
+                                                <span
+                                                    class="inline-flex items-center gap-1 uppercase text-[10px] font-bold px-1.5 py-0.5 rounded-full ring-1 ring-inset"
+                                                    :class="courierBadgeMeta(ord.courier_code).badgeClass"
+                                                >
+                                                    <span class="w-1.5 h-1.5 rounded-full" :class="courierBadgeMeta(ord.courier_code).dotClass"></span>
+                                                    <span>{{ ord.courier_code }}</span>
+                                                </span>
+                                                <PaymentMethodBadge :code="ord.payment_code" size="xs" />
+                                            </div>
                                         </td>
                                         <td class="px-4 py-3 text-right whitespace-nowrap">
                                             <div class="font-mono text-slate-900 font-semibold">{{ formatCurrency(ord.gross_revenue) }}</div>
@@ -1431,16 +1462,11 @@ const trendChartConfig = computed(() => {
                                         </td>
                                         <td class="px-4 py-3 text-center whitespace-nowrap">
                                             <span
-                                                class="px-2.5 py-1 rounded-full text-[11px] font-bold capitalize"
-                                                :class="{
-                                                    'bg-emerald-50 text-emerald-700': ord.shipping_status === 'terkirim',
-                                                    'bg-amber-50 text-amber-700': ord.shipping_status === 'dalam_proses',
-                                                    'bg-rose-50 text-rose-700': ord.shipping_status === 'return',
-                                                    'bg-orange-50 text-orange-700': ord.shipping_status === 'bermasalah',
-                                                    'bg-sky-50 text-sky-700': ord.shipping_status === 'proses_cair',
-                                                }"
+                                                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ring-1 ring-inset"
+                                                :class="shippingStatusMeta(ord.shipping_status).badgeClass"
                                             >
-                                                {{ ord.shipping_status.replace('_', ' ') }}
+                                                <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(ord.shipping_status).dotClass"></span>
+                                                <span>{{ shippingStatusMeta(ord.shipping_status).label }}</span>
                                             </span>
                                         </td>
                                     </tr>

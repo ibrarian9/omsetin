@@ -5,6 +5,7 @@ import { ref, computed } from 'vue';
 import { Gift, PackageCheck, Truck, CheckCircle2, Clock } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 
 const props = defineProps<{
     shipments: any;
@@ -104,8 +105,11 @@ function statusBadge(status: string) {
                                 <div class="text-xs text-slate-500 line-clamp-2 max-w-xs">{{ s.shipping_address || s.customer?.address_detail || '-' }}</div>
                             </td>
                             <td class="px-4 py-3.5">
-                                <div class="font-bold text-indigo-700">{{ s.product?.name || 'Merchandise' }}</div>
-                                <div class="text-xs text-slate-500">Qty: {{ s.quantity }} unit</div>
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <ProductBrandBadges :label="s.product?.name || 'Merchandise'" :code="s.product?.sku" size="xs" />
+                                    <span class="font-bold text-slate-900">{{ s.product?.name || 'Merchandise' }}</span>
+                                </div>
+                                <div class="text-xs text-slate-500 mt-0.5">Qty: {{ s.quantity }} unit</div>
                             </td>
                             <td class="px-4 py-3.5">
                                 <div v-if="editingTrackingId === s.id" class="flex items-center gap-1.5">
@@ -130,7 +134,8 @@ function statusBadge(status: string) {
                                     v-if="canManage"
                                     :value="s.status"
                                     @change="updateStatus(s, ($event.target as HTMLSelectElement).value)"
-                                    class="text-xs rounded-xl border-slate-300 py-1 px-2.5 font-bold"
+                                    class="text-xs rounded-xl border-0 py-1 px-2.5 font-bold ring-1 ring-inset cursor-pointer"
+                                    :class="statusBadge(s.status).cls"
                                 >
                                     <option value="pending">Pending</option>
                                     <option value="packed">Dikemas</option>

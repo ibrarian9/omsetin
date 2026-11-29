@@ -54,8 +54,9 @@ class DashboardController extends Controller
                 'customer:id,name,phone_normalized',
                 'cs:id,name',
                 'courier:id,code,tracking_url_template',
-                'paymentMethod:id,code',
+                'paymentMethod:id,code,name',
                 'team:id,code,name',
+                'items:id,order_id,item_label',
             ])
             ->orderBy($sortBy, $sortDir)
             ->orderBy('id', 'desc')
@@ -64,6 +65,7 @@ class DashboardController extends Controller
 
         $recentOrders->getCollection()->transform(function (Order $o) {
             $o->setAttribute('tracking_url', $o->tracking_url);
+            $o->setAttribute('item_label', $o->items->first()?->item_label);
 
             return $o;
         });

@@ -6,6 +6,8 @@ import { ref, computed } from 'vue';
 import { Plus, Copy, Trash2, AlertTriangle, Sparkles, Save, ArrowLeft, Loader2, X, SlidersHorizontal, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo } from '@/utils/performance';
 import { INDONESIA_PROVINCES } from '@/utils/regions';
+import { paymentMethodMeta } from '@/utils/badges';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 
 const props = defineProps<{
     bundles: any[];
@@ -598,7 +600,10 @@ function submitBatch() {
                                         </option>
                                     </select>
                                     <div class="text-[10px] text-slate-500 flex items-center justify-between gap-1 px-1">
-                                        <span>Box: <b>{{ getBundle(row.product_bundle_id)?.total_box || 1 }}</b></span>
+                                        <span class="flex items-center gap-1">
+                                            <ProductBrandBadges :label="getBundle(row.product_bundle_id)?.name" :code="getBundle(row.product_bundle_id)?.code" size="xs" />
+                                            <span>Box: <b>{{ getBundle(row.product_bundle_id)?.total_box || 1 }}</b></span>
+                                        </span>
                                         <span class="flex items-center gap-1">
                                             <span>Tagihan: <b>{{ formatCurrency(getRowCogsInfo(row).cogs) }}</b></span>
                                             <span
@@ -626,21 +631,34 @@ function submitBatch() {
 
                                 <!-- Pembayaran & Ongkir -->
                                 <td class="p-2 space-y-1">
-                                    <select v-model="row.payment_method_id" class="w-full text-[11px] rounded-md border-slate-300 py-1 px-1.5">
+                                    <select
+                                        v-model="row.payment_method_id"
+                                        class="w-full text-[11px] rounded-md border-0 py-1 px-1.5 font-bold ring-1 ring-inset cursor-pointer"
+                                        :class="paymentMethodMeta(getPayment(row.payment_method_id)?.code).selectClass"
+                                    >
                                         <option v-for="p in paymentMethods" :key="p.id" :value="p.id">{{ p.name }}</option>
                                     </select>
                                     <div
                                         v-if="String(getPayment(row.payment_method_id)?.code || '').toUpperCase() === 'COD'"
-                                        class="text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded flex items-center justify-between gap-1"
+                                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded border flex items-center justify-between gap-1"
+                                        :class="paymentMethodMeta('COD').hintClass"
                                     >
                                         <span>COD 3,33%:</span>
                                         <span class="font-mono">{{ formatCurrency(calculateRowCodFee(row)) }}</span>
                                     </div>
                                     <div
                                         v-else-if="String(getPayment(row.payment_method_id)?.code || '').toUpperCase() === 'TRANSFER'"
-                                        class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"
+                                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded border"
+                                        :class="paymentMethodMeta('TRANSFER').hintClass"
                                     >
-                                        Transfer: Tanpa Tagihan COD • Rp 0
+                                        Transfer (TF): Rp 0
+                                    </div>
+                                    <div
+                                        v-else
+                                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded border"
+                                        :class="paymentMethodMeta(getPayment(row.payment_method_id)?.code).hintClass"
+                                    >
+                                        {{ paymentMethodMeta(getPayment(row.payment_method_id)?.code).label }}
                                     </div>
                                     <div class="flex items-center gap-1">
                                         <span class="text-[10px] text-slate-400">Ongkir:</span>

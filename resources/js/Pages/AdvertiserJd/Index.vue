@@ -21,6 +21,9 @@ import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import InteractiveChart from '@/Components/InteractiveChart.vue';
+import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
+import { courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
 import { useEscapeKey } from '@/composables/useEscapeKey';
 
 const props = defineProps<{
@@ -785,16 +788,30 @@ function payoutBadgeInfo(order: any) {
 
                                 <td class="px-4 py-3.5 align-top">
                                     <div class="font-semibold text-slate-900">{{ order.customer?.name }}</div>
-                                    <div class="text-xs text-slate-500 truncate max-w-[220px] mt-0.5">
-                                        {{ order.item_label }} ({{ formatBox(order.total_box) }} Box)
+                                    <div class="mt-1 flex items-center gap-1.5 max-w-[240px]">
+                                        <ProductBrandBadges :label="order.item_label" size="xs" />
+                                        <span class="text-xs text-slate-600 truncate" :title="order.item_label">
+                                            {{ order.item_label }} ({{ formatBox(order.total_box) }} Box)
+                                        </span>
                                     </div>
-                                    <div class="mt-0.5 flex items-center gap-2 text-xs text-slate-400 font-mono">
-                                        <span>{{ order.payment_method?.code }} • {{ order.courier?.code?.toUpperCase() }}</span>
+                                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                                        <PaymentMethodBadge
+                                            :code="order.payment_method?.code"
+                                            :name="order.payment_method?.name"
+                                            size="xs"
+                                        />
+                                        <span
+                                            class="inline-flex items-center gap-1 uppercase text-[10px] font-bold px-2 py-0.5 rounded-full ring-1 ring-inset"
+                                            :class="courierBadgeMeta(order.courier?.code).badgeClass"
+                                        >
+                                            <span class="w-1.5 h-1.5 rounded-full" :class="courierBadgeMeta(order.courier?.code).dotClass"></span>
+                                            <span>{{ order.courier?.code?.toUpperCase() }}</span>
+                                        </span>
                                         <a
                                             v-if="order.tracking_number"
                                             :href="order.tracking_url"
                                             target="_blank"
-                                            class="text-indigo-600 hover:underline inline-flex items-center gap-0.5"
+                                            class="font-mono text-indigo-600 hover:underline inline-flex items-center gap-0.5"
                                         >
                                             <span>{{ order.tracking_number }}</span>
                                             <ExternalLink class="w-3 h-3" />
@@ -819,13 +836,7 @@ function payoutBadgeInfo(order: any) {
                                         :value="order.shipping_status"
                                         @change="updateOrderShippingStatus(order.id, $event)"
                                         class="text-xs rounded-xl py-1.5 pl-2.5 pr-7 font-bold border-0 ring-1 ring-inset cursor-pointer"
-                                        :class="{
-                                            'bg-emerald-50 text-emerald-800 ring-emerald-600/30': order.shipping_status === 'terkirim',
-                                            'bg-amber-50 text-amber-800 ring-amber-600/30': order.shipping_status === 'dalam_proses',
-                                            'bg-sky-50 text-sky-800 ring-sky-600/30': order.shipping_status === 'proses_cair',
-                                            'bg-rose-50 text-rose-800 ring-rose-600/30': order.shipping_status === 'return',
-                                            'bg-orange-50 text-orange-800 ring-orange-600/30': order.shipping_status === 'bermasalah',
-                                        }"
+                                        :class="shippingStatusMeta(order.shipping_status).selectClass"
                                     >
                                         <option value="dalam_proses">Dalam Proses</option>
                                         <option value="terkirim">Terkirim (Sampai)</option>
@@ -835,16 +846,11 @@ function payoutBadgeInfo(order: any) {
                                     </select>
                                     <span
                                         v-else
-                                        class="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold ring-1 ring-inset capitalize"
-                                        :class="{
-                                            'bg-emerald-50 text-emerald-800 ring-emerald-600/30': order.shipping_status === 'terkirim',
-                                            'bg-amber-50 text-amber-800 ring-amber-600/30': order.shipping_status === 'dalam_proses',
-                                            'bg-sky-50 text-sky-800 ring-sky-600/30': order.shipping_status === 'proses_cair',
-                                            'bg-rose-50 text-rose-800 ring-rose-600/30': order.shipping_status === 'return',
-                                            'bg-orange-50 text-orange-800 ring-orange-600/30': order.shipping_status === 'bermasalah',
-                                        }"
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold ring-1 ring-inset"
+                                        :class="shippingStatusMeta(order.shipping_status).badgeClass"
                                     >
-                                        {{ order.shipping_status.replace('_', ' ') }}
+                                        <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(order.shipping_status).dotClass"></span>
+                                        <span>{{ shippingStatusMeta(order.shipping_status).label }}</span>
                                     </span>
                                 </td>
 

@@ -9,6 +9,8 @@ import {
     Trash2, Save, ArrowLeft, Loader2, ClipboardPaste, Cpu, Server, KeyRound, X, ChevronDown, ChevronUp, HelpCircle, Lock
 } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo } from '@/utils/performance';
+import { paymentMethodMeta } from '@/utils/badges';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 
 interface AiModelItem {
     id: string;
@@ -846,6 +848,9 @@ function saveDraftOrders() {
                                         {{ b.name }} — {{ formatCurrency(b.selling_price) }} ({{ b.total_box }} Box)
                                     </option>
                                 </select>
+                                <div v-if="getBundle(row.product_bundle_id)" class="mt-1 flex items-center gap-1.5">
+                                    <ProductBrandBadges :label="getBundle(row.product_bundle_id)?.name" :code="getBundle(row.product_bundle_id)?.code" size="xs" />
+                                </div>
                             </div>
 
                             <div class="lg:col-span-2">
@@ -862,17 +867,21 @@ function saveDraftOrders() {
 
                             <div class="lg:col-span-2">
                                 <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Pembayaran *</label>
-                                <select v-model="row.payment_method_id" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2 font-semibold">
+                                <select
+                                    v-model="row.payment_method_id"
+                                    class="w-full text-xs rounded-lg border-0 py-1.5 px-2 font-bold ring-1 ring-inset cursor-pointer"
+                                    :class="paymentMethodMeta(getPayment(row.payment_method_id)?.code).selectClass"
+                                >
                                     <option v-for="p in paymentMethods" :key="p.id" :value="p.id">{{ p.name }}</option>
                                 </select>
                                 <div
-                                    class="text-[10px] font-semibold mt-0.5"
-                                    :class="String(getPayment(row.payment_method_id)?.code || '').toUpperCase() === 'TRANSFER' ? 'text-emerald-700' : 'text-amber-700'"
+                                    class="text-[10px] font-semibold mt-1 px-1.5 py-0.5 rounded border inline-block"
+                                    :class="paymentMethodMeta(getPayment(row.payment_method_id)?.code).hintClass"
                                 >
                                     {{ String(getPayment(row.payment_method_id)?.code || '').toUpperCase() === 'COD'
                                         ? `COD 3,33%: ${formatCurrency(calculateRowCodFee(row))}`
                                         : String(getPayment(row.payment_method_id)?.code || '').toUpperCase() === 'TRANSFER'
-                                            ? 'Transfer: Rp 0'
+                                            ? 'Transfer (TF): Rp 0'
                                             : `Biaya: ${formatCurrency(calculateRowCodFee(row))}` }}
                                 </div>
                             </div>

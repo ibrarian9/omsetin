@@ -18,6 +18,8 @@ import ConfirmModal from '@/Components/ConfirmModal.vue';
 import SortableTh from '@/Components/SortableTh.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import InteractiveChart from '@/Components/InteractiveChart.vue';
+import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
+import { courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
 
 const props = defineProps<{
     orders: any;
@@ -488,10 +490,19 @@ const courierChartConfig = computed(() => {
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
                                     <div class="font-medium text-slate-900">{{ order.advertiser?.name || order.team?.name }}</div>
-                                    <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
-                                        <span class="uppercase text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                                            {{ order.courier?.code }}
+                                    <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                                        <span
+                                            class="inline-flex items-center gap-1 uppercase text-[10px] font-bold px-2 py-0.5 rounded-full ring-1 ring-inset"
+                                            :class="courierBadgeMeta(order.courier?.code).badgeClass"
+                                        >
+                                            <span class="w-1.5 h-1.5 rounded-full" :class="courierBadgeMeta(order.courier?.code).dotClass"></span>
+                                            <span>{{ order.courier?.code }}</span>
                                         </span>
+                                        <PaymentMethodBadge
+                                            :code="order.payment_method?.code || 'COD'"
+                                            :name="order.payment_method?.name"
+                                            size="xs"
+                                        />
                                         <span v-if="order.cs?.name" class="text-[11px] text-slate-500">
                                             CS: {{ order.cs.name }}
                                         </span>
@@ -500,7 +511,7 @@ const courierChartConfig = computed(() => {
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <div class="font-semibold text-slate-900">{{ formatCurrency(order.gross_revenue) }}</div>
                                     <div class="text-[11px] text-slate-500 font-sans mt-0.5">
-                                        Ongkir {{ formatCurrency(order.shipping_cost) }} • COD {{ formatCurrency(order.payment_fee_amount) }}
+                                        Ongkir {{ formatCurrency(order.shipping_cost) }} • <span class="text-amber-800 font-semibold">COD {{ formatCurrency(order.payment_fee_amount) }}</span>
                                     </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-extrabold text-indigo-600 font-mono whitespace-nowrap">
@@ -508,25 +519,11 @@ const courierChartConfig = computed(() => {
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <span
-                                        :class="{
-                                            'bg-cyan-50 text-cyan-800 ring-cyan-600/30': order.shipping_status === 'terkirim',
-                                            'bg-slate-100 text-slate-700 ring-slate-300': order.shipping_status === 'dalam_proses',
-                                            'bg-purple-50 text-purple-800 ring-purple-600/30': order.shipping_status === 'proses_cair',
-                                            'bg-rose-50 text-rose-800 ring-rose-600/30': order.shipping_status === 'return',
-                                            'bg-amber-50 text-amber-800 ring-amber-600/30': order.shipping_status === 'bermasalah',
-                                        }"
-                                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ring-1 ring-inset capitalize"
+                                        :class="shippingStatusMeta(order.shipping_status).badgeClass"
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ring-1 ring-inset"
                                     >
-                                        <span class="w-1.5 h-1.5 rounded-full"
-                                            :class="{
-                                                'bg-cyan-500': order.shipping_status === 'terkirim',
-                                                'bg-slate-400 animate-pulse': order.shipping_status === 'dalam_proses',
-                                                'bg-purple-500': order.shipping_status === 'proses_cair',
-                                                'bg-rose-500': order.shipping_status === 'return',
-                                                'bg-amber-500': order.shipping_status === 'bermasalah',
-                                            }"
-                                        ></span>
-                                        <span>{{ order.shipping_status.replace('_', ' ') }}</span>
+                                        <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(order.shipping_status).dotClass"></span>
+                                        <span>{{ shippingStatusMeta(order.shipping_status).label }}</span>
                                     </span>
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">

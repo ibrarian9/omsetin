@@ -25,6 +25,9 @@ import OrdersDataTable from '@/Components/OrdersDataTable.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
+import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
+import { courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
 import { useEscapeKey } from '@/composables/useEscapeKey';
 import { useServerTableSort } from '@/composables/useServerTableSort';
 import { useDebouncedCallback } from '@/composables/useDebounce';
@@ -1322,8 +1325,20 @@ function handlePerPageChange(nextPerPage: number) {
                         </div>
                         <div>
                             <h3 class="text-sm font-extrabold text-slate-900">Detail Order • {{ detailOrder.customer?.name }}</h3>
-                            <p class="text-[11px] text-slate-500 mt-0.5">
-                                {{ formatDate(detailOrder.order_date) }} (<span class="capitalize">{{ formatDayName(detailOrder.order_date) }}</span>) &bull; Status: <strong class="uppercase">{{ detailOrder.shipping_status }}</strong>
+                            <p class="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-1.5">
+                                <span>{{ formatDate(detailOrder.order_date) }} (<span class="capitalize">{{ formatDayName(detailOrder.order_date) }}</span>)</span>
+                                <span
+                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ring-1 ring-inset"
+                                    :class="shippingStatusMeta(detailOrder.shipping_status).badgeClass"
+                                >
+                                    <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(detailOrder.shipping_status).dotClass"></span>
+                                    <span>{{ shippingStatusMeta(detailOrder.shipping_status).label }}</span>
+                                </span>
+                                <PaymentMethodBadge
+                                    :code="detailOrder.payment_method?.code"
+                                    :name="detailOrder.payment_method?.name"
+                                    size="xs"
+                                />
                             </p>
                         </div>
                     </div>
@@ -1410,18 +1425,34 @@ function handlePerPageChange(nextPerPage: number) {
                                 <Package class="w-4 h-4 text-indigo-600 shrink-0" />
                                 <span>Produk &amp; Ekspedisi</span>
                             </div>
-                            <div v-if="detailOrder.items && detailOrder.items.length > 0" class="space-y-1">
-                                <div v-for="item in detailOrder.items" :key="item.id" class="flex justify-between gap-2 text-slate-700">
-                                    <span>{{ item.bundle?.name || 'Paket Order' }} ({{ formatBox(item.quantity_box) }} Box)</span>
-                                    <span class="font-mono font-semibold">{{ formatCurrency(item.subtotal_revenue) }}</span>
+                            <div v-if="detailOrder.items && detailOrder.items.length > 0" class="space-y-1.5">
+                                <div v-for="item in detailOrder.items" :key="item.id" class="flex items-center justify-between gap-2 text-slate-700">
+                                    <span class="flex items-center gap-1.5 min-w-0">
+                                        <ProductBrandBadges :label="item.bundle?.name || item.item_label || 'Paket Order'" size="xs" />
+                                        <span class="truncate">{{ item.bundle?.name || item.item_label || 'Paket Order' }} ({{ formatBox(item.quantity_box) }} Box)</span>
+                                    </span>
+                                    <span class="font-mono font-semibold shrink-0">{{ formatCurrency(item.subtotal_revenue) }}</span>
                                 </div>
                             </div>
                             <div v-else class="text-slate-600">Total Qty: <strong>{{ formatBox(detailOrder.total_box) }} Box</strong></div>
 
-                            <div class="pt-2 border-t border-slate-100 space-y-1 text-[11px]">
-                                <div class="flex justify-between">
+                            <div class="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
+                                <div class="flex items-center justify-between gap-2">
                                     <span class="text-slate-500">Ekspedisi &amp; Bayar:</span>
-                                    <span class="font-bold uppercase">{{ detailOrder.courier?.code }} • {{ detailOrder.payment_method?.code }}</span>
+                                    <span class="inline-flex items-center gap-1.5">
+                                        <span
+                                            class="inline-flex items-center gap-1 uppercase font-bold text-[10px] px-2 py-0.5 rounded-full ring-1 ring-inset"
+                                            :class="courierBadgeMeta(detailOrder.courier?.code).badgeClass"
+                                        >
+                                            <span class="w-1.5 h-1.5 rounded-full" :class="courierBadgeMeta(detailOrder.courier?.code).dotClass"></span>
+                                            <span>{{ detailOrder.courier?.code }}</span>
+                                        </span>
+                                        <PaymentMethodBadge
+                                            :code="detailOrder.payment_method?.code"
+                                            :name="detailOrder.payment_method?.name"
+                                            size="xs"
+                                        />
+                                    </span>
                                 </div>
                                 <div class="flex justify-between">
                                     <span class="text-slate-500">Nomor Resi:</span>

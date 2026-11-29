@@ -6,6 +6,8 @@ import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ViewModeToggle from '@/Components/ViewModeToggle.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
+import { primaryProductBrand } from '@/utils/badges';
 import { Deferred, Head, Link, router } from '@inertiajs/vue3';
 import { useClientPagination } from '@/composables/useClientPagination';
 import { formatBox } from '@/utils/number';
@@ -323,8 +325,11 @@ const provinceChartConfig = computed(() => ({
                 <div class="om-kpi-card border-t-indigo-600 flex items-center justify-between">
                     <div class="min-w-0 pr-2">
                         <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Produk Terlaris</div>
-                        <div class="text-base font-black text-slate-900 mt-1 truncate" :title="summary.top_product_name">
-                            {{ summary.top_product_name }}
+                        <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                            <ProductBrandBadges v-if="summary.top_product_name && summary.top_product_name !== '-'" :label="summary.top_product_name" size="xs" />
+                            <span class="text-base font-black text-slate-900 truncate" :title="summary.top_product_name">
+                                {{ summary.top_product_name }}
+                            </span>
                         </div>
                         <div class="text-xs text-indigo-700 font-bold mt-1">
                             {{ summary.top_product_orders }} order • {{ summary.unique_products_count }} varian
@@ -338,8 +343,11 @@ const provinceChartConfig = computed(() => ({
                 <div class="om-kpi-card border-t-emerald-500 flex items-center justify-between">
                     <div class="min-w-0 pr-2">
                         <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Juara Repeat Order</div>
-                        <div class="text-base font-black text-emerald-700 mt-1 truncate" :title="summary.top_repeat_product_name">
-                            {{ summary.top_repeat_product_name }}
+                        <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                            <ProductBrandBadges v-if="summary.top_repeat_product_name && summary.top_repeat_product_name !== '-'" :label="summary.top_repeat_product_name" size="xs" />
+                            <span class="text-base font-black text-emerald-700 truncate" :title="summary.top_repeat_product_name">
+                                {{ summary.top_repeat_product_name }}
+                            </span>
                         </div>
                         <div class="text-xs text-slate-600 mt-1">
                             <strong class="text-emerald-700">{{ summary.repeat_orders }} repeat</strong> ({{ summary.repeat_rate }}% total order)
@@ -486,12 +494,13 @@ const provinceChartConfig = computed(() => ({
                 </div>
 
                 <div v-if="productViewMode === 'card'" class="p-5 bg-slate-200/45 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                    <div v-for="(p, idx) in paginatedProducts" :key="p.label" class="om-card">
+                    <div v-for="(p, idx) in paginatedProducts" :key="p.label" class="om-card border-l-4" :class="primaryProductBrand(p.label).rowBorderClass">
                         <div class="om-card-header">
-                            <div class="flex items-center gap-2.5 min-w-0">
+                            <div class="flex items-center gap-2 min-w-0">
                                 <span class="h-7 w-7 rounded-lg bg-indigo-100 text-indigo-700 font-black text-xs flex items-center justify-center shrink-0">
                                     #{{ (productPage - 1) * productPerPage + idx + 1 }}
                                 </span>
+                                <ProductBrandBadges :label="p.label" size="xs" />
                                 <div class="font-extrabold text-sm text-slate-900 truncate">{{ p.label }}</div>
                             </div>
                             <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 font-mono">
@@ -542,12 +551,20 @@ const provinceChartConfig = computed(() => ({
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="(p, idx) in paginatedProducts" :key="p.label">
+                            <tr
+                                v-for="(p, idx) in paginatedProducts"
+                                :key="p.label"
+                                class="border-l-4"
+                                :class="primaryProductBrand(p.label).rowBorderClass"
+                            >
                                 <td class="px-4 py-3.5 text-center font-mono font-bold text-slate-400">
                                     {{ (productPage - 1) * productPerPage + idx + 1 }}
                                 </td>
                                 <td class="px-4 py-3.5 font-bold text-slate-900">
-                                    {{ p.label }}
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <ProductBrandBadges :label="p.label" size="xs" />
+                                        <span>{{ p.label }}</span>
+                                    </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ p.orders_count }} Order <span class="text-xs font-normal text-slate-500">({{ p.order_share }}%)</span></div>
@@ -702,9 +719,12 @@ const provinceChartConfig = computed(() => ({
                                     <div class="text-[11px] text-slate-500">{{ r.return_rate }}%</div>
                                 </div>
                             </div>
-                            <div class="text-xs text-slate-600 flex items-center justify-between pt-1">
-                                <span>Terlaris: <strong class="text-indigo-700">{{ r.top_product }}</strong></span>
-                                <span class="font-mono font-bold text-slate-900">{{ formatFullCurrency(r.gross_revenue) }}</span>
+                            <div class="text-xs text-slate-600 flex items-center justify-between gap-2 pt-1">
+                                <span class="flex items-center gap-1.5 min-w-0">
+                                    <ProductBrandBadges v-if="r.top_product && r.top_product !== '-'" :label="r.top_product" size="xs" />
+                                    <strong class="text-slate-800 truncate">{{ r.top_product }}</strong>
+                                </span>
+                                <span class="font-mono font-bold text-slate-900 shrink-0">{{ formatFullCurrency(r.gross_revenue) }}</span>
                             </div>
                         </div>
                     </div>
@@ -757,8 +777,11 @@ const provinceChartConfig = computed(() => ({
                                         Return: {{ r.return_orders }} ({{ r.return_rate }}%)
                                     </div>
                                 </td>
-                                <td class="px-4 py-3.5 text-xs font-semibold text-indigo-700">
-                                    {{ r.top_product }}
+                                <td class="px-4 py-3.5 text-xs font-semibold text-slate-800">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <ProductBrandBadges v-if="r.top_product && r.top_product !== '-'" :label="r.top_product" size="xs" />
+                                        <span>{{ r.top_product }}</span>
+                                    </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ formatFullCurrency(r.gross_revenue) }}</div>

@@ -6,6 +6,8 @@ import { computed, ref, watch } from 'vue';
 import { ArrowLeft, Sparkles, ChevronDown, ChevronUp, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo, modalRoleLabel } from '@/utils/performance';
 import { INDONESIA_PROVINCES } from '@/utils/regions';
+import { paymentMethodMeta } from '@/utils/badges';
+import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 
 const props = defineProps<{
     bundles: any[];
@@ -282,6 +284,10 @@ function submit() {
                                         {{ b.name }} — Omset {{ formatCurrency(b.selling_price) }} (Tagihan {{ formatCurrency(getBundleCogsForForm(b)) }} • {{ b.total_box }} Box)
                                     </option>
                                 </select>
+                                <div v-if="selectedBundle" class="mt-1.5 flex items-center gap-1.5">
+                                    <ProductBrandBadges :label="selectedBundle.name" :code="selectedBundle.code" size="xs" />
+                                    <span class="text-[11px] text-slate-500 truncate">{{ selectedBundle.code }}</span>
+                                </div>
                             </div>
 
                             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -293,14 +299,26 @@ function submit() {
                                 </div>
                                 <div>
                                     <label class="block text-xs font-semibold text-slate-700 mb-1">Pembayaran *</label>
-                                    <select v-model="form.payment_method_id" class="w-full text-xs rounded-lg border-slate-300 py-2">
+                                    <select
+                                        v-model="form.payment_method_id"
+                                        class="w-full text-xs rounded-lg border-0 py-2 font-bold ring-1 ring-inset transition cursor-pointer"
+                                        :class="paymentMethodMeta(selectedPayment?.code).selectClass"
+                                    >
                                         <option v-for="p in paymentMethods" :key="p.id" :value="p.id">{{ p.name }}</option>
                                     </select>
-                                    <p v-if="isCodPayment" class="text-[10px] text-amber-700 mt-1 font-medium">
-                                        COD 3,33%: <strong>{{ formatCurrency(codFee) }}</strong>
-                                    </p>
-                                    <p v-else-if="isTransferPayment" class="text-[10px] text-emerald-700 mt-1 font-medium">
-                                        Transfer: <strong>Rp 0</strong> biaya COD
+                                    <p
+                                        class="text-[10px] mt-1.5 px-2 py-0.5 rounded-md border font-semibold inline-block"
+                                        :class="paymentMethodMeta(selectedPayment?.code).hintClass"
+                                    >
+                                        <template v-if="isCodPayment">
+                                            COD 3,33%: <strong>{{ formatCurrency(codFee) }}</strong>
+                                        </template>
+                                        <template v-else-if="isTransferPayment">
+                                            Transfer (TF): <strong>Rp 0</strong> biaya COD
+                                        </template>
+                                        <template v-else>
+                                            {{ selectedPayment?.name || selectedPayment?.code }}
+                                        </template>
                                     </p>
                                 </div>
                                 <div>
