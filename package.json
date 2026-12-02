@@ -4,7 +4,9 @@
     "type": "module",
     "scripts": {
         "build": "vue-tsc && vite build",
-        "dev": "vite"
+        "dev": "vite",
+        "wa-bridge": "node scripts/patch-baileys.mjs --quiet && node wa-bridge/server.mjs",
+        "postinstall": "node scripts/patch-baileys.mjs"
     },
     "devDependencies": {
         "@inertiajs/vue3": "^2.0.0",
@@ -25,9 +27,13 @@
         "@laravel/multiplex": "^0.4.1"
     },
     "dependencies": {
+        "@hapi/boom": "^10.0.1",
+        "@whiskeysockets/baileys": "^7.0.0",
         "axios": "^1.21.1",
         "chart.js": "^4.6.2",
         "firebase": "^13.4.0",
-        "lucide-vue-next": "^1.0.0"
+        "lucide-vue-next": "^1.0.0",
+        "pino": "^10.4.0",
+        "qrcode": "^1.5.4"
     }
 }

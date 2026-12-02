@@ -4,7 +4,7 @@ import { Head, Link, Deferred, router, useForm, usePage } from '@inertiajs/vue3'
 import { ref, computed, watch } from 'vue';
 import {
     Plus, ShoppingBag, TrendingUp, DollarSign,
-    Truck, Wallet, BarChart3, PieChart, ChevronDown, ChevronRight, Calendar,
+    Truck, Wallet, Banknote, BarChart3, PieChart, ChevronDown, ChevronRight, Calendar,
     CheckCircle2, List, X, Lock, AlertTriangle,
     Eye, MapPin, Phone, Package, Trash2, RefreshCw, ExternalLink
 } from 'lucide-vue-next';
@@ -27,7 +27,7 @@ import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
 import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
-import { courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
+import { shippingStatusMeta } from '@/utils/badges';
 import { useEscapeKey } from '@/composables/useEscapeKey';
 import { useServerTableSort } from '@/composables/useServerTableSort';
 import { useDebouncedCallback } from '@/composables/useDebounce';
@@ -87,6 +87,9 @@ const props = defineProps<{
     bundles?: any[];
     permissions?: {
         can_manage_all_data?: boolean;
+        can_manage_jd_payouts?: boolean;
+        can_update_own_order_status?: boolean;
+        can_mark_own_jd_payout?: boolean;
         can_edit_orders?: boolean;
         can_delete_orders?: boolean;
         can_input_order?: boolean;
@@ -100,7 +103,16 @@ const page = usePage();
 const currentUserId = computed<number>(() => Number((page.props as any).auth?.user?.id || 0));
 const effectivePermissions = computed(() => props.permissions || (page.props as any).auth?.permissions || {});
 const canManageOrders = computed(() => Boolean(effectivePermissions.value?.can_manage_all_data));
-const canInputOrder = computed(() => effectivePermissions.value?.can_input_order !== false);
+const canManageJdPayouts = computed(() => Boolean(effectivePermissions.value?.can_manage_jd_payouts));
+const canUpdateOwnStatus = computed(() => Boolean(effectivePermissions.value?.can_update_own_order_status));
+const canMarkOwnJdPayout = computed(() => Boolean(effectivePermissions.value?.can_mark_own_jd_payout));
+const canUseBulkToolbar = computed(() =>
+    canManageOrders.value || canUpdateOwnStatus.value || canMarkOwnJdPayout.value
+);
+const canInputOrder = computed(() =>
+    effectivePermissions.value?.can_input_order !== false
+    && (!Array.isArray((page.props as any).auth?.allowed_menus) || (page.props as any).auth.allowed_menus.includes('orders_input'))
+);
 const isAutoSelfFilteredRole = computed(() =>
     Boolean(effectivePermissions.value?.is_advertiser || effectivePermissions.value?.is_junior_dealer)
 );
@@ -208,22 +220,96 @@ function editOrderFromDetail() {
     openEditModal(target);
 }
 
-// Bulk Selection & Actions (Finance Tim, Ketua Tim, Akuntansi, Owner)
+// Bulk Selection, Status Updates & JD Pencairan Actions
 const selectedOrderIds = ref<number[]>([]);
 const bulkStatus = ref<'dalam_proses' | 'terkirim' | 'proses_cair' | 'return' | 'bermasalah'>('terkirim');
 const bulkShippingNotes = ref('');
 const bulkBusy = ref(false);
 const showBulkDeleteModal = ref(false);
 
+const visibleOrdersById = computed<Map<number, any>>(() => {
+    const map = new Map<number, any>();
+    for (const o of props.orders?.data || []) {
+        map.set(Number(o.id), o);
+    }
+    for (const day of props.dailyGroups || []) {
+        for (const o of day.orders || []) {
+            map.set(Number(o.id), o);
+        }
+    }
+    return map;
+});
+
+function canUpdateOrderStatusRow(order: any): boolean {
+    if (canManageOrders.value) return true;
+    return canUpdateOwnStatus.value && Number(order?.advertiser_user_id || 0) === currentUserId.value;
+}
+
+function canMarkOrderPayoutRow(order: any): boolean {
+    if (!order?.advertiser_is_jd || order?.shipping_status !== 'terkirim' || order?.jd_payout_status === 'sudah_tf') {
+        return false;
+    }
+    if (canManageJdPayouts.value) return true;
+    return canMarkOwnJdPayout.value && Number(order?.advertiser_user_id || 0) === currentUserId.value;
+}
+
+const selectedOrdersList = computed<any[]>(() =>
+    selectedOrderIds.value.map((id) => visibleOrdersById.value.get(Number(id))).filter(Boolean)
+);
+
+const selectedStatusEditableIds = computed<number[]>(() =>
+    selectedOrdersList.value.filter(canUpdateOrderStatusRow).map((o) => Number(o.id))
+);
+
+const selectedTransferableJdOrders = computed<any[]>(() =>
+    selectedOrdersList.value.filter(canMarkOrderPayoutRow)
+);
+
+const showTransferModal = ref(false);
+const transferTargetLabel = ref('');
+const transferTargetAmount = ref(0);
+const transferForm = useForm({
+    order_ids: [] as number[],
+    transfer_reference: '',
+    notes: '',
+});
+
+function openTransferModalForOrders(targetOrders: any[]) {
+    const eligible = targetOrders.filter(canMarkOrderPayoutRow);
+    if (eligible.length === 0) return;
+
+    transferForm.clearErrors();
+    transferForm.order_ids = eligible.map((o) => Number(o.id));
+    transferForm.transfer_reference = '';
+    transferForm.notes = '';
+
+    const advNames = Array.from(new Set(eligible.map((o) => o.advertiser?.name || 'JD')));
+    transferTargetLabel.value = `${eligible.length} paket (${advNames.join(', ')})`;
+    transferTargetAmount.value = eligible.reduce((sum, o) => sum + Number(o.gross_profit || 0), 0);
+    showTransferModal.value = true;
+}
+
+function submitMarkTransferred() {
+    if (transferForm.order_ids.length === 0 || transferForm.processing) return;
+    transferForm.post(route('orders.mark-transferred'), {
+        preserveScroll: true,
+        onSuccess: () => {
+            showTransferModal.value = false;
+            selectedOrderIds.value = [];
+            transferForm.reset();
+        },
+    });
+}
+
 function clearSelection() {
     selectedOrderIds.value = [];
 }
 
 function submitBulkStatus() {
-    if (!canManageOrders.value || selectedOrderIds.value.length === 0 || bulkBusy.value) return;
+    if (!canUseBulkToolbar.value || selectedStatusEditableIds.value.length === 0 || bulkBusy.value) return;
     bulkBusy.value = true;
     router.patch(route('orders.bulk-status'), {
-        order_ids: selectedOrderIds.value,
+        order_ids: selectedStatusEditableIds.value,
         shipping_status: bulkStatus.value,
         shipping_notes: bulkShippingNotes.value || undefined,
     }, {
@@ -256,7 +342,9 @@ function confirmBulkDelete() {
 }
 
 useEscapeKey(() => {
-    if (showBulkDeleteModal.value && !bulkBusy.value) {
+    if (showTransferModal.value && !transferForm.processing) {
+        showTransferModal.value = false;
+    } else if (showBulkDeleteModal.value && !bulkBusy.value) {
         showBulkDeleteModal.value = false;
     } else if (showDeleteModal.value && !deletingBusy.value) {
         showDeleteModal.value = false;
@@ -687,10 +775,13 @@ function handlePerPageChange(nextPerPage: number) {
                         <div class="text-xl font-bold text-emerald-600 font-mono">
                             {{ formatCurrency(stats.totalGrossProfit) }}
                         </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            Margin: {{ stats.profitMargin }}%
+                        <div class="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                            <span>Margin: {{ stats.profitMargin }}%</span>
+                            <span v-if="(stats.jdReadyCount || 0) > 0" class="text-teal-700 font-bold">
+                                &bull; {{ stats.jdReadyCount }} Siap Cair
+                            </span>
                             <span v-if="(stats.jdDisbursedCount || 0) > 0" class="text-emerald-700 font-semibold">
-                                • {{ stats.jdDisbursedCount }} JD Cair
+                                &bull; {{ stats.jdDisbursedCount }} JD Cair
                             </span>
                         </div>
                     </div>
@@ -850,9 +941,9 @@ function handlePerPageChange(nextPerPage: number) {
                 </div>
             </div>
 
-            <!-- Bulk Action Toolbar (Finance Tim, Ketua Tim, Akuntansi, Owner) -->
+            <!-- Bulk Action Toolbar (Managers & Self-Service JD / Advertiser Accounts) -->
             <div
-                v-if="canManageOrders && selectedOrderIds.length > 0"
+                v-if="canUseBulkToolbar && selectedOrderIds.length > 0"
                 class="bg-slate-900 text-white rounded-xl px-4 py-3 shadow-lg flex flex-wrap items-center justify-between gap-3"
             >
                 <div class="flex items-center gap-2.5 text-xs">
@@ -863,32 +954,45 @@ function handlePerPageChange(nextPerPage: number) {
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
-                    <select
-                        v-model="bulkStatus"
-                        class="text-xs rounded-lg bg-slate-800 border-slate-700 text-white py-1.5 px-3"
-                    >
-                        <option value="dalam_proses">Dalam Proses</option>
-                        <option value="terkirim">Terkirim</option>
-                        <option value="proses_cair">Proses Cair</option>
-                        <option value="return">Return</option>
-                        <option value="bermasalah">Bermasalah</option>
-                    </select>
-                    <input
-                        type="text"
-                        v-model="bulkShippingNotes"
-                        placeholder="Catatan status (opsional)"
-                        class="text-xs rounded-lg bg-slate-800 border-slate-700 text-white placeholder-slate-400 py-1.5 px-3 w-44 sm:w-52"
-                    />
+                    <template v-if="selectedStatusEditableIds.length > 0">
+                        <select
+                            v-model="bulkStatus"
+                            class="text-xs rounded-lg bg-slate-800 border-slate-700 text-white py-1.5 px-3"
+                        >
+                            <option value="dalam_proses">Dalam Proses</option>
+                            <option value="terkirim">Terkirim</option>
+                            <option value="proses_cair">Proses Cair</option>
+                            <option value="return">Return</option>
+                            <option value="bermasalah">Bermasalah</option>
+                        </select>
+                        <input
+                            type="text"
+                            v-model="bulkShippingNotes"
+                            placeholder="Catatan status (opsional)"
+                            class="text-xs rounded-lg bg-slate-800 border-slate-700 text-white placeholder-slate-400 py-1.5 px-3 w-44 sm:w-52"
+                        />
+                        <button
+                            type="button"
+                            @click="submitBulkStatus"
+                            :disabled="bulkBusy"
+                            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                        >
+                            <RefreshCw class="w-3.5 h-3.5 shrink-0" />
+                            <span>Ubah Status ({{ selectedStatusEditableIds.length }})</span>
+                        </button>
+                    </template>
                     <button
+                        v-if="selectedTransferableJdOrders.length > 0"
                         type="button"
-                        @click="submitBulkStatus"
-                        :disabled="bulkBusy"
+                        @click="openTransferModalForOrders(selectedTransferableJdOrders)"
+                        :disabled="bulkBusy || transferForm.processing"
                         class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
                     >
-                        <RefreshCw class="w-3.5 h-3.5 shrink-0" />
-                        <span>Ubah Status Terpilih</span>
+                        <Banknote class="w-3.5 h-3.5 shrink-0" />
+                        <span>Tandai Cair / TF ({{ selectedTransferableJdOrders.length }})</span>
                     </button>
                     <button
+                        v-if="canManageOrders"
                         type="button"
                         @click="showBulkDeleteModal = true"
                         :disabled="bulkBusy"
@@ -1020,11 +1124,13 @@ function handlePerPageChange(nextPerPage: number) {
                                             :payment-methods="paymentMethods"
                                             :show-date="false"
                                             :can-manage="canManageOrders"
+                                            :permissions="effectivePermissions"
                                             :client-sort="true"
                                             v-model:selected-ids="selectedOrderIds"
                                             @detail="openDetailModal"
                                             @edit="openEditModal"
                                             @delete="openDeleteModal"
+                                            @mark-payout="openTransferModalForOrders([$event])"
                                         />
                                     </td>
                                 </tr>
@@ -1074,6 +1180,7 @@ function handlePerPageChange(nextPerPage: number) {
                         :payment-methods="paymentMethods"
                         :show-date="true"
                         :can-manage="canManageOrders"
+                        :permissions="effectivePermissions"
                         :sort-by="sortBy"
                         :sort-dir="sortDir"
                         v-model:selected-ids="selectedOrderIds"
@@ -1082,6 +1189,7 @@ function handlePerPageChange(nextPerPage: number) {
                         @detail="openDetailModal"
                         @edit="openEditModal"
                         @delete="openDeleteModal"
+                        @mark-payout="openTransferModalForOrders([$event])"
                     />
                 </div>
 
@@ -1428,8 +1536,8 @@ function handlePerPageChange(nextPerPage: number) {
                             <div v-if="detailOrder.items && detailOrder.items.length > 0" class="space-y-1.5">
                                 <div v-for="item in detailOrder.items" :key="item.id" class="flex items-center justify-between gap-2 text-slate-700">
                                     <span class="flex items-center gap-1.5 min-w-0">
-                                        <ProductBrandBadges :label="item.bundle?.name || item.item_label || 'Paket Order'" size="xs" />
-                                        <span class="truncate">{{ item.bundle?.name || item.item_label || 'Paket Order' }} ({{ formatBox(item.quantity_box) }} Box)</span>
+                                        <ProductBrandBadges :label="item.bundle?.name || item.item_label || 'Paket Order'" display="full" size="xs" />
+                                        <span class="text-[11px] font-bold text-slate-500 shrink-0">({{ formatBox(item.quantity_box) }} Box)</span>
                                     </span>
                                     <span class="font-mono font-semibold shrink-0">{{ formatCurrency(item.subtotal_revenue) }}</span>
                                 </div>
@@ -1440,12 +1548,8 @@ function handlePerPageChange(nextPerPage: number) {
                                 <div class="flex items-center justify-between gap-2">
                                     <span class="text-slate-500">Ekspedisi &amp; Bayar:</span>
                                     <span class="inline-flex items-center gap-1.5">
-                                        <span
-                                            class="inline-flex items-center gap-1 uppercase font-bold text-[10px] px-2 py-0.5 rounded-full ring-1 ring-inset"
-                                            :class="courierBadgeMeta(detailOrder.courier?.code).badgeClass"
-                                        >
-                                            <span class="w-1.5 h-1.5 rounded-full" :class="courierBadgeMeta(detailOrder.courier?.code).dotClass"></span>
-                                            <span>{{ detailOrder.courier?.code }}</span>
+                                        <span class="inline-flex items-center uppercase font-bold text-[10px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
+                                            {{ detailOrder.courier?.code || '-' }}
                                         </span>
                                         <PaymentMethodBadge
                                             :code="detailOrder.payment_method?.code"
@@ -1539,6 +1643,68 @@ function handlePerPageChange(nextPerPage: number) {
                         Tutup
                     </button>
                 </div>
+            </div>
+        </div>
+
+        <!-- Modal: Catat Pencairan Dana JD (Tandai Cair / Sudah TF) -->
+        <div
+            v-if="showTransferModal"
+            @click.self="!transferForm.processing && (showTransferModal = false)"
+            role="dialog"
+            aria-modal="true"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-emerald-50">
+                    <h3 class="text-sm font-bold text-emerald-900">Catat Pencairan Dana JD (Tandai Cair)</h3>
+                    <button type="button" @click="showTransferModal = false" class="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer">
+                        <X class="w-4 h-4" />
+                    </button>
+                </div>
+
+                <form @submit.prevent="submitMarkTransferred" class="p-5 space-y-4 text-xs">
+                    <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-900 space-y-1">
+                        <div>Target: <strong>{{ transferTargetLabel }}</strong></div>
+                        <div>Nominal Profit: <strong class="font-mono text-sm">{{ formatCurrency(transferTargetAmount) }}</strong></div>
+                    </div>
+
+                    <div v-if="transferForm.errors.order_ids" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                        {{ transferForm.errors.order_ids }}
+                    </div>
+
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Nomor Referensi / Bukti Transfer (Opsional)</label>
+                        <input
+                            type="text"
+                            v-model="transferForm.transfer_reference"
+                            placeholder="cth: TRF-BCA-2611-001"
+                            class="w-full text-xs rounded-xl border-slate-300 py-2 px-3 font-mono"
+                        />
+                    </div>
+
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Catatan (Opsional)</label>
+                        <input
+                            type="text"
+                            v-model="transferForm.notes"
+                            placeholder="cth: Konfirmasi pencairan via WhatsApp"
+                            class="w-full text-xs rounded-xl border-slate-300 py-2 px-3"
+                        />
+                    </div>
+
+                    <div class="flex justify-end gap-2 pt-2">
+                        <button type="button" @click="showTransferModal = false" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold cursor-pointer">
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            :disabled="transferForm.processing"
+                            class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                        >
+                            {{ transferForm.processing ? 'Menyimpan...' : 'Simpan Tandai Cair' }}
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     </AuthenticatedLayout>

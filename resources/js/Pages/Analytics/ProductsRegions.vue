@@ -325,13 +325,11 @@ const provinceChartConfig = computed(() => ({
                 <div class="om-kpi-card border-t-indigo-600 flex items-center justify-between">
                     <div class="min-w-0 pr-2">
                         <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Produk Terlaris</div>
-                        <div class="mt-1 flex flex-wrap items-center gap-1.5">
-                            <ProductBrandBadges v-if="summary.top_product_name && summary.top_product_name !== '-'" :label="summary.top_product_name" size="xs" />
-                            <span class="text-base font-black text-slate-900 truncate" :title="summary.top_product_name">
-                                {{ summary.top_product_name }}
-                            </span>
+                        <div class="mt-1.5">
+                            <ProductBrandBadges v-if="summary.top_product_name && summary.top_product_name !== '-'" :label="summary.top_product_name" display="full" size="sm" />
+                            <span v-else class="text-base font-black text-slate-900">-</span>
                         </div>
-                        <div class="text-xs text-indigo-700 font-bold mt-1">
+                        <div class="text-xs text-indigo-700 font-bold mt-1.5">
                             {{ summary.top_product_orders }} order • {{ summary.unique_products_count }} varian
                         </div>
                     </div>
@@ -343,13 +341,11 @@ const provinceChartConfig = computed(() => ({
                 <div class="om-kpi-card border-t-emerald-500 flex items-center justify-between">
                     <div class="min-w-0 pr-2">
                         <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Juara Repeat Order</div>
-                        <div class="mt-1 flex flex-wrap items-center gap-1.5">
-                            <ProductBrandBadges v-if="summary.top_repeat_product_name && summary.top_repeat_product_name !== '-'" :label="summary.top_repeat_product_name" size="xs" />
-                            <span class="text-base font-black text-emerald-700 truncate" :title="summary.top_repeat_product_name">
-                                {{ summary.top_repeat_product_name }}
-                            </span>
+                        <div class="mt-1.5">
+                            <ProductBrandBadges v-if="summary.top_repeat_product_name && summary.top_repeat_product_name !== '-'" :label="summary.top_repeat_product_name" display="full" size="sm" />
+                            <span v-else class="text-base font-black text-emerald-700">-</span>
                         </div>
-                        <div class="text-xs text-slate-600 mt-1">
+                        <div class="text-xs text-slate-600 mt-1.5">
                             <strong class="text-emerald-700">{{ summary.repeat_orders }} repeat</strong> ({{ summary.repeat_rate }}% total order)
                         </div>
                     </div>
@@ -500,8 +496,7 @@ const provinceChartConfig = computed(() => ({
                                 <span class="h-7 w-7 rounded-lg bg-indigo-100 text-indigo-700 font-black text-xs flex items-center justify-center shrink-0">
                                     #{{ (productPage - 1) * productPerPage + idx + 1 }}
                                 </span>
-                                <ProductBrandBadges :label="p.label" size="xs" />
-                                <div class="font-extrabold text-sm text-slate-900 truncate">{{ p.label }}</div>
+                                <ProductBrandBadges :label="p.label" display="full" size="sm" />
                             </div>
                             <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 font-mono">
                                 {{ p.order_share }}%
@@ -560,11 +555,8 @@ const provinceChartConfig = computed(() => ({
                                 <td class="px-4 py-3.5 text-center font-mono font-bold text-slate-400">
                                     {{ (productPage - 1) * productPerPage + idx + 1 }}
                                 </td>
-                                <td class="px-4 py-3.5 font-bold text-slate-900">
-                                    <div class="flex flex-wrap items-center gap-1.5">
-                                        <ProductBrandBadges :label="p.label" size="xs" />
-                                        <span>{{ p.label }}</span>
-                                    </div>
+                                <td class="px-4 py-3.5">
+                                    <ProductBrandBadges :label="p.label" display="full" size="xs" />
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ p.orders_count }} Order <span class="text-xs font-normal text-slate-500">({{ p.order_share }}%)</span></div>
@@ -721,8 +713,8 @@ const provinceChartConfig = computed(() => ({
                             </div>
                             <div class="text-xs text-slate-600 flex items-center justify-between gap-2 pt-1">
                                 <span class="flex items-center gap-1.5 min-w-0">
-                                    <ProductBrandBadges v-if="r.top_product && r.top_product !== '-'" :label="r.top_product" size="xs" />
-                                    <strong class="text-slate-800 truncate">{{ r.top_product }}</strong>
+                                    <ProductBrandBadges v-if="r.top_product && r.top_product !== '-'" :label="r.top_product" display="full" size="xs" />
+                                    <span v-else class="text-slate-400">-</span>
                                 </span>
                                 <span class="font-mono font-bold text-slate-900 shrink-0">{{ formatFullCurrency(r.gross_revenue) }}</span>
                             </div>
@@ -777,11 +769,9 @@ const provinceChartConfig = computed(() => ({
                                         Return: {{ r.return_orders }} ({{ r.return_rate }}%)
                                     </div>
                                 </td>
-                                <td class="px-4 py-3.5 text-xs font-semibold text-slate-800">
-                                    <div class="flex flex-wrap items-center gap-1.5">
-                                        <ProductBrandBadges v-if="r.top_product && r.top_product !== '-'" :label="r.top_product" size="xs" />
-                                        <span>{{ r.top_product }}</span>
-                                    </div>
+                                <td class="px-4 py-3.5">
+                                    <ProductBrandBadges v-if="r.top_product && r.top_product !== '-'" :label="r.top_product" display="full" size="xs" />
+                                    <span v-else class="text-xs text-slate-400">-</span>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ formatFullCurrency(r.gross_revenue) }}</div>

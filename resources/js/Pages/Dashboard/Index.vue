@@ -21,7 +21,7 @@ import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
 import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
-import { courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
+import { shippingStatusMeta } from '@/utils/badges';
 import { useServerTableSort } from '@/composables/useServerTableSort';
 
 const props = defineProps<{
@@ -342,6 +342,7 @@ const trendChartConfig = computed(() => {
                                 <th class="px-4 py-3.5">Resi Ekspedisi</th>
                                 <th class="px-4 py-3.5">CS &amp; Tim</th>
                                 <th class="px-4 py-3.5">Pelanggan</th>
+                                <th class="px-4 py-3.5">Paket</th>
                                 <th class="px-4 py-3.5">Kurir &amp; Bayar</th>
                                 <SortableTh label="Omset" column="gross_revenue" :sort-by="sortBy" :sort-dir="sortDir" align="right" @sort="handleSort" />
                                 <SortableTh label="Gross Profit" column="gross_profit" :sort-by="sortBy" :sort-dir="sortDir" align="right" @sort="handleSort" />
@@ -375,25 +376,26 @@ const trendChartConfig = computed(() => {
                                     <div class="text-xs text-slate-400 font-mono">{{ order.customer?.phone_normalized }}</div>
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
-                                    <div class="flex items-center gap-1.5">
-                                        <span
-                                            class="inline-flex items-center gap-1.5 uppercase text-[11px] font-bold px-2 py-0.5 rounded-full ring-1 ring-inset"
-                                            :class="courierBadgeMeta(order.courier?.code).badgeClass"
-                                        >
-                                            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="courierBadgeMeta(order.courier?.code).dotClass"></span>
-                                            <span>{{ order.courier?.code }}</span>
+                                    <ProductBrandBadges
+                                        v-if="order.item_label"
+                                        :label="order.item_label"
+                                        display="full"
+                                        size="xs"
+                                        class="max-w-[190px]"
+                                    />
+                                    <span v-else class="text-xs text-slate-400">-</span>
+                                </td>
+                                <td class="px-4 py-3.5 whitespace-nowrap">
+                                    <div class="inline-flex items-center gap-1.5">
+                                        <span class="inline-flex items-center justify-center min-w-[46px] uppercase text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
+                                            {{ order.courier?.code || '-' }}
                                         </span>
                                         <PaymentMethodBadge
                                             :code="order.payment_method?.code"
                                             :name="order.payment_method?.name"
                                             size="sm"
+                                            class="min-w-[54px] justify-center"
                                         />
-                                    </div>
-                                    <div v-if="order.item_label" class="mt-1.5 flex items-center gap-1.5 max-w-[220px]">
-                                        <ProductBrandBadges :label="order.item_label" size="xs" />
-                                        <span class="text-[11px] text-slate-600 font-medium truncate" :title="order.item_label">
-                                            {{ order.item_label }}
-                                        </span>
                                     </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-semibold text-slate-900 font-mono whitespace-nowrap">
@@ -413,7 +415,7 @@ const trendChartConfig = computed(() => {
                                 </td>
                             </tr>
                             <tr v-if="!recentOrders?.data || recentOrders.data.length === 0">
-                                <td colspan="8" class="text-center py-10 text-slate-400">
+                                <td colspan="9" class="text-center py-10 text-slate-400">
                                     Belum ada data transaksi untuk filter ini.
                                 </td>
                             </tr>

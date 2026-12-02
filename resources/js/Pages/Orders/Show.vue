@@ -5,7 +5,7 @@ import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox } from '@/utils/number';
 import { formatFullCurrency } from '@/utils/chart';
 import { formatWhatsAppUrl } from '@/utils/regions';
-import { courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
+import { shippingStatusMeta } from '@/utils/badges';
 import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 import {
@@ -130,12 +130,8 @@ const props = defineProps<{
                             <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
                                 <div class="text-[10px] font-bold uppercase text-slate-400">Ekspedisi, Bayar &amp; Resi</div>
                                 <div class="mt-1 flex flex-wrap items-center gap-1.5">
-                                    <span
-                                        class="inline-flex items-center gap-1.5 uppercase font-bold text-[11px] px-2 py-0.5 rounded-full ring-1 ring-inset"
-                                        :class="courierBadgeMeta(order.courier?.code).badgeClass"
-                                    >
-                                        <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="courierBadgeMeta(order.courier?.code).dotClass"></span>
-                                        <span>{{ order.courier?.name || order.courier?.code || '-' }}</span>
+                                    <span class="inline-flex items-center uppercase font-bold text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
+                                        {{ order.courier?.name || order.courier?.code || '-' }}
                                     </span>
                                     <PaymentMethodBadge
                                         :code="order.payment_method?.code"
@@ -176,11 +172,8 @@ const props = defineProps<{
                                 </thead>
                                 <tbody>
                                     <tr v-for="item in order.items" :key="item.id">
-                                        <td class="px-4 py-2.5 font-bold text-slate-900">
-                                            <div class="flex flex-wrap items-center gap-1.5">
-                                                <ProductBrandBadges :label="item.item_label" size="xs" />
-                                                <span>{{ item.item_label }}</span>
-                                            </div>
+                                        <td class="px-4 py-2.5">
+                                            <ProductBrandBadges :label="item.item_label" display="full" size="xs" />
                                         </td>
                                         <td class="px-4 py-2.5 text-center font-mono">{{ formatBox(item.box_qty) }} Box</td>
                                         <td class="px-4 py-2.5 text-right font-mono">{{ formatFullCurrency(item.subtotal_revenue) }}</td>

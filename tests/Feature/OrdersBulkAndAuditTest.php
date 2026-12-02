@@ -352,7 +352,6 @@ class OrdersBulkAndAuditTest extends TestCase
             '/performance/members',
             '/analytics/products-regions',
             '/cs-activity',
-            '/advertiser-jd',
             '/orders',
             '/orders?tab=daily',
             '/orders/create',
@@ -629,7 +628,7 @@ class OrdersBulkAndAuditTest extends TestCase
             'shipping_status' => 'terkirim',
         ]);
 
-        $this->actingAs($dealerAziz)->post('/advertiser-jd/mark-transferred', [
+        $this->actingAs($dealerAziz)->post('/orders/mark-transferred', [
             'order_ids' => [$jdOrder->id],
             'transfer_reference' => 'TRX-UNIQ-001',
         ])->assertRedirect();
@@ -639,7 +638,7 @@ class OrdersBulkAndAuditTest extends TestCase
         $this->assertSame(1, JdPayoutRequest::withoutGlobalScopes()->where('advertiser_user_id', $jdMela->id)->count());
 
         // Attempting to transfer the exact same order a second time must fail validation cleanly
-        $this->actingAs($dealerAziz)->post('/advertiser-jd/mark-transferred', [
+        $this->actingAs($dealerAziz)->post('/orders/mark-transferred', [
             'order_ids' => [$jdOrder->id],
             'transfer_reference' => 'TRX-UNIQ-002',
         ])->assertSessionHasErrors('order_ids');

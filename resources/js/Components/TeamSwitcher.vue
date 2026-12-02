@@ -25,6 +25,7 @@ function switchTeam(e: Event) {
             <span>Tim:</span>
         </div>
         <select
+            v-if="teamContext.canAccessAll || (teamContext.availableTeams?.length || 0) > 1"
             :value="teamContext.activeTeamId"
             @change="switchTeam"
             class="rounded-lg border-slate-300 py-1.5 pl-3 pr-8 text-xs font-semibold text-slate-800 shadow-xs focus:border-indigo-500 focus:ring-indigo-500 bg-white hover:border-slate-400 transition"
@@ -40,6 +41,13 @@ function switchTeam(e: Event) {
                 {{ team.name }} — {{ team.code }}
             </option>
         </select>
+        <span
+            v-else
+            class="inline-flex items-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 select-none"
+            title="Tim terkunci ke akun Anda (bukan tombol)"
+        >
+            {{ teamContext.availableTeams?.[0] ? `${teamContext.availableTeams[0].name} — ${teamContext.availableTeams[0].code}` : 'Belum Ada Tim' }}
+        </span>
     </div>
 </template>
 

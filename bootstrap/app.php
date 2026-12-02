@@ -18,7 +18,18 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\SetActiveTeamContext::class,
         ]);
 
-        //
+        $middleware->alias([
+            'menu' => \App\Http\Middleware\EnsureMenuAccess::class,
+        ]);
+
+        $middleware->redirectUsersTo(function (Request $request): string {
+            $user = $request->user();
+            if (!$user) {
+                return route('login');
+            }
+
+            return route(app(\App\Services\MenuAccessService::class)->firstAccessibleRouteName($user));
+        });
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\MenuAccessService;
 use Closure;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
@@ -85,6 +86,6 @@ class RegisteredUserController extends Controller
             'request' => $request,
         ]);
 
-        return redirect(route('dashboard', absolute: false));
+        return app(MenuAccessService::class)->intendedRedirect($user, $request);
     }
 }

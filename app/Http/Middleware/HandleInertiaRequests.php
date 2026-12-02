@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\MenuAccessService;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -31,6 +32,8 @@ class HandleInertiaRequests extends Middleware
     {
         $user = $request->user();
         $authCtx = $user?->resolveInertiaAuthContext();
+        $menuAccess = app(MenuAccessService::class);
+        $activeTeamId = $authCtx['active_team_id'] ?? null;
 
         return [
             ...parent::share($request),
@@ -40,6 +43,9 @@ class HandleInertiaRequests extends Middleware
                 'is_team_finance' => $authCtx['is_team_finance'] ?? false,
                 'is_team_leader' => $authCtx['is_team_leader'] ?? false,
                 'permissions' => $authCtx['permissions'] ?? null,
+                'allowed_menus' => $user ? $menuAccess->allowedMenusForUser($user, $activeTeamId) : [],
+                'effective_role_key' => $user ? $menuAccess->resolveEffectiveRoleKey($user, $activeTeamId) : null,
+                'home_route' => $user ? $menuAccess->firstAccessibleRouteName($user, $activeTeamId) : 'dashboard',
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),

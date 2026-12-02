@@ -56,4 +56,12 @@ return [
         'project_id' => env('FIREBASE_PROJECT_ID', env('VITE_FIREBASE_PROJECT_ID')),
     ],
 
+    'whatsapp_bridge' => [
+        'enabled' => filter_var(env('WA_BRIDGE_ENABLED', true), FILTER_VALIDATE_BOOL),
+        'url' => env('WA_BRIDGE_URL', 'http://127.0.0.1:3100'),
+        'secret' => env('WA_BRIDGE_SECRET', 'omsetin-local-wa-bridge-secret'),
+        'timeout' => (int) env('WA_BRIDGE_TIMEOUT', 25),
+        'timezone' => env('WA_BRIDGE_TIMEZONE', 'Asia/Jakarta'),
+    ],
+
 ];

@@ -13,6 +13,8 @@ use Tests\TestCase;
 
 class FinancialSystemTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_financial_calculator_computes_cod_fee_and_return_profit_accurately(): void
     {
         $calculator = new OrderFinancialCalculator();
@@ -51,7 +53,7 @@ class FinancialSystemTest extends TestCase
 
     public function test_orders_page_renders_with_transactions(): void
     {
-        $owner = User::where('global_role', 'owner')->first();
+        $owner = User::where('global_role', 'owner')->first() ?? User::factory()->create(['global_role' => 'owner']);
 
         $response = $this->actingAs($owner)->get('/orders?tab=all');
         $response->assertStatus(200);
@@ -86,7 +88,7 @@ class FinancialSystemTest extends TestCase
 
     public function test_ads_daily_analysis_renders(): void
     {
-        $owner = User::where('global_role', 'owner')->first();
+        $owner = User::where('global_role', 'owner')->first() ?? User::factory()->create(['global_role' => 'owner']);
 
         $response = $this->actingAs($owner)->get('/ads/daily-analysis');
         $response->assertStatus(200);
@@ -95,7 +97,7 @@ class FinancialSystemTest extends TestCase
 
     public function test_performance_pages_render(): void
     {
-        $owner = User::where('global_role', 'owner')->first();
+        $owner = User::where('global_role', 'owner')->first() ?? User::factory()->create(['global_role' => 'owner']);
 
         $response = $this->actingAs($owner)->get('/performance/teams');
         $response->assertStatus(200);
@@ -114,7 +116,7 @@ class FinancialSystemTest extends TestCase
 
     public function test_cod_reconciliation_page_renders(): void
     {
-        $owner = User::where('global_role', 'owner')->first();
+        $owner = User::where('global_role', 'owner')->first() ?? User::factory()->create(['global_role' => 'owner']);
 
         $response = $this->actingAs($owner)->get('/finance/cod-reconciliation');
         $response->assertStatus(200);
@@ -924,53 +926,46 @@ TXT;
         $this->assertNull($advDeliveredOrder->jd_eligible_at);
         $this->assertEquals('belum_sampai', $leaderOrder->jd_payout_status);
 
-        // 3. Portal JD & Advertiser monitors JD (Mela) + Advertiser (Nabila), excludes Ketua Tim (Aziz),
-        //    and gives siap_cair_count = 0 for Advertiser (Nabila).
-        $portalRes = $this->actingAs($jdMela)
-            ->get('/advertiser-jd?start_date=2026-11-01&end_date=2026-11-30')
+        // 3. /advertiser-jd portal route has been removed; JD & Advertiser manage orders & payouts in Daftar Order (/orders).
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('advertiser-jd.index'));
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('advertiser-jd.mark-transferred'));
+        $this->actingAs($jdMela)->get('/advertiser-jd')->assertNotFound();
+
+        $this->actingAs($jdMela)
+            ->get('/orders?start_date=2026-11-01&end_date=2026-11-30')
             ->assertOk()
             ->assertInertia(fn ($page) => $page
-                ->component('AdvertiserJd/Index')
-                ->has('advertiserSummaries.0.delivered_orders')
-                ->has('advertiserSummaries.0.ad_spend')
+                ->component('Orders/Index')
+                ->where('permissions.can_update_own_order_status', true)
+                ->where('permissions.can_mark_own_jd_payout', true)
+                ->where('stats.jdReadyCount', 1)
                 ->has('orders.data')
-                ->has('payoutLogs')
             );
-
-        $advSummaries = collect($portalRes->original->getData()['page']['props']['advertiserSummaries']);
-        $advIdsInPortal = $advSummaries->pluck('advertiser_id')->all();
-        $this->assertContains($jdMela->id, $advIdsInPortal);
-        $this->assertContains($advNabila->id, $advIdsInPortal);
-        $this->assertNotContains($azizLeader->id, $advIdsInPortal);
-        $nabilaSummary = $advSummaries->firstWhere('advertiser_id', $advNabila->id);
-        $this->assertFalse($nabilaSummary['is_junior_dealer']);
-        $this->assertEquals(0, $nabilaSummary['siap_cair_count']);
-        $this->assertEquals(0.0, (float) $nabilaSummary['siap_cair_profit']);
 
         // 4. Undelivered JD order, Advertiser (non-JD) delivered order, and Ketua Tim order CANNOT be marked Sudah TF / Cair
         $this->actingAs($owner)
-            ->post('/advertiser-jd/mark-transferred', [
+            ->post('/orders/mark-transferred', [
                 'order_ids' => [$undeliveredOrder->id],
                 'transfer_reference' => 'SHOULD-FAIL',
             ])
             ->assertSessionHasErrors('order_ids');
 
         $this->actingAs($owner)
-            ->post('/advertiser-jd/mark-transferred', [
+            ->post('/orders/mark-transferred', [
                 'order_ids' => [$advDeliveredOrder->id],
                 'transfer_reference' => 'SHOULD-FAIL-NON-JD',
             ])
             ->assertSessionHasErrors('order_ids');
 
         $this->actingAs($owner)
-            ->post('/advertiser-jd/mark-transferred', [
+            ->post('/orders/mark-transferred', [
                 'order_ids' => [$leaderOrder->id],
                 'transfer_reference' => 'SHOULD-FAIL-LEADER',
             ])
             ->assertSessionHasErrors('order_ids');
 
-        // 5. Updating undelivered JD order to 'terkirim' automatically transitions it to 'siap_cair' (Bisa Dicairkan)
-        $this->actingAs($azizLeader)
+        // 5. Updating undelivered JD order to 'terkirim' automatically transitions it to 'siap_cair' (JD can also update her own order status)
+        $this->actingAs($jdMela)
             ->patch("/orders/{$undeliveredOrder->id}/status", ['shipping_status' => 'terkirim'])
             ->assertRedirect();
         $undeliveredOrder->refresh();
@@ -997,20 +992,28 @@ TXT;
         $advDeliveredOrder->refresh();
         $this->assertEquals('belum_sampai', $advDeliveredOrder->jd_payout_status);
 
-        // Regular JD user CANNOT mark Sudah Dicairkan themselves
-        $this->actingAs($jdMela)
-            ->post('/advertiser-jd/mark-transferred', [
-                'order_ids' => [$deliveredOrder->id],
-                'transfer_reference' => 'FAKE-TF',
+        // Regular Advertiser (non-JD) CANNOT mark Sudah Dicairkan even on her own order
+        $this->actingAs($advNabila)
+            ->post('/orders/mark-transferred', [
+                'order_ids' => [$advDeliveredOrder->id],
+                'transfer_reference' => 'FAKE-TF-ADV',
             ])
             ->assertForbidden();
 
-        // Owner/Leader directly clicks Tandai Cair on delivered JD order (no Minta Cair step, comm via WA)
-        $this->actingAs($owner)
-            ->post('/advertiser-jd/mark-transferred', [
+        // JD CANNOT mark someone else's order or Leader's order as Sudah Dicairkan
+        $this->actingAs($jdMela)
+            ->post('/orders/mark-transferred', [
+                'order_ids' => [$leaderOrder->id],
+                'transfer_reference' => 'FAKE-TF-OTHER',
+            ])
+            ->assertForbidden();
+
+        // Logged-in JD user CAN mark her OWN delivered JD order as Sudah Dicairkan / TF directly in Daftar Order
+        $this->actingAs($jdMela)
+            ->post('/orders/mark-transferred', [
                 'order_ids' => [$deliveredOrder->id],
                 'transfer_reference' => 'TRF-BCA-2611-999',
-                'notes' => 'Konfirmasi via WhatsApp',
+                'notes' => 'Dicatat cair mandiri di Daftar Order',
             ])
             ->assertRedirect();
 
@@ -1099,13 +1102,7 @@ TXT;
                 ->where('dailyGroups.0.total_box', fn ($val) => abs((float) $val - 0.3) < 0.0001 && strlen((string) $val) <= 5)
             );
 
-        $this->actingAs($owner)->get('/advertiser-jd?start_date=2026-10-15&end_date=2026-10-15')
-            ->assertOk()
-            ->assertInertia(fn ($page) => $page
-                ->where('summary.totalBox', fn ($val) => abs((float) $val - 0.3) < 0.0001 && strlen((string) $val) <= 5)
-            );
-
-        // Switching payment method on Daftar Order from COD -> TRANSFER automatically updates Rekon COD & snapshot & Portal JD
+        // Switching payment method on Daftar Order from COD -> TRANSFER automatically updates Rekon COD & snapshot
         $order1 = \App\Models\Order::withoutGlobalScopes()
             ->whereHas('customer', fn ($q) => $q->where('phone_normalized', '6281200009001'))
             ->firstOrFail();
@@ -1209,9 +1206,10 @@ TXT;
         }
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
-        foreach (['/dashboard', '/orders', '/ads/daily-analysis', '/finance/cod-reconciliation', '/advertiser-jd', '/performance/teams', '/performance/members', '/teams'] as $url) {
+        foreach (['/dashboard', '/orders', '/ads/daily-analysis', '/finance/cod-reconciliation', '/performance/teams', '/performance/members', '/teams'] as $url) {
             $this->actingAs($owner)->get($url)->assertOk();
         }
+        $this->actingAs($owner)->get('/advertiser-jd')->assertNotFound();
     }
 }
 

@@ -14,7 +14,7 @@ class UpdateOrderStatusRequest extends FormRequest
         /** @var Order|null $order */
         $order = $this->route('order');
 
-        return $order !== null && (bool) $this->user()?->canManageTeamData((int) $order->team_id);
+        return $order !== null && (bool) $this->user()?->canUpdateOrderStatus($order);
     }
 
     /**

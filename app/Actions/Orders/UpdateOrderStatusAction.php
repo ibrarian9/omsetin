@@ -70,8 +70,8 @@ class UpdateOrderStatusAction
                 ->get();
 
             foreach ($lockedOrders as $order) {
-                if (!$actor->canManageTeamData((int) $order->team_id)) {
-                    abort(403, 'Hanya Finance tim, Ketua Tim (Dealer), Akuntansi, atau Owner yang dapat mengubah status order secara massal.');
+                if (!$actor->canUpdateOrderStatus($order)) {
+                    abort(403, 'Anda hanya dapat mengubah status order milik akun Anda sendiri atau tim yang Anda kelola.');
                 }
             }
 

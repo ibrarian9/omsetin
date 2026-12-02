@@ -98,20 +98,29 @@ function toggleJuniorDealer(member: any) {
                                 <td class="px-4 py-3 text-center font-bold text-slate-900">{{ member.pivot.daily_order_target }} Paket</td>
                                 <td class="px-4 py-3 text-center font-bold text-indigo-600">{{ member.pivot.daily_box_target }} Box</td>
                                 <td class="px-4 py-3 text-center">
-                                    <button
-                                        v-if="canManageMembers && isAdvertiserMember(member)"
-                                        type="button"
-                                        @click="toggleJuniorDealer(member)"
-                                        class="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[10px] font-bold border transition cursor-pointer"
-                                        :class="member.pivot.is_junior_dealer
-                                            ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'"
-                                    >
-                                        <Wallet v-if="member.pivot.is_junior_dealer" class="w-3 h-3" />
-                                        <ShieldCheck v-else class="w-3 h-3 text-slate-400" />
-                                        <span>{{ member.pivot.is_junior_dealer ? 'JD Aktif • Ubah ke Adv' : 'Jadikan JD • Bisa Cair' }}</span>
-                                    </button>
-                                    <span v-else class="text-[10px] text-slate-400">-</span>
+                                    <div class="inline-flex flex-wrap items-center justify-center gap-1.5">
+                                        <button
+                                            v-if="canManageMembers && isAdvertiserMember(member)"
+                                            type="button"
+                                            @click="toggleJuniorDealer(member)"
+                                            class="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-[10px] font-bold border transition cursor-pointer"
+                                            :class="member.pivot.is_junior_dealer
+                                                ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'"
+                                        >
+                                            <Wallet v-if="member.pivot.is_junior_dealer" class="w-3 h-3" />
+                                            <ShieldCheck v-else class="w-3 h-3 text-slate-400" />
+                                            <span>{{ member.pivot.is_junior_dealer ? 'JD Aktif • Ubah ke Adv' : 'Jadikan JD • Bisa Cair' }}</span>
+                                        </button>
+                                        <Link
+                                            v-if="($page.props as any).auth?.user?.global_role === 'owner'"
+                                            :href="route('admin.menu-access.index', { tab: 'users', search: member.email })"
+                                            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[10px] font-bold border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition"
+                                        >
+                                            Akses Menu
+                                        </Link>
+                                        <span v-else-if="!(canManageMembers && isAdvertiserMember(member))" class="text-[10px] text-slate-400">-</span>
+                                    </div>
                                 </td>
                             </tr>
                         </tbody>

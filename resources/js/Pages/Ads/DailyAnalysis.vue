@@ -18,7 +18,7 @@ import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
 import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
-import { adPlatformMeta, courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
+import { adPlatformMeta, shippingStatusMeta } from '@/utils/badges';
 import { useEscapeKey } from '@/composables/useEscapeKey';
 import { useClientPagination } from '@/composables/useClientPagination';
 import {
@@ -1364,11 +1364,8 @@ const trendChartConfig = computed(() => {
                                 </thead>
                                 <tbody class="divide-y divide-slate-100">
                                     <tr v-for="prod in (detailPayload.sales_detail?.product_breakdown || [])" :key="prod.label" class="hover:bg-slate-50">
-                                        <td class="px-4 py-2.5 font-bold text-slate-900">
-                                            <div class="flex flex-wrap items-center gap-1.5">
-                                                <ProductBrandBadges :label="prod.label" size="xs" />
-                                                <span>{{ prod.label }}</span>
-                                            </div>
+                                        <td class="px-4 py-2.5">
+                                            <ProductBrandBadges :label="prod.label" display="full" size="xs" />
                                         </td>
                                         <td class="px-4 py-2.5 text-center font-semibold">{{ prod.orders_count }} Order</td>
                                         <td class="px-4 py-2.5 text-center font-bold text-indigo-600">{{ formatBox(prod.box_qty) }} Box</td>
@@ -1430,18 +1427,11 @@ const trendChartConfig = computed(() => {
                                             <div class="text-[11px] text-indigo-600 font-semibold">CS: {{ ord.cs_name }}</div>
                                         </td>
                                         <td class="px-4 py-3">
-                                            <div class="flex flex-wrap items-center gap-1.5">
-                                                <ProductBrandBadges :label="ord.item_label" size="xs" />
-                                                <span class="font-medium text-slate-800">{{ ord.item_label }}</span>
-                                            </div>
-                                            <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                            <ProductBrandBadges :label="ord.item_label" display="full" size="xs" />
+                                            <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                                                 <span>{{ formatBox(ord.total_box) }} Box</span>
-                                                <span
-                                                    class="inline-flex items-center gap-1 uppercase text-[10px] font-bold px-1.5 py-0.5 rounded-full ring-1 ring-inset"
-                                                    :class="courierBadgeMeta(ord.courier_code).badgeClass"
-                                                >
-                                                    <span class="w-1.5 h-1.5 rounded-full" :class="courierBadgeMeta(ord.courier_code).dotClass"></span>
-                                                    <span>{{ ord.courier_code }}</span>
+                                                <span class="inline-flex items-center uppercase text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
+                                                    {{ ord.courier_code || '-' }}
                                                 </span>
                                                 <PaymentMethodBadge :code="ord.payment_code" size="xs" />
                                             </div>

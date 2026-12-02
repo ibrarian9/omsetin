@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, defineAsyncComponent } from 'vue';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
@@ -16,7 +16,11 @@ import {
     Lock,
     Pencil,
     Trash2,
+    QrCode,
+    ClipboardList,
 } from 'lucide-vue-next';
+
+const CsWhatsappPanel = defineAsyncComponent(() => import('@/Components/CsWhatsappPanel.vue'));
 
 const props = defineProps<{
     reports: any[];
@@ -35,14 +39,63 @@ const props = defineProps<{
         cs_id: string;
     };
     permissions?: any;
+    waFilters?: {
+        tab: string;
+        id_status: string;
+        search: string;
+        today_date: string;
+    };
+    waSessions?: Record<string, any>;
+    waSummary?: {
+        totalLeads: number;
+        withIdCount: number;
+        withoutIdCount: number;
+        uniqueIdCount: number;
+    };
+    waExports?: any[];
+    waLeads?: any;
+    aiConfig?: any;
 }>();
 
 const page = usePage();
 const currentUserId = computed<number>(() => Number((page.props as any).auth?.user?.id || 0));
+const isSuperAdmin = computed(() => String((page.props as any).auth?.user?.global_role || '') === 'owner');
+const allowedMenuSet = computed(() => new Set<string>((page.props as any).auth?.allowed_menus || []));
+const hasAllowedMenusProp = computed(() => Array.isArray((page.props as any).auth?.allowed_menus));
+const canAccessReports = computed(() => isSuperAdmin.value || !hasAllowedMenusProp.value || allowedMenuSet.value.has('cs_activity'));
+const canAccessWa = computed(() => isSuperAdmin.value || !hasAllowedMenusProp.value || allowedMenuSet.value.has('cs_wa_ai'));
+const canSyncWaToReport = computed(() => canAccessReports.value && canAccessWa.value);
+
 const effectivePermissions = computed(() => props.permissions || (page.props as any).auth?.permissions || {});
 const isManager = computed(() => Boolean(effectivePermissions.value?.can_manage_all_data));
 const canInputReport = computed(() => Boolean(isManager.value || effectivePermissions.value?.can_input_cs_report));
 const lockCsToSelf = computed(() => Boolean(!isManager.value && effectivePermissions.value?.lock_cs_to_self));
+
+function resolveInitialTab(): 'reports' | 'whatsapp' {
+    if (!canAccessReports.value && canAccessWa.value) return 'whatsapp';
+    if (!canAccessWa.value && canAccessReports.value) return 'reports';
+    return props.waFilters?.tab === 'whatsapp' ? 'whatsapp' : 'reports';
+}
+
+const activeTab = ref<'reports' | 'whatsapp'>(resolveInitialTab());
+
+watch(
+    () => props.waFilters?.tab,
+    (tab) => {
+        if (tab === 'whatsapp' && canAccessWa.value) {
+            activeTab.value = 'whatsapp';
+        } else if (tab === 'reports' && canAccessReports.value) {
+            activeTab.value = 'reports';
+        }
+    }
+);
+
+const waRouteName = computed<'cs-activity.wa.workspace' | 'cs-activity.index'>(() => {
+    if (!canAccessReports.value || route().current('cs-activity.wa.workspace')) {
+        return 'cs-activity.wa.workspace';
+    }
+    return 'cs-activity.index';
+});
 
 const reportViewMode = ref<'table' | 'card'>('table');
 const startDate = ref(props.filters.start_date);
@@ -193,30 +246,42 @@ function confirmDeleteReport() {
 }
 
 function applyFilters() {
+    const targetRoute = activeTab.value === 'whatsapp' ? waRouteName.value : 'cs-activity.index';
     router.get(
-        route('cs-activity.index'),
+        route(targetRoute),
         {
             start_date: startDate.value,
             end_date: endDate.value,
             cs_id: csId.value,
+            ...(targetRoute === 'cs-activity.index' ? { tab: activeTab.value } : {}),
         },
         { preserveState: true, preserveScroll: true }
     );
 }
+
+function switchTab(nextTab: 'reports' | 'whatsapp') {
+    if (nextTab === 'reports' && !canAccessReports.value) return;
+    if (nextTab === 'whatsapp' && !canAccessWa.value) return;
+    activeTab.value = nextTab;
+}
 </script>
 
 <template>
-    <Head title="Report Chat Harian CS" />
+    <Head :title="activeTab === 'whatsapp' ? 'WA Business & ID Chat AI' : 'Report Chat Harian CS'" />
 
     <AuthenticatedLayout>
         <template #header>
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Report Chat Harian CS
+                        {{ activeTab === 'whatsapp' ? 'WA Business & ID Chat AI' : 'Report Chat Harian CS' }}
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Catat jumlah chat masuk harian &amp; ukur Closing Rate CS otomatis terhadap jumlah order harian
+                        {{
+                            activeTab === 'whatsapp'
+                                ? 'Hubungkan QR WA Business, tarik chat masuk harian, & ekstrak ID Chat AI (Chat 1–2)'
+                                : 'Catat jumlah chat masuk harian & ukur Closing Rate CS otomatis terhadap jumlah order harian'
+                        }}
                     </p>
                 </div>
 
@@ -228,6 +293,7 @@ function applyFilters() {
                     />
 
                     <select
+                        v-if="!lockCsToSelf"
                         v-model="csId"
                         @change="applyFilters()"
                         class="text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-semibold text-slate-700"
@@ -237,11 +303,52 @@ function applyFilters() {
                             {{ cs.name }} {{ cs.cs_code ? `(${cs.cs_code})` : '' }}
                         </option>
                     </select>
+                    <span
+                        v-else
+                        class="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 select-none"
+                        title="Terkunci ke akun CS Anda (bukan tombol)"
+                    >
+                        <Lock class="w-3.5 h-3.5 text-slate-400" />
+                        Akun: {{ ($page.props as any).auth?.user?.name || 'CS' }}
+                    </span>
                 </div>
             </div>
         </template>
 
         <div class="space-y-6">
+            <!-- Submenu Switcher (hanya tampil jika user punya akses ke kedua menu) -->
+            <div
+                v-if="canAccessReports && canAccessWa"
+                class="inline-flex flex-wrap items-center gap-1.5 rounded-2xl bg-white p-1.5 border border-slate-300/90 shadow-xs"
+            >
+                <button
+                    type="button"
+                    @click="switchTab('reports')"
+                    class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer"
+                    :class="activeTab === 'reports' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                >
+                    <ClipboardList class="w-4 h-4" />
+                    Report Chat Harian CS
+                </button>
+                <button
+                    type="button"
+                    @click="switchTab('whatsapp')"
+                    class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer"
+                    :class="activeTab === 'whatsapp' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                >
+                    <QrCode class="w-4 h-4" />
+                    WA Business &amp; ID Chat AI
+                    <span
+                        v-if="waSummary?.withIdCount"
+                        class="px-1.5 py-0.5 rounded-full text-[10px] font-mono"
+                        :class="activeTab === 'whatsapp' ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-700'"
+                    >
+                        {{ waSummary.withIdCount }}
+                    </span>
+                </button>
+            </div>
+
+            <div v-if="activeTab === 'reports' && canAccessReports" class="space-y-6">
             <!-- KPI Cards -->
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div class="om-kpi-card border-t-sky-500 flex items-center justify-between">
@@ -547,6 +654,27 @@ function applyFilters() {
                     @update:per-page="reportPerPage = $event"
                 />
             </div>
+            </div>
+
+            <CsWhatsappPanel
+                v-else-if="canAccessWa"
+                :teams="teams"
+                :cs-list="csList"
+                :active-team-id="activeTeamId"
+                :filters="filters"
+                :wa-filters="waFilters || { tab: 'whatsapp', id_status: 'all', search: '', today_date: new Date().toISOString().split('T')[0] }"
+                :wa-sessions="waSessions || {}"
+                :wa-summary="waSummary || { totalLeads: 0, withIdCount: 0, withoutIdCount: 0, uniqueIdCount: 0 }"
+                :wa-exports="waExports"
+                :wa-leads="waLeads"
+                :ai-config="aiConfig || { provider: '9router', default_model: 'ag/gemini-2.5-flash', has_api_key: false, curated_models: [] }"
+                :current-user-id="currentUserId"
+                :is-manager="isManager"
+                :can-manage-wa="canInputReport"
+                :lock-cs-to-self="lockCsToSelf"
+                :can-sync-report="canSyncWaToReport"
+                :wa-route-name="waRouteName"
+            />
         </div>
 
         <ConfirmModal

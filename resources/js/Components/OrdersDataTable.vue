@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { Link, router, usePage } from '@inertiajs/vue3';
+import { router, usePage } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
-import { ExternalLink, CheckCircle2, Pencil, Trash2, Eye } from 'lucide-vue-next';
+import { ExternalLink, CheckCircle2, Pencil, Trash2, Eye, Banknote } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox } from '@/utils/number';
-import { courierBadgeMeta, paymentMethodMeta, shippingStatusMeta } from '@/utils/badges';
+import { paymentMethodMeta, shippingStatusMeta } from '@/utils/badges';
 import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 import SortableTh from '@/Components/SortableTh.vue';
@@ -15,6 +15,7 @@ const props = withDefaults(defineProps<{
     showDate?: boolean;
     emptyText?: string;
     canManage?: boolean;
+    permissions?: Record<string, any> | null;
     selectedIds?: number[];
     sortBy?: string;
     sortDir?: 'asc' | 'desc';
@@ -23,6 +24,7 @@ const props = withDefaults(defineProps<{
     showDate: false,
     emptyText: 'Belum ada data order pada filter ini.',
     canManage: false,
+    permissions: null,
     selectedIds: () => [],
     sortBy: '',
     sortDir: 'desc',
@@ -33,6 +35,7 @@ const emit = defineEmits<{
     (e: 'edit', order: any): void;
     (e: 'delete', order: any): void;
     (e: 'detail', order: any): void;
+    (e: 'mark-payout', order: any): void;
     (e: 'update:selectedIds', ids: number[]): void;
     (e: 'sort', column: string): void;
 }>();
@@ -78,12 +81,43 @@ const displayedOrders = computed(() => {
 });
 
 const page = usePage();
+const effectivePermissions = computed(() => props.permissions || (page.props as any).auth?.permissions || {});
+const currentUserId = computed<number>(() => Number((page.props as any).auth?.user?.id || 0));
 const isManager = computed(() =>
-    Boolean(props.canManage || (page.props as any).auth?.permissions?.can_manage_all_data)
+    Boolean(props.canManage || effectivePermissions.value?.can_manage_all_data)
+);
+const canUpdateOwnStatus = computed(() =>
+    Boolean(effectivePermissions.value?.can_update_own_order_status)
+);
+const canMarkOwnJdPayout = computed(() =>
+    Boolean(effectivePermissions.value?.can_mark_own_jd_payout)
+);
+const canManagePayouts = computed(() =>
+    Boolean(effectivePermissions.value?.can_manage_jd_payouts)
+);
+const showSelectionColumn = computed(() =>
+    isManager.value || canUpdateOwnStatus.value || canMarkOwnJdPayout.value
 );
 
+function canUpdateRowStatus(order: any): boolean {
+    if (isManager.value) return true;
+    return canUpdateOwnStatus.value && Number(order?.advertiser_user_id || 0) === currentUserId.value;
+}
+
+function canMarkRowPayout(order: any): boolean {
+    if (!order?.advertiser_is_jd || order?.shipping_status !== 'terkirim' || order?.jd_payout_status === 'sudah_tf') {
+        return false;
+    }
+    if (canManagePayouts.value) return true;
+    return canMarkOwnJdPayout.value && Number(order?.advertiser_user_id || 0) === currentUserId.value;
+}
+
+function canSelectRow(order: any): boolean {
+    return isManager.value || canUpdateRowStatus(order) || canMarkRowPayout(order);
+}
+
 const visibleOrderIds = computed<number[]>(() =>
-    (props.orders || []).map((o: any) => Number(o.id)).filter((id: number) => !Number.isNaN(id))
+    (props.orders || []).filter(canSelectRow).map((o: any) => Number(o.id)).filter((id: number) => !Number.isNaN(id))
 );
 
 const allVisibleSelected = computed<boolean>(() =>
@@ -115,10 +149,10 @@ function formatCurrency(val: number): string {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val || 0);
 }
 
-function updateOrderStatus(orderId: number, e: Event) {
-    if (!isManager.value) return;
+function updateOrderStatus(order: any, e: Event) {
+    if (!canUpdateRowStatus(order)) return;
     const target = e.target as HTMLSelectElement;
-    router.patch(route('orders.update-status', orderId), {
+    router.patch(route('orders.update-status', order.id), {
         shipping_status: target.value,
     }, {
         preserveState: true,
@@ -177,13 +211,13 @@ function disbursementBadge(order: any) {
         <table class="om-table">
             <thead>
                 <tr>
-                    <th v-if="isManager" class="px-3 py-3.5 w-10 text-center">
+                    <th v-if="showSelectionColumn" class="px-3 py-3.5 w-10 text-center">
                         <input
                             type="checkbox"
                             :checked="allVisibleSelected"
                             :disabled="visibleOrderIds.length === 0"
                             @change="toggleSelectAll(($event.target as HTMLInputElement).checked)"
-                            title="Pilih semua order di tabel ini"
+                            title="Pilih semua order yang bisa dikelola di tabel ini"
                             aria-label="Pilih semua order di tabel ini"
                             class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer disabled:opacity-40"
                         />
@@ -207,16 +241,18 @@ function disbursementBadge(order: any) {
                     class="border-l-4 cursor-pointer hover:bg-indigo-50/40 transition-colors"
                     :class="[
                         shippingStatusMeta(order.shipping_status).rowBorderClass,
-                        { 'bg-indigo-50/40': isManager && selectedIds.includes(Number(order.id)) },
+                        { 'bg-indigo-50/40': showSelectionColumn && selectedIds.includes(Number(order.id)) },
                     ]"
                 >
-                    <td v-if="isManager" @click.stop class="px-3 py-3.5 text-center align-top cursor-default">
+                    <td v-if="showSelectionColumn" @click.stop class="px-3 py-3.5 text-center align-top cursor-default">
                         <input
                             type="checkbox"
                             :checked="selectedIds.includes(Number(order.id))"
+                            :disabled="!canSelectRow(order)"
                             @change="toggleSelectRow(Number(order.id), ($event.target as HTMLInputElement).checked)"
+                            :title="canSelectRow(order) ? 'Pilih order ini' : 'Order milik pengiklan lain (hanya lihat)'"
                             :aria-label="`Pilih Order ${order.customer?.name || order.id}`"
-                            class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer mt-1"
+                            class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer disabled:opacity-35 mt-1"
                         />
                     </td>
                     <!-- 1. Hari, Tanggal & Resi -->
@@ -262,13 +298,9 @@ function disbursementBadge(order: any) {
 
                     <!-- 3. Ekspedisi, Pembayaran, Produk & Box -->
                     <td class="px-4 py-3.5 whitespace-nowrap align-top">
-                        <div class="flex items-center gap-1.5">
-                            <span
-                                class="inline-flex items-center gap-1.5 uppercase font-bold text-[11px] px-2 py-0.5 rounded-full ring-1 ring-inset"
-                                :class="courierBadgeMeta(order.courier?.code).badgeClass"
-                            >
-                                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="courierBadgeMeta(order.courier?.code).dotClass"></span>
-                                <span>{{ order.courier?.code }}</span>
+                        <div class="inline-flex items-center gap-1.5">
+                            <span class="inline-flex items-center justify-center min-w-[46px] uppercase font-bold text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
+                                {{ order.courier?.code || '-' }}
                             </span>
                             <select
                                 v-if="isManager"
@@ -288,13 +320,11 @@ function disbursementBadge(order: any) {
                                 :code="order.payment_method?.code"
                                 :name="order.payment_method?.name"
                                 size="sm"
+                                class="min-w-[54px] justify-center"
                             />
                         </div>
-                        <div v-if="order.items?.[0]?.item_label" class="mt-1.5 flex items-center gap-1.5 max-w-[230px]">
-                            <ProductBrandBadges :label="order.items[0].item_label" size="xs" />
-                            <span class="text-[11px] text-slate-600 font-medium truncate" :title="order.items[0].item_label">
-                                {{ order.items[0].item_label }}
-                            </span>
+                        <div v-if="order.items?.[0]?.item_label" class="mt-1.5 max-w-[230px]">
+                            <ProductBrandBadges :label="order.items[0].item_label" display="full" size="xs" />
                         </div>
                         <div class="text-xs text-slate-500 font-medium mt-1">
                             Qty: <strong class="text-slate-800">{{ formatBox(order.total_box) }} Box</strong>
@@ -323,10 +353,10 @@ function disbursementBadge(order: any) {
                     <!-- 6. Status Pengiriman + Pencairan Dana -->
                     <td class="px-4 py-3.5 align-top whitespace-nowrap">
                         <select
-                            v-if="isManager"
+                            v-if="canUpdateRowStatus(order)"
                             :value="order.shipping_status"
                             @click.stop
-                            @change="updateOrderStatus(order.id, $event)"
+                            @change="updateOrderStatus(order, $event)"
                             class="w-full min-w-[130px] text-xs rounded-xl py-1.5 pl-2.5 pr-7 font-bold transition-all shadow-2xs cursor-pointer ring-1 ring-inset"
                             :class="shippingStatusMeta(order.shipping_status).selectClass"
                         >
@@ -345,7 +375,7 @@ function disbursementBadge(order: any) {
                             <span>{{ shippingStatusMeta(order.shipping_status).label }}</span>
                         </span>
 
-                        <div v-if="disbursementBadge(order).label || order.advertiser_is_jd" class="mt-1.5 flex flex-col items-start gap-0.5">
+                        <div v-if="disbursementBadge(order).label || order.advertiser_is_jd" class="mt-1.5 flex flex-col items-start gap-1">
                             <span
                                 v-if="disbursementBadge(order).label"
                                 class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold"
@@ -358,15 +388,17 @@ function disbursementBadge(order: any) {
                                 <div v-if="order.jd_payout_status === 'sudah_tf' && order.jd_transferred_at" class="text-[11px] text-emerald-700 font-medium">
                                     {{ formatDate(order.jd_transferred_at) }}
                                     <span v-if="order.jd_transfer_reference" class="font-mono">&bull; {{ order.jd_transfer_reference }}</span>
+                                    <span v-if="order.jd_transferred_by?.name" class="text-slate-400"> ({{ order.jd_transferred_by.name }})</span>
                                 </div>
-                                <Link
-                                    v-else-if="order.shipping_status === 'terkirim' && order.jd_payout_status !== 'sudah_tf'"
-                                    :href="route('advertiser-jd.index', { advertiser_id: order.advertiser_user_id, payout_status: 'siap_cair' })"
-                                    @click.stop
-                                    class="text-[11px] text-indigo-600 hover:underline font-semibold"
+                                <button
+                                    v-else-if="canMarkRowPayout(order)"
+                                    type="button"
+                                    @click.stop="emit('mark-payout', order)"
+                                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-2xs transition cursor-pointer"
                                 >
-                                    Tandai di Portal JD &rarr;
-                                </Link>
+                                    <Banknote class="w-3 h-3 shrink-0" />
+                                    <span>Tandai Cair</span>
+                                </button>
                             </template>
                         </div>
                     </td>
@@ -468,7 +500,7 @@ function disbursementBadge(order: any) {
                     </td>
                 </tr>
                 <tr v-if="!orders || orders.length === 0">
-                    <td :colspan="isManager ? 9 : 8" class="text-center py-12 text-slate-400">
+                    <td :colspan="showSelectionColumn ? 9 : 8" class="text-center py-12 text-slate-400">
                         {{ emptyText }}
                     </td>
                 </tr>

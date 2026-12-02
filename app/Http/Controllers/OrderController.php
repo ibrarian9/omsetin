@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Actions\Orders\BatchCreateOrdersAction;
 use App\Actions\Orders\CreateOrderAction;
 use App\Actions\Orders\DeleteOrdersAction;
+use App\Actions\Orders\MarkJdOrdersTransferredAction;
 use App\Actions\Orders\OrderJdPayoutSyncAction;
 use App\Actions\Orders\UpdateOrderAction;
 use App\Actions\Orders\UpdateOrderChecklistAction;
@@ -14,6 +15,7 @@ use App\Actions\Teams\TeamFilterOptionsAction;
 use App\Http\Requests\Orders\BatchStoreOrderRequest;
 use App\Http\Requests\Orders\BulkOrderIdsRequest;
 use App\Http\Requests\Orders\BulkUpdateOrderStatusRequest;
+use App\Http\Requests\Orders\MarkJdOrdersTransferredRequest;
 use App\Http\Requests\Orders\StoreOrderRequest;
 use App\Http\Requests\Orders\UpdateOrderChecklistRequest;
 use App\Http\Requests\Orders\UpdateOrderPaymentMethodRequest;
@@ -131,8 +133,13 @@ class OrderController extends Controller
     public function store(StoreOrderRequest $request, CreateOrderAction $action): RedirectResponse
     {
         $order = $action->execute($request->validated(), $request->user(), $request);
+        $message = "Order #{$order->order_number} berhasil disimpan.";
 
-        return redirect()->route('orders.index')->with('success', "Order #{$order->order_number} berhasil disimpan.");
+        if (app(\App\Services\MenuAccessService::class)->canAccessMenu($request->user(), 'orders_list')) {
+            return redirect()->route('orders.index')->with('success', $message);
+        }
+
+        return back()->with('success', $message);
     }
 
     public function batchCreate(Request $request): Response
@@ -154,8 +161,13 @@ class OrderController extends Controller
     public function batchStore(BatchStoreOrderRequest $request, BatchCreateOrdersAction $action): RedirectResponse
     {
         $createdCount = $action->execute($request->validated('orders'), $request->user(), $request);
+        $message = "{$createdCount} order baru berhasil disimpan secara batch.";
 
-        return redirect()->route('orders.index')->with('success', "{$createdCount} order baru berhasil disimpan secara batch.");
+        if (app(\App\Services\MenuAccessService::class)->canAccessMenu($request->user(), 'orders_list')) {
+            return redirect()->route('orders.index')->with('success', $message);
+        }
+
+        return back()->with('success', $message);
     }
 
     public function update(UpdateOrderRequest $request, Order $order, UpdateOrderAction $action): RedirectResponse
@@ -245,6 +257,20 @@ class OrderController extends Controller
         }
 
         return back()->with('success', "Status {$updatedCount} order berhasil diubah menjadi {$validated['shipping_status']}.");
+    }
+
+    public function markTransferred(MarkJdOrdersTransferredRequest $request, MarkJdOrdersTransferredAction $action): RedirectResponse
+    {
+        $validated = $request->validated();
+        $transferredCount = $action->execute(
+            $validated['order_ids'],
+            $validated['transfer_reference'] ?? null,
+            $validated['notes'] ?? null,
+            $request->user(),
+            $request
+        );
+
+        return back()->with('success', "{$transferredCount} order JD berhasil dicatat Sudah Dicairkan (TF).");
     }
 
     public function updatePaymentMethod(

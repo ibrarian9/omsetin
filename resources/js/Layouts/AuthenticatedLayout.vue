@@ -3,12 +3,19 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import TeamSwitcher from '@/Components/TeamSwitcher.vue';
 import {
+    screenNotifications,
+    dismissNotification,
+    notifyError,
+    notifySuccess,
+    notifyInfo,
+    toFriendlyErrorMessage,
+} from '@/utils/notifications';
+import {
     LayoutGrid,
     ClipboardList,
     FilePlus,
     PieChart,
     Wallet,
-    CircleDollarSign,
     BarChart3,
     Users,
     Building2,
@@ -28,9 +35,11 @@ import {
     User as UserIcon,
     History,
     MessageSquareCheck,
+    QrCode,
     MapPinned,
     CheckCircle2,
     AlertCircle,
+    AlertTriangle,
     Info,
 } from 'lucide-vue-next';
 
@@ -41,24 +50,29 @@ interface FlashBag {
 }
 
 const page = usePage();
-const isFlashDismissed = ref(false);
 
 watch(
-    () => page.props,
-    () => {
-        isFlashDismissed.value = false;
-    }
+    () => (page.props as { flash?: FlashBag }).flash,
+    (flash) => {
+        if (!flash) return;
+        if (flash.error) notifyError(toFriendlyErrorMessage(flash.error, flash.error));
+        else if (flash.success) notifySuccess(flash.success);
+        else if (flash.status) notifyInfo(flash.status);
+    },
+    { deep: true, immediate: true }
 );
 
-const activeFlash = computed<{ tone: 'error' | 'success' | 'status'; message: string } | null>(() => {
-    if (isFlashDismissed.value) return null;
-    const flash = (page.props as { flash?: FlashBag }).flash;
-    if (!flash) return null;
-    if (flash.error) return { tone: 'error', message: flash.error };
-    if (flash.success) return { tone: 'success', message: flash.success };
-    if (flash.status) return { tone: 'status', message: flash.status };
-    return null;
-});
+watch(
+    () => (page.props as { errors?: Record<string, string | string[]> }).errors,
+    (errors) => {
+        if (!errors) return;
+        const firstVal = Object.values(errors).flat()[0];
+        if (firstVal) {
+            notifyError(toFriendlyErrorMessage(String(firstVal)), 'Periksa Input');
+        }
+    },
+    { deep: true }
+);
 
 const isSidebarOpen = ref(true);
 const isMobileMenuOpen = ref(false);
@@ -68,6 +82,8 @@ const isPageLoading = ref(false);
 
 let removeStartListener: (() => void) | null = null;
 let removeFinishListener: (() => void) | null = null;
+let removeInvalidListener: (() => void) | null = null;
+let removeExceptionListener: (() => void) | null = null;
 
 function handleDocumentClick(event: MouseEvent) {
     if (isUserMenuOpen.value && userMenuRef.value && !userMenuRef.value.contains(event.target as Node)) {
@@ -98,12 +114,23 @@ onMounted(() => {
     removeFinishListener = router.on('finish', () => {
         isPageLoading.value = false;
     });
+    removeInvalidListener = router.on('invalid', (event) => {
+        isPageLoading.value = false;
+        const status = event?.detail?.response?.status;
+        notifyError(toFriendlyErrorMessage({ status }, 'Halaman gagal dimuat. Coba ulang sebentar.'));
+    });
+    removeExceptionListener = router.on('exception', () => {
+        isPageLoading.value = false;
+        notifyError('Koneksi ke server terputus. Cek internet Anda lalu coba lagi.');
+    });
 });
 
 onBeforeUnmount(() => {
     document.removeEventListener('click', handleDocumentClick);
     removeStartListener?.();
     removeFinishListener?.();
+    removeInvalidListener?.();
+    removeExceptionListener?.();
 });
 
 function toggleSidebar() {
@@ -115,11 +142,28 @@ function toggleMobileMenu() {
     isMobileMenuOpen.value = !isMobileMenuOpen.value;
 }
 
-const navGroups = [
+interface SidebarNavItem {
+    menuKey?: string;
+    label: string;
+    routeName: string;
+    title: string;
+    active: () => boolean;
+    icon: any;
+    badgeText?: string;
+    badgeTone?: 'edit' | 'info';
+}
+
+interface SidebarNavGroup {
+    label: string;
+    items: SidebarNavItem[];
+}
+
+const navGroups: SidebarNavGroup[] = [
     {
         label: 'Utama & Order',
         items: [
             {
+                menuKey: 'dashboard',
                 label: 'Dashboard',
                 routeName: 'dashboard',
                 title: 'Dashboard Eksekutif',
@@ -127,13 +171,15 @@ const navGroups = [
                 icon: LayoutGrid,
             },
             {
+                menuKey: 'orders_list',
                 label: 'Daftar Order',
                 routeName: 'orders.index',
                 title: 'Daftar Orderan',
-                active: () => route().current('orders.index'),
+                active: () => route().current('orders.index') || route().current('orders.show'),
                 icon: ClipboardList,
             },
             {
+                menuKey: 'orders_input',
                 label: 'Input Order',
                 routeName: 'orders.ai-import',
                 title: 'Input Order: Paste Chat, Batch & Satuan',
@@ -144,11 +190,26 @@ const navGroups = [
                 icon: FilePlus,
             },
             {
+                menuKey: 'cs_activity',
                 label: 'Report Chat CS',
                 routeName: 'cs-activity.index',
-                title: 'Report Chat Harian & Closing Rate CS',
-                active: () => route().current('cs-activity.*'),
+                title: 'Input/pantau report chat harian & Closing Rate CS',
+                active: () =>
+                    route().current('cs-activity.index')
+                    && (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('tab') !== 'whatsapp'),
                 icon: MessageSquareCheck,
+            },
+            {
+                menuKey: 'cs_wa_ai',
+                label: 'WA Business & ID Chat AI',
+                routeName: 'cs-activity.wa.workspace',
+                title: 'Koneksi QR WA Business, tarik chat & ekstrak ID Chat AI (.txt)',
+                active: () =>
+                    route().current('cs-activity.wa.workspace')
+                    || (route().current('cs-activity.index')
+                        && typeof window !== 'undefined'
+                        && new URLSearchParams(window.location.search).get('tab') === 'whatsapp'),
+                icon: QrCode,
             },
         ],
     },
@@ -156,6 +217,7 @@ const navGroups = [
         label: 'Iklan & Keuangan',
         items: [
             {
+                menuKey: 'ads_spend',
                 label: 'Spend Iklan',
                 routeName: 'ads.daily-analysis',
                 title: 'Spend Iklan Harian & Batch',
@@ -163,18 +225,12 @@ const navGroups = [
                 icon: PieChart,
             },
             {
+                menuKey: 'finance_cod',
                 label: 'Rekon COD',
                 routeName: 'finance.cod-reconciliation',
                 title: 'Rekonsiliasi Dana COD',
-                active: () => route().current('finance.cod-reconciliation'),
+                active: () => route().current('finance.cod-reconciliation') || route().current('finance.bonus-shipments'),
                 icon: Wallet,
-            },
-            {
-                label: 'Portal JD & Advertiser',
-                routeName: 'advertiser-jd.index',
-                title: 'Monitoring Advertiser, JD & Pencairan Profit',
-                active: () => route().current('advertiser-jd.*'),
-                icon: CircleDollarSign,
             },
         ],
     },
@@ -182,6 +238,7 @@ const navGroups = [
         label: 'Performa & Master',
         items: [
             {
+                menuKey: 'performance_teams',
                 label: 'Komparasi Tim',
                 routeName: 'performance.teams',
                 title: 'Komparasi Antar Tim',
@@ -189,6 +246,7 @@ const navGroups = [
                 icon: BarChart3,
             },
             {
+                menuKey: 'performance_members',
                 label: 'Scorecard CS',
                 routeName: 'performance.members',
                 title: 'Scorecard Anggota CS & Advertiser',
@@ -196,6 +254,7 @@ const navGroups = [
                 icon: Users,
             },
             {
+                menuKey: 'analytics_products_regions',
                 label: 'Produk & Wilayah',
                 routeName: 'analytics.products-regions',
                 title: 'Analisa Produk Terlaris, Repeat, Return & Persebaran Daerah',
@@ -203,6 +262,7 @@ const navGroups = [
                 icon: MapPinned,
             },
             {
+                menuKey: 'teams',
                 label: 'Kelola Tim',
                 routeName: 'teams.index',
                 title: 'Tim Operasional & Junior Dealer',
@@ -210,6 +270,7 @@ const navGroups = [
                 icon: Building2,
             },
             {
+                menuKey: 'products',
                 label: 'Katalog Produk',
                 routeName: 'products.index',
                 title: 'Katalog Produk & Harga Tier',
@@ -217,6 +278,7 @@ const navGroups = [
                 icon: Package,
             },
             {
+                menuKey: 'activity_logs',
                 label: 'Log Aktivitas',
                 routeName: 'activity-logs.index',
                 title: 'Log Aktivitas Input, Login & Perubahan Data per Tim',
@@ -229,6 +291,7 @@ const navGroups = [
         label: 'Bantuan & Akun',
         items: [
             {
+                menuKey: 'guide_tutorial',
                 label: 'Tutorial & FAQ',
                 routeName: 'guide.tutorial',
                 title: 'Panduan Pemula, Cara Input Order & FAQ',
@@ -236,6 +299,7 @@ const navGroups = [
                 icon: BookOpen,
             },
             {
+                menuKey: 'profile',
                 label: 'Profil & Keamanan',
                 routeName: 'profile.edit',
                 title: 'Informasi Profil, Password, Google & Sesi Login',
@@ -245,6 +309,165 @@ const navGroups = [
         ],
     },
 ];
+
+const authUser = computed(() => (page.props as any).auth?.user || {});
+const authPermissions = computed(() => (page.props as any).auth?.permissions || {});
+const isSuperAdmin = computed(() => String(authUser.value?.global_role || '') === 'owner');
+const canAccessAllTeams = computed(() => ['owner', 'accounting'].includes(String(authUser.value?.global_role || '')));
+const hasAllowedMenusProp = computed(() => Array.isArray((page.props as any).auth?.allowed_menus));
+const allowedMenuSet = computed(() => new Set<string>((page.props as any).auth?.allowed_menus || []));
+const authHomeRoute = computed<string>(() => String((page.props as any).auth?.home_route || 'dashboard'));
+
+function canSeeMenu(menuKey?: string): boolean {
+    if (isSuperAdmin.value || !menuKey) return true;
+    if (!hasAllowedMenusProp.value) return true;
+    return allowedMenuSet.value.has(menuKey);
+}
+
+const isPureCs = computed(() =>
+    !canAccessAllTeams.value
+    && !authPermissions.value?.is_manager
+    && !authPermissions.value?.is_advertiser
+    && !authPermissions.value?.is_junior_dealer
+    && Boolean(authPermissions.value?.is_cs)
+);
+
+const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
+    if (!isPureCs.value) {
+        const filtered: SidebarNavGroup[] = navGroups
+            .map((group) => ({
+                label: group.label,
+                items: group.items.filter((item) => canSeeMenu(item.menuKey)),
+            }))
+            .filter((group) => group.items.length > 0);
+
+        if (isSuperAdmin.value) {
+            filtered.push({
+                label: 'Super Admin',
+                items: [
+                    {
+                        label: 'Hak Akses Menu',
+                        routeName: 'admin.menu-access.index',
+                        title: 'Batasi akses menu untuk User, Ketua Tim, Adv, JD, CS & Akuntansi',
+                        active: () => route().current('admin.menu-access.*'),
+                        icon: ShieldCheck,
+                        badgeText: 'Admin',
+                        badgeTone: 'edit',
+                    },
+                ],
+            });
+        }
+
+        return filtered;
+    }
+
+    // Pure CS layout with clear Edit vs View distinction, strictly respecting Super Admin allowed_menus overrides
+    const editItems: SidebarNavItem[] = [
+        {
+            menuKey: 'cs_wa_ai',
+            label: 'WA Business & ID Chat AI',
+            routeName: 'cs-activity.wa.workspace',
+            title: 'Hubungkan QR WA Business & ekstrak ID Chat AI (.txt)',
+            active: () =>
+                route().current('cs-activity.wa.workspace')
+                || (route().current('cs-activity.index')
+                    && typeof window !== 'undefined'
+                    && new URLSearchParams(window.location.search).get('tab') === 'whatsapp'),
+            icon: QrCode,
+            badgeText: 'WA & AI',
+            badgeTone: 'edit' as const,
+        },
+        {
+            menuKey: 'cs_activity',
+            label: 'Report Chat CS',
+            routeName: 'cs-activity.index',
+            title: 'Input/ubah report chat harian CS',
+            active: () =>
+                route().current('cs-activity.index')
+                && (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('tab') !== 'whatsapp'),
+            icon: MessageSquareCheck,
+            badgeText: 'Input',
+            badgeTone: 'edit' as const,
+        },
+        {
+            menuKey: 'orders_input',
+            label: 'Input Order',
+            routeName: 'orders.ai-import',
+            title: 'Input order closing baru milik CS Anda',
+            active: () =>
+                route().current('orders.ai-import*') ||
+                route().current('orders.batch-create') ||
+                route().current('orders.create'),
+            icon: FilePlus,
+            badgeText: 'Input',
+            badgeTone: 'edit' as const,
+        },
+        {
+            menuKey: 'profile',
+            label: 'Profil & Keamanan',
+            routeName: 'profile.edit',
+            title: 'Ubah profil, password, akun Google & sesi login Anda',
+            active: () => route().current('profile.*'),
+            icon: UserCog,
+            badgeText: 'Edit',
+            badgeTone: 'edit' as const,
+        },
+    ].filter((item) => canSeeMenu(item.menuKey));
+
+    const viewItems: SidebarNavItem[] = [
+        {
+            menuKey: 'orders_list',
+            label: 'Daftar Order',
+            routeName: 'orders.index',
+            title: 'Lihat daftar order & status resi pengiriman (hanya lihat)',
+            active: () => route().current('orders.index') || route().current('orders.show'),
+            icon: ClipboardList,
+            badgeText: 'Lihat',
+            badgeTone: 'info' as const,
+        },
+        {
+            menuKey: 'dashboard',
+            label: 'Dashboard',
+            routeName: 'dashboard',
+            title: 'Ringkasan performa tim (hanya lihat)',
+            active: () => route().current('dashboard'),
+            icon: LayoutGrid,
+            badgeText: 'Lihat',
+            badgeTone: 'info' as const,
+        },
+        {
+            menuKey: 'guide_tutorial',
+            label: 'Tutorial & FAQ',
+            routeName: 'guide.tutorial',
+            title: 'Panduan penggunaan aplikasi untuk CS',
+            active: () => route().current('guide.tutorial'),
+            icon: BookOpen,
+        },
+    ].filter((item) => canSeeMenu(item.menuKey));
+
+    const baseCsKeys = new Set(['cs_wa_ai', 'cs_activity', 'orders_input', 'profile', 'orders_list', 'dashboard', 'guide_tutorial']);
+    const extraGrantedItems: SidebarNavItem[] = [];
+    for (const grp of navGroups) {
+        for (const item of grp.items) {
+            if (item.menuKey && !baseCsKeys.has(item.menuKey) && canSeeMenu(item.menuKey)) {
+                extraGrantedItems.push({ ...item, badgeText: 'Khusus', badgeTone: 'info' });
+            }
+        }
+    }
+
+    const groups: SidebarNavGroup[] = [];
+    if (editItems.length) {
+        groups.push({ label: 'Akses & Edit CS', items: editItems });
+    }
+    if (viewItems.length) {
+        groups.push({ label: 'Pantau & Panduan CS', items: viewItems });
+    }
+    if (extraGrantedItems.length) {
+        groups.push({ label: 'Akses Tambahan Admin', items: extraGrantedItems });
+    }
+
+    return groups;
+});
 </script>
 
 <template>
@@ -267,7 +490,7 @@ const navGroups = [
             <!-- Sidebar Header / Logo -->
             <div class="h-16 flex items-center justify-between px-4 border-b border-slate-800/80">
                 <Link
-                    :href="route('dashboard')"
+                    :href="route(authHomeRoute)"
                     @click="isMobileMenuOpen = false"
                     class="flex items-center gap-3 overflow-hidden"
                 >
@@ -292,7 +515,7 @@ const navGroups = [
 
             <!-- Navigation Links -->
             <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-5 scrollbar-thin scrollbar-thumb-slate-800">
-                <div v-for="group in navGroups" :key="group.label" class="space-y-1">
+                <div v-for="group in visibleNavGroups" :key="group.label" class="space-y-1">
                     <div
                         v-if="isSidebarOpen"
                         class="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500"
@@ -311,12 +534,25 @@ const navGroups = [
                             item.active()
                                 ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30'
                                 : 'text-slate-300 hover:bg-slate-800/80 hover:text-white',
-                            isSidebarOpen ? 'px-3 justify-start' : 'px-0 justify-center',
-                            'flex items-center gap-3 py-2.5 rounded-xl text-xs font-semibold transition',
+                            isSidebarOpen ? 'px-3 justify-between' : 'px-0 justify-center',
+                            'flex items-center gap-2.5 py-2.5 rounded-xl text-xs font-semibold transition',
                         ]"
                     >
-                        <component :is="item.icon" class="h-[18px] w-[18px] shrink-0" />
-                        <span v-if="isSidebarOpen" class="truncate">{{ item.label }}</span>
+                        <span class="flex items-center gap-3 min-w-0">
+                            <component :is="item.icon" class="h-[18px] w-[18px] shrink-0" />
+                            <span v-if="isSidebarOpen" class="truncate">{{ item.label }}</span>
+                        </span>
+                        <span
+                            v-if="isSidebarOpen && item.badgeText"
+                            class="shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wide uppercase"
+                            :class="item.active()
+                                ? 'bg-white/20 text-white'
+                                : item.badgeTone === 'edit'
+                                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                    : 'bg-slate-800 text-slate-400 border border-slate-700'"
+                        >
+                            {{ item.badgeText }}
+                        </span>
                     </Link>
                 </div>
             </nav>
@@ -324,12 +560,15 @@ const navGroups = [
             <!-- Sidebar Footer: User Profile & Quick Actions -->
             <div class="p-3 border-t border-slate-800 bg-slate-950/60">
                 <div class="flex items-center gap-2.5 overflow-hidden" :class="{ 'flex-col justify-center gap-2': !isSidebarOpen }">
-                    <Link
-                        :href="route('profile.edit')"
-                        @click="isMobileMenuOpen = false"
-                        class="flex items-center gap-3 min-w-0 flex-1 rounded-xl p-1 -m-1 hover:bg-slate-800/70 transition"
-                        :class="{ 'justify-center flex-none': !isSidebarOpen }"
-                        title="Buka Profil & Keamanan"
+                    <component
+                        :is="canSeeMenu('profile') ? Link : 'div'"
+                        v-bind="canSeeMenu('profile') ? { href: route('profile.edit'), title: 'Buka Profil & Keamanan' } : {}"
+                        @click="canSeeMenu('profile') && (isMobileMenuOpen = false)"
+                        class="flex items-center gap-3 min-w-0 flex-1 rounded-xl p-1 -m-1 transition"
+                        :class="[
+                            canSeeMenu('profile') ? 'hover:bg-slate-800/70' : 'cursor-default',
+                            !isSidebarOpen ? 'justify-center flex-none' : '',
+                        ]"
                     >
                         <img
                             v-if="$page.props.auth.user.avatar"
@@ -351,7 +590,7 @@ const navGroups = [
                                 <span>{{ formatGlobalRole($page.props.auth.user.global_role, $page.props.auth.is_team_finance, $page.props.auth.permissions?.role_summary) }}</span>
                             </div>
                         </div>
-                    </Link>
+                    </component>
                     <Link
                         :href="route('logout')"
                         method="post"
@@ -398,6 +637,7 @@ const navGroups = [
                 <!-- Top Navbar Right: Help Shortcut & User Account Menu -->
                 <div class="flex items-center gap-2.5">
                     <Link
+                        v-if="canSeeMenu('guide_tutorial')"
                         :href="route('guide.tutorial')"
                         class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition"
                         :class="route().current('guide.tutorial')
@@ -481,7 +721,7 @@ const navGroups = [
                                     </div>
                                 </div>
 
-                                <div class="p-1.5 space-y-0.5 text-xs">
+                                <div v-if="canSeeMenu('profile')" class="p-1.5 space-y-0.5 text-xs">
                                     <Link
                                         :href="route('profile.edit')"
                                         @click="isUserMenuOpen = false"
@@ -532,6 +772,53 @@ const navGroups = [
 
             <!-- Page Body -->
             <main class="relative flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 max-w-full">
+                <!-- Global Floating Screen Notifications (selalu terlihat di layar tanpa perlu scroll) -->
+                <div
+                    aria-live="polite"
+                    class="fixed top-20 right-4 z-[60] w-[calc(100vw-2rem)] max-w-sm space-y-2 pointer-events-none"
+                >
+                    <TransitionGroup
+                        enter-active-class="transition duration-200 ease-out"
+                        enter-from-class="opacity-0 translate-y-2 scale-95"
+                        enter-to-class="opacity-100 translate-y-0 scale-100"
+                        leave-active-class="transition duration-150 ease-in"
+                        leave-from-class="opacity-100 translate-y-0 scale-100"
+                        leave-to-class="opacity-0 translate-y-1 scale-95"
+                    >
+                        <div
+                            v-for="item in screenNotifications"
+                            :key="item.id"
+                            :role="item.tone === 'error' || item.tone === 'warning' ? 'alert' : 'status'"
+                            class="pointer-events-auto rounded-2xl border px-4 py-3 shadow-lg backdrop-blur-sm flex items-start justify-between gap-3"
+                            :class="{
+                                'border-rose-300 bg-rose-50/95 text-rose-950': item.tone === 'error',
+                                'border-amber-300 bg-amber-50/95 text-amber-950': item.tone === 'warning',
+                                'border-emerald-300 bg-emerald-50/95 text-emerald-950': item.tone === 'success',
+                                'border-sky-300 bg-sky-50/95 text-sky-950': item.tone === 'info',
+                            }"
+                        >
+                            <div class="flex items-start gap-2.5 min-w-0">
+                                <AlertCircle v-if="item.tone === 'error'" class="w-4 h-4 shrink-0 text-rose-600 mt-0.5" aria-hidden="true" />
+                                <AlertTriangle v-else-if="item.tone === 'warning'" class="w-4 h-4 shrink-0 text-amber-600 mt-0.5" aria-hidden="true" />
+                                <CheckCircle2 v-else-if="item.tone === 'success'" class="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" aria-hidden="true" />
+                                <Info v-else class="w-4 h-4 shrink-0 text-sky-600 mt-0.5" aria-hidden="true" />
+                                <div class="min-w-0">
+                                    <div class="text-xs font-extrabold leading-tight">{{ item.title }}</div>
+                                    <div class="text-xs font-medium leading-snug mt-0.5 break-words opacity-95">{{ item.message }}</div>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                @click="dismissNotification(item.id)"
+                                aria-label="Tutup notifikasi"
+                                class="p-1 rounded-lg hover:bg-black/5 transition cursor-pointer shrink-0 -mr-1 -mt-0.5"
+                            >
+                                <X class="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    </TransitionGroup>
+                </div>
+
                 <!-- Global Inertia Loading Bar & Overlay -->
                 <div
                     v-if="isPageLoading"
@@ -551,32 +838,6 @@ const navGroups = [
                             <div class="text-[11px] text-slate-500">Sedang mengambil data terbaru dari server</div>
                         </div>
                     </div>
-                </div>
-
-                <div
-                    v-if="activeFlash"
-                    :role="activeFlash.tone === 'error' ? 'alert' : 'status'"
-                    class="mb-4 rounded-xl border px-4 py-3 text-xs font-medium flex items-center justify-between gap-3 shadow-xs"
-                    :class="{
-                        'border-rose-200 bg-rose-50 text-rose-900': activeFlash.tone === 'error',
-                        'border-emerald-200 bg-emerald-50 text-emerald-900': activeFlash.tone === 'success',
-                        'border-indigo-200 bg-indigo-50 text-indigo-900': activeFlash.tone === 'status',
-                    }"
-                >
-                    <div class="flex items-center gap-2.5 min-w-0">
-                        <AlertCircle v-if="activeFlash.tone === 'error'" class="w-4 h-4 shrink-0 text-rose-600" aria-hidden="true" />
-                        <CheckCircle2 v-else-if="activeFlash.tone === 'success'" class="w-4 h-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                        <Info v-else class="w-4 h-4 shrink-0 text-indigo-600" aria-hidden="true" />
-                        <span class="break-words">{{ activeFlash.message }}</span>
-                    </div>
-                    <button
-                        type="button"
-                        @click="isFlashDismissed = true"
-                        aria-label="Tutup notifikasi"
-                        class="p-1 rounded-lg hover:bg-black/5 transition cursor-pointer shrink-0"
-                    >
-                        <X class="w-4 h-4" />
-                    </button>
                 </div>
 
                 <div

@@ -19,7 +19,7 @@ import SortableTh from '@/Components/SortableTh.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import InteractiveChart from '@/Components/InteractiveChart.vue';
 import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
-import { courierBadgeMeta, shippingStatusMeta } from '@/utils/badges';
+import { shippingStatusMeta } from '@/utils/badges';
 
 const props = defineProps<{
     orders: any;
@@ -491,12 +491,8 @@ const courierChartConfig = computed(() => {
                                 <td class="px-4 py-3.5 whitespace-nowrap">
                                     <div class="font-medium text-slate-900">{{ order.advertiser?.name || order.team?.name }}</div>
                                     <div class="mt-1 flex flex-wrap items-center gap-1.5">
-                                        <span
-                                            class="inline-flex items-center gap-1 uppercase text-[10px] font-bold px-2 py-0.5 rounded-full ring-1 ring-inset"
-                                            :class="courierBadgeMeta(order.courier?.code).badgeClass"
-                                        >
-                                            <span class="w-1.5 h-1.5 rounded-full" :class="courierBadgeMeta(order.courier?.code).dotClass"></span>
-                                            <span>{{ order.courier?.code }}</span>
+                                        <span class="inline-flex items-center justify-center min-w-[44px] uppercase text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
+                                            {{ order.courier?.code || '-' }}
                                         </span>
                                         <PaymentMethodBadge
                                             :code="order.payment_method?.code || 'COD'"

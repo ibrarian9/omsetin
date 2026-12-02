@@ -124,11 +124,8 @@ function entryPrice(b: any): number {
                                 :class="primaryProductBrand(`${b.name} ${b.code}`).rowBorderClass"
                             >
                                 <td class="px-4 py-3.5">
-                                    <div class="flex flex-wrap items-center gap-1.5">
-                                        <ProductBrandBadges :label="b.name" :code="b.code" size="xs" />
-                                        <span class="font-bold text-slate-900">{{ b.name }}</span>
-                                    </div>
-                                    <div class="text-xs font-mono text-slate-400 mt-0.5">{{ b.code }}</div>
+                                    <ProductBrandBadges :label="b.name" :code="b.code" display="full" size="xs" />
+                                    <div class="text-xs font-mono text-slate-400 mt-1">{{ b.code }}</div>
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="font-bold text-indigo-600">{{ formatBox(b.total_box) }} Box</div>

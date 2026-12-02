@@ -105,11 +105,13 @@ function statusBadge(status: string) {
                                 <div class="text-xs text-slate-500 line-clamp-2 max-w-xs">{{ s.shipping_address || s.customer?.address_detail || '-' }}</div>
                             </td>
                             <td class="px-4 py-3.5">
-                                <div class="flex flex-wrap items-center gap-1.5">
-                                    <ProductBrandBadges :label="s.product?.name || 'Merchandise'" :code="s.product?.sku" size="xs" />
-                                    <span class="font-bold text-slate-900">{{ s.product?.name || 'Merchandise' }}</span>
-                                </div>
-                                <div class="text-xs text-slate-500 mt-0.5">Qty: {{ s.quantity }} unit</div>
+                                <ProductBrandBadges
+                                    :label="s.product?.name || 'Merchandise'"
+                                    :code="s.product?.sku"
+                                    display="full"
+                                    size="xs"
+                                />
+                                <div class="text-xs text-slate-500 mt-1">Qty: {{ s.quantity }} unit</div>
                             </td>
                             <td class="px-4 py-3.5">
                                 <div v-if="editingTrackingId === s.id" class="flex items-center gap-1.5">

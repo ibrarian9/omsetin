@@ -68,7 +68,25 @@ class RoleAuthorizationMatrixTest extends TestCase
 
         $metric = AdDailyMetric::withoutGlobalScopes()->where('team_id', $team->id)->latest('id')->firstOrFail();
 
-        // Adv, JD, and CS CANNOT edit, change status/payment/checklist, or delete Orders & Ads
+        // Create an order owned by Mela (JD) to verify cross-user isolation & self-service JD status/payout
+        $this->actingAs($jdMela)->post('/orders', [
+            'team_id' => $team->id,
+            'order_date' => '2026-11-27',
+            'customer_name' => 'Buyer Mela JD RBAC',
+            'customer_phone' => '081233344499',
+            'cs_user_id' => $csDinda->id,
+            'advertiser_user_id' => $jdMela->id,
+            'closing_type' => 'O',
+            'product_bundle_id' => $bundle1->id,
+            'courier_id' => $courier->id,
+            'payment_method_id' => $codPayment->id,
+            'shipping_cost' => 15000,
+            'shipping_status' => 'dalam_proses',
+        ])->assertRedirect('/orders');
+
+        $melaOrder = Order::withoutGlobalScopes()->where('team_id', $team->id)->latest('id')->firstOrFail();
+
+        // Adv, JD, and CS STILL CANNOT full-edit, change payment/checklist, or delete Orders & Ads
         foreach ([$advIbra, $jdMela, $csViona] as $restrictedUser) {
             $this->actingAs($restrictedUser)->patch("/orders/{$order->id}", [
                 'order_date' => '2026-11-27',
@@ -84,12 +102,38 @@ class RoleAuthorizationMatrixTest extends TestCase
                 'shipping_status' => 'terkirim',
             ])->assertForbidden();
 
-            $this->actingAs($restrictedUser)->patch("/orders/{$order->id}/status", ['shipping_status' => 'terkirim'])->assertForbidden();
             $this->actingAs($restrictedUser)->patch("/orders/{$order->id}/payment-method", ['payment_method_id' => $transferPayment->id])->assertForbidden();
             $this->actingAs($restrictedUser)->patch("/orders/{$order->id}/checklist", ['field' => 'crm_order', 'value' => true])->assertForbidden();
             $this->actingAs($restrictedUser)->delete("/orders/{$order->id}")->assertForbidden();
             $this->actingAs($restrictedUser)->delete("/ads/daily-analysis/{$metric->id}")->assertForbidden();
         }
+
+        // Cross-user & CS status/payout updates remain forbidden (403)
+        $this->actingAs($jdMela)->patch("/orders/{$order->id}/status", ['shipping_status' => 'terkirim'])->assertForbidden();
+        $this->actingAs($csViona)->patch("/orders/{$order->id}/status", ['shipping_status' => 'terkirim'])->assertForbidden();
+        $this->actingAs($advIbra)->patch("/orders/{$melaOrder->id}/status", ['shipping_status' => 'terkirim'])->assertForbidden();
+        $this->actingAs($advIbra)->patch('/orders/bulk-status', ['order_ids' => [$melaOrder->id], 'shipping_status' => 'terkirim'])->assertForbidden();
+        $this->actingAs($advIbra)->post('/orders/mark-transferred', ['order_ids' => [$order->id]])->assertForbidden();
+        $this->actingAs($jdMela)->post('/orders/mark-transferred', ['order_ids' => [$order->id]])->assertForbidden();
+        $this->actingAs($csViona)->post('/orders/mark-transferred', ['order_ids' => [$melaOrder->id]])->assertForbidden();
+
+        // Logged-in Advertiser (Ibra) CAN update shipping status on his OWN order in Daftar Order
+        $this->actingAs($advIbra)->patch("/orders/{$order->id}/status", ['shipping_status' => 'terkirim'])->assertRedirect();
+        $this->assertSame('terkirim', $order->fresh()->shipping_status);
+
+        // Logged-in JD (Mela) CAN update shipping status (bulk/single) AND mark payout on her OWN JD order
+        $this->actingAs($jdMela)->patch('/orders/bulk-status', [
+            'order_ids' => [$melaOrder->id],
+            'shipping_status' => 'terkirim',
+        ])->assertRedirect();
+        $this->assertSame('terkirim', $melaOrder->fresh()->shipping_status);
+        $this->assertSame('siap_cair', $melaOrder->fresh()->jd_payout_status);
+
+        $this->actingAs($jdMela)->post('/orders/mark-transferred', [
+            'order_ids' => [$melaOrder->id],
+            'transfer_reference' => 'JD-SELF-TF-01',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertSame('sudah_tf', $melaOrder->fresh()->jd_payout_status);
 
         // 1. Finance Tim (Amel) CAN edit ALL data in TIM-AZIZ (even Ibra's order & ad spend)
         $this->actingAs($financeAmel)->patch("/orders/{$order->id}", [
@@ -443,7 +487,17 @@ class RoleAuthorizationMatrixTest extends TestCase
                 ->where('orders.data.0.advertiser_user_id', $advIbra->id)
             );
 
-        // 4. CS (Viona) shows ALL COD orders by default ('all')
+        // 4. CS (Viona) is blocked from Rekon COD by default; when Super Admin grants 'finance_cod', CS sees ALL ('all')
+        $this->actingAs($csViona)
+            ->get('/finance/cod-reconciliation?start_date=2026-11-27&end_date=2026-11-27')
+            ->assertForbidden();
+
+        app(\App\Services\MenuAccessService::class)->updateUserMenus(
+            $owner,
+            $csViona,
+            array_merge(app(\App\Services\MenuAccessService::class)->defaultMenusForRole('cs'), ['finance_cod'])
+        );
+
         $this->actingAs($csViona)
             ->get('/finance/cod-reconciliation?start_date=2026-11-27&end_date=2026-11-27')
             ->assertOk()

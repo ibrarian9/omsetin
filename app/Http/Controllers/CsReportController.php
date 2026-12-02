@@ -3,12 +3,16 @@
 namespace App\Http\Controllers;
 
 use App\Concerns\TeamScope;
+use App\Models\AiSetting;
 use App\Models\CsDailyReport;
 use App\Models\Order;
 use App\Models\Team;
 use App\Models\TeamUser;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\CsWaWorkspaceQueryService;
+use App\Services\MenuAccessService;
+use App\Services\NineRouterOrderParserService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,14 +22,41 @@ use Inertia\Response;
 
 class CsReportController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, CsWaWorkspaceQueryService $waQuery): Response
+    {
+        return $this->renderWorkspace($request, $waQuery, false);
+    }
+
+    public function waWorkspace(Request $request, CsWaWorkspaceQueryService $waQuery): Response
+    {
+        return $this->renderWorkspace($request, $waQuery, true);
+    }
+
+    protected function renderWorkspace(Request $request, CsWaWorkspaceQueryService $waQuery, bool $waOnly): Response
     {
         $user = $request->user();
         $teamId = $this->resolveScopedTeamId($request);
         $permissions = $user->teamPermissionProfile($teamId);
+        $menuAccess = app(MenuAccessService::class);
+        $canAccessReports = $menuAccess->canAccessMenu($user, 'cs_activity', $teamId);
+        $canAccessWa = $menuAccess->canAccessMenu($user, 'cs_wa_ai', $teamId);
 
-        $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
-        $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
+        $startDate = (string) $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
+        $endDate = (string) $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
+        $waIdStatus = in_array((string) $request->query('wa_id_status', 'all'), ['all', 'with_id', 'without_id'], true)
+            ? (string) $request->query('wa_id_status', 'all')
+            : 'all';
+        $waSearch = (string) $request->query('wa_search', '');
+
+        if ($waOnly) {
+            $activeTab = 'whatsapp';
+        } elseif (!$canAccessWa) {
+            $activeTab = 'reports';
+        } else {
+            $activeTab = in_array((string) $request->query('tab', 'reports'), ['reports', 'whatsapp'], true)
+                ? (string) $request->query('tab', 'reports')
+                : 'reports';
+        }
 
         $defaultCsFilter = $permissions['lock_cs_to_self'] ? (string) $user->id : 'all';
         $requestedCsId = $request->query('cs_id');
@@ -49,83 +80,90 @@ class CsReportController extends Controller
         }
         $csList = $csListQuery->orderBy('name')->get(['id', 'name', 'cs_code']);
 
-        // 1. Daily CS Chat Reports within period
-        $reportsQuery = CsDailyReport::withoutGlobalScopes()
-            ->with(['cs:id,name,cs_code', 'team:id,code,name', 'inputBy:id,name'])
-            ->whereBetween('report_date', [$startDate, $endDate])
-            ->orderByDesc('report_date')
-            ->orderByDesc('id');
+        $enrichedReports = collect();
+        $totalIncomingChats = 0;
+        $totalPeriodOrders = 0;
+        $overallClosingRate = 0.0;
+        $reportsCount = 0;
 
-        if ($teamId === -1) {
-            $reportsQuery->whereRaw('1 = 0');
-        } elseif ($teamId !== null) {
-            $reportsQuery->where('team_id', $teamId);
+        // 1. Daily CS Chat Reports within period (hanya dimuat jika user berhak akses menu Report Chat CS)
+        if (!$waOnly && $canAccessReports) {
+            $reportsQuery = CsDailyReport::withoutGlobalScopes()
+                ->with(['cs:id,name,cs_code', 'team:id,code,name', 'inputBy:id,name'])
+                ->whereBetween('report_date', [$startDate, $endDate])
+                ->orderByDesc('report_date')
+                ->orderByDesc('id');
+
+            if ($teamId === -1) {
+                $reportsQuery->whereRaw('1 = 0');
+            } elseif ($teamId !== null) {
+                $reportsQuery->where('team_id', $teamId);
+            }
+
+            if ($csFilter !== 'all' && is_numeric($csFilter)) {
+                $reportsQuery->where('cs_user_id', (int) $csFilter);
+            }
+
+            $reportsCollection = $reportsQuery->get();
+
+            $periodOrdersQuery = Order::withoutGlobalScope(TeamScope::class)
+                ->whereBetween('order_date', [$startDate, $endDate]);
+
+            if ($teamId === -1) {
+                $periodOrdersQuery->whereRaw('1 = 0');
+            } elseif ($teamId !== null) {
+                $periodOrdersQuery->where('team_id', $teamId);
+            }
+
+            if ($csFilter !== 'all' && is_numeric($csFilter)) {
+                $periodOrdersQuery->where('cs_user_id', (int) $csFilter);
+            }
+
+            $periodOrders = $periodOrdersQuery->get([
+                'id', 'team_id', 'order_date', 'cs_user_id', 'closing_type',
+                'shipping_status', 'gross_revenue', 'total_box', 'gross_profit',
+            ]);
+
+            $ordersByReportKey = $periodOrders->groupBy(function ($o) {
+                $d = Carbon::parse($o->order_date)->toDateString();
+                return "{$o->team_id}_{$d}_{$o->cs_user_id}";
+            });
+
+            $enrichedReports = $reportsCollection->map(function ($r) use ($ordersByReportKey) {
+                $dateStr = $r->report_date instanceof Carbon ? $r->report_date->toDateString() : (string) $r->report_date;
+                $key = "{$r->team_id}_{$dateStr}_{$r->cs_user_id}";
+                $dayOrders = $ordersByReportKey->get($key, collect());
+                $validOrders = $dayOrders->where('shipping_status', '!=', 'return');
+                $ordersCount = $dayOrders->count();
+                $incoming = (int) $r->incoming_chats;
+
+                return [
+                    'id' => $r->id,
+                    'team_id' => $r->team_id,
+                    'team_name' => $r->team?->name,
+                    'report_date' => $dateStr,
+                    'cs_user_id' => $r->cs_user_id,
+                    'cs_name' => $r->cs?->name ?? 'CS',
+                    'cs_code' => $r->cs?->cs_code,
+                    'incoming_chats' => $incoming,
+                    'followup_chats' => (int) $r->followup_chats,
+                    'notes' => $r->notes,
+                    'input_by_name' => $r->inputBy?->name,
+                    'orders_count' => $ordersCount,
+                    'closing_O' => $dayOrders->where('closing_type', 'O')->count(),
+                    'closing_F' => $dayOrders->whereIn('closing_type', ['F', 'F_DB'])->count(),
+                    'closing_R' => $dayOrders->whereIn('closing_type', ['R', 'R_DB'])->count(),
+                    'total_box' => round((float) $validOrders->sum('total_box'), 2),
+                    'gross_revenue' => round((float) $validOrders->sum('gross_revenue'), 2),
+                    'closing_rate' => $incoming > 0 ? round(($ordersCount / $incoming) * 100, 1) : 0.0,
+                ];
+            })->values();
+
+            $totalIncomingChats = (int) $reportsCollection->sum('incoming_chats');
+            $totalPeriodOrders = $periodOrders->count();
+            $overallClosingRate = $totalIncomingChats > 0 ? round(($totalPeriodOrders / $totalIncomingChats) * 100, 1) : 0.0;
+            $reportsCount = $reportsCollection->count();
         }
-
-        if ($csFilter !== 'all' && is_numeric($csFilter)) {
-            $reportsQuery->where('cs_user_id', (int) $csFilter);
-        }
-
-        $reportsCollection = $reportsQuery->get();
-
-        // Pull matching orders for the period so each daily CS report row shows actual Closing & Closing Rate
-        $periodOrdersQuery = Order::withoutGlobalScope(TeamScope::class)
-            ->whereBetween('order_date', [$startDate, $endDate]);
-
-        if ($teamId === -1) {
-            $periodOrdersQuery->whereRaw('1 = 0');
-        } elseif ($teamId !== null) {
-            $periodOrdersQuery->where('team_id', $teamId);
-        }
-
-        if ($csFilter !== 'all' && is_numeric($csFilter)) {
-            $periodOrdersQuery->where('cs_user_id', (int) $csFilter);
-        }
-
-        $periodOrders = $periodOrdersQuery->get([
-            'id', 'team_id', 'order_date', 'cs_user_id', 'closing_type',
-            'shipping_status', 'gross_revenue', 'total_box', 'gross_profit',
-        ]);
-
-        $ordersByReportKey = $periodOrders->groupBy(function ($o) {
-            $d = Carbon::parse($o->order_date)->toDateString();
-            return "{$o->team_id}_{$d}_{$o->cs_user_id}";
-        });
-
-        $enrichedReports = $reportsCollection->map(function ($r) use ($ordersByReportKey) {
-            $dateStr = $r->report_date instanceof Carbon ? $r->report_date->toDateString() : (string) $r->report_date;
-            $key = "{$r->team_id}_{$dateStr}_{$r->cs_user_id}";
-            $dayOrders = $ordersByReportKey->get($key, collect());
-            $validOrders = $dayOrders->where('shipping_status', '!=', 'return');
-            $ordersCount = $dayOrders->count();
-            $incoming = (int) $r->incoming_chats;
-
-            return [
-                'id' => $r->id,
-                'team_id' => $r->team_id,
-                'team_name' => $r->team?->name,
-                'report_date' => $dateStr,
-                'cs_user_id' => $r->cs_user_id,
-                'cs_name' => $r->cs?->name ?? 'CS',
-                'cs_code' => $r->cs?->cs_code,
-                'incoming_chats' => $incoming,
-                'followup_chats' => (int) $r->followup_chats,
-                'notes' => $r->notes,
-                'input_by_name' => $r->inputBy?->name,
-                'orders_count' => $ordersCount,
-                'closing_O' => $dayOrders->where('closing_type', 'O')->count(),
-                'closing_F' => $dayOrders->whereIn('closing_type', ['F', 'F_DB'])->count(),
-                'closing_R' => $dayOrders->whereIn('closing_type', ['R', 'R_DB'])->count(),
-                'total_box' => round((float) $validOrders->sum('total_box'), 2),
-                'gross_revenue' => round((float) $validOrders->sum('gross_revenue'), 2),
-                'closing_rate' => $incoming > 0 ? round(($ordersCount / $incoming) * 100, 1) : 0.0,
-            ];
-        })->values();
-
-        // Summary KPIs
-        $totalIncomingChats = (int) $reportsCollection->sum('incoming_chats');
-        $totalPeriodOrders = $periodOrders->count();
-        $overallClosingRate = $totalIncomingChats > 0 ? round(($totalPeriodOrders / $totalIncomingChats) * 100, 1) : 0.0;
 
         return Inertia::render('Cs/Activity', [
             'reports' => $enrichedReports,
@@ -133,7 +171,7 @@ class CsReportController extends Controller
                 'totalIncomingChats' => $totalIncomingChats,
                 'totalPeriodOrders' => $totalPeriodOrders,
                 'overallClosingRate' => $overallClosingRate,
-                'reportsCount' => $reportsCollection->count(),
+                'reportsCount' => $reportsCount,
             ],
             'teams' => $teams,
             'csList' => $csList,
@@ -144,6 +182,41 @@ class CsReportController extends Controller
                 'cs_id' => $csFilter,
             ],
             'permissions' => $permissions,
+            'waSessions' => fn () => $canAccessWa ? $waQuery->getSessionsForCsIds($csList->pluck('id')->all()) : [],
+            'waSummary' => fn () => $canAccessWa
+                ? $waQuery->buildWaSummary($user, $teamId, $csFilter, $startDate, $endDate)
+                : ['totalLeads' => 0, 'withIdCount' => 0, 'withoutIdCount' => 0, 'uniqueIdCount' => 0],
+            'waFilters' => [
+                'tab' => $activeTab,
+                'id_status' => $waIdStatus,
+                'search' => $waSearch,
+                'today_date' => Carbon::now((string) config('services.whatsapp_bridge.timezone', 'Asia/Jakarta'))->toDateString(),
+            ],
+            'waExports' => Inertia::defer(
+                fn () => $canAccessWa ? $waQuery->getRecentExports($user, $teamId, $csFilter, $startDate, $endDate) : [],
+                'wa'
+            ),
+            'waLeads' => Inertia::defer(
+                fn () => $canAccessWa
+                    ? $waQuery->buildLeadsQuery($user, $teamId, $csFilter, $startDate, $endDate, $waIdStatus, $waSearch)
+                        ->with(['cs:id,name,cs_code', 'team:id,code,name'])
+                        ->orderByDesc('export_date')
+                        ->orderByDesc('id')
+                        ->paginate(25, ['*'], 'wa_page')
+                        ->withQueryString()
+                    : null,
+                'wa'
+            ),
+            'aiConfig' => fn () => (function () {
+                $cfg = AiSetting::resolvedConfig();
+
+                return [
+                    'provider' => $cfg['provider'],
+                    'default_model' => $cfg['default_model'],
+                    'has_api_key' => $cfg['has_api_key'],
+                    'curated_models' => NineRouterOrderParserService::CURATED_ANTIGRAVITY_MODELS,
+                ];
+            })(),
         ]);
     }
 

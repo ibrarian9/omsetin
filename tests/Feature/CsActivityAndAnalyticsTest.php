@@ -256,7 +256,12 @@ class CsActivityAndAnalyticsTest extends TestCase
             ],
         ])->assertRedirect('/orders');
 
+        // Default CS role does not include Produk & Wilayah analytics
         $this->actingAs($csViona)
+            ->get('/analytics/products-regions?start_date=2026-11-27&end_date=2026-11-27')
+            ->assertForbidden();
+
+        $this->actingAs($financeAmel)
             ->get('/analytics/products-regions?start_date=2026-11-27&end_date=2026-11-27')
             ->assertOk()
             ->assertInertia(fn (Assert $p) => $p
@@ -351,6 +356,53 @@ class CsActivityAndAnalyticsTest extends TestCase
                 ->component('Guide/TutorialFaq')
                 ->where('permissions.is_cs', true)
             );
+    }
+
+    public function test_ilham_cs_tim_bg_berry_can_login_and_access_scoped_workspace(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $berryTeam = Team::where('code', 'TIM-BERRY')->firstOrFail();
+        $azizTeam = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $ilham = User::where('email', 'cs-ilham@gmail.com')->firstOrFail();
+
+        $this->assertSame('Tim Bg Berry', $berryTeam->name);
+        $this->assertSame('Ilham', $ilham->name);
+        $this->assertSame('ILHAM', $ilham->cs_code);
+
+        // Login with default seeded credentials succeeds cleanly
+        $this->post('/login', [
+            'email' => 'cs-ilham@gmail.com',
+            'password' => 'password',
+        ])->assertRedirect('/dashboard');
+
+        $this->assertAuthenticatedAs($ilham);
+
+        // Every CS-accessible page loads 200 OK scoped strictly to Tim Bg Berry & pure-CS edit flags
+        foreach (['/dashboard', '/orders', '/orders/create', '/cs-activity', '/cs-activity?tab=whatsapp', '/tutorial', '/profile'] as $route) {
+            $this->actingAs($ilham)
+                ->get($route)
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('teamContext.activeTeamId', (string) $berryTeam->id)
+                    ->where('teamContext.canAccessAll', false)
+                    ->where('auth.permissions.is_cs', true)
+                    ->where('auth.permissions.is_manager', false)
+                    ->where('auth.permissions.is_advertiser', false)
+                    ->where('auth.permissions.is_junior_dealer', false)
+                    ->where('auth.permissions.can_input_order', true)
+                    ->where('auth.permissions.can_input_cs_report', true)
+                    ->where('auth.permissions.can_input_ads', false)
+                    ->where('auth.permissions.can_reconcile_cod', false)
+                    ->where('auth.permissions.can_edit_orders', false)
+                    ->where('auth.permissions.lock_cs_to_self', true)
+                );
+        }
+
+        // Cross-team & non-CS menus blocked by default for pure CS
+        $this->actingAs($ilham)->get('/teams')->assertForbidden();
+        $this->actingAs($ilham)->get("/teams/{$azizTeam->id}")->assertForbidden();
+        $this->actingAs($ilham)->get('/ads/daily-analysis')->assertForbidden();
     }
 }
 

@@ -36,7 +36,7 @@ class UserAndTeamSeeder extends Seeder
             ['name' => 'Tim Akuntansi', 'password' => $defaultPassword, 'global_role' => 'accounting', 'cs_code' => 'ACC', 'is_active' => true]
         );
 
-        Team::where('code', '!=', 'TIM-AZIZ')->update(['is_active' => false]);
+        Team::whereNotIn('code', ['TIM-AZIZ', 'TIM-BERRY'])->update(['is_active' => false]);
 
         // 2. Dealer Utama: Abdul Aziz (Tarif: Entry Dealer, memakai 3 CS aktif: Viona, Via, Yolan)
         $azizUser = User::updateOrCreate(
@@ -233,9 +233,51 @@ class UserAndTeamSeeder extends Seeder
             $team->members()->sync($membersSync);
         });
 
+        // 6. Tim Bg Berry & Akun Dummy CS: Ilham
+        $berryTeam = Team::updateOrCreate(
+            ['code' => 'TIM-BERRY'],
+            [
+                'name' => 'Tim Bg Berry',
+                'leader_user_id' => null,
+                'min_members' => 1,
+                'max_members' => 20,
+                'monthly_revenue_target' => 0.00,
+                'monthly_box_target' => 0.00,
+                'is_active' => true,
+            ]
+        );
+
+        $ilhamUser = User::updateOrCreate(
+            ['email' => 'cs-ilham@gmail.com'],
+            [
+                'name' => 'Ilham',
+                'password' => $defaultPassword,
+                'global_role' => 'member',
+                'cs_code' => 'ILHAM',
+                'aliases_json' => ['ilham', 'Ilham', 'ilham cs'],
+                'is_active' => true,
+            ]
+        );
+
+        $berryTeam->members()->syncWithoutDetaching([
+            $ilhamUser->id => [
+                'team_role' => 'cs',
+                'is_advertiser' => false,
+                'is_junior_dealer' => false,
+                'is_cs' => true,
+                'is_finance' => false,
+                'daily_order_target' => 6,
+                'daily_box_target' => 6.00,
+                'handling_mode' => 'shared_cs',
+                'joined_at' => '2026-12-02',
+                'is_active' => true,
+            ],
+        ]);
+
         // Pastikan seluruh akun internal hasil seeder bertanda email terverifikasi
         User::whereIn('id', array_merge(
             array_keys($membersSync),
+            [$ilhamUser->id],
             User::whereIn('email', ['owner@gmail.com', 'accounting@gmail.com'])->pluck('id')->all()
         ))
             ->whereNull('email_verified_at')

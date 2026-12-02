@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -64,9 +65,24 @@ class User extends Authenticatable
         return $this->hasMany(CsDailyReport::class, 'cs_user_id');
     }
 
+    public function whatsappSession(): HasOne
+    {
+        return $this->hasOne(CsWhatsappSession::class, 'cs_user_id');
+    }
+
+    public function waChatLeads(): HasMany
+    {
+        return $this->hasMany(CsWaChatLead::class, 'cs_user_id');
+    }
+
     public function createdOrders(): HasMany
     {
         return $this->hasMany(Order::class, 'created_by_user_id');
+    }
+
+    public function menuPermission(): HasOne
+    {
+        return $this->hasOne(UserMenuPermission::class);
     }
 
     /**
@@ -318,6 +334,49 @@ class User extends Authenticatable
     }
 
     /**
+     * Managers can update any team order status; logged-in JD & Advertiser accounts
+     * can update shipping status on orders attributed to their own account.
+     */
+    public function canUpdateOrderStatus(Order $order): bool
+    {
+        $teamId = (int) $order->team_id;
+        if ($this->canManageTeamData($teamId)) {
+            return true;
+        }
+
+        if ((int) ($order->advertiser_user_id ?? 0) !== (int) $this->id) {
+            return false;
+        }
+
+        $membership = $this->resolveTeamAccessSnapshot()['activeMemberships']->firstWhere('team_id', $teamId);
+
+        return $membership !== null
+            && ($membership->is_advertiser || $membership->team_role === 'advertiser' || $membership->is_junior_dealer);
+    }
+
+    /**
+     * Managers can mark JD payout for team orders; logged-in Junior Dealer accounts
+     * can mark payout for their own JD orders. Regular Advertisers cannot mark payouts.
+     */
+    public function canMarkOrderJdPayout(Order $order): bool
+    {
+        $teamId = (int) $order->team_id;
+        if ($this->canManageTeamData($teamId)) {
+            return true;
+        }
+
+        if ((int) ($order->advertiser_user_id ?? 0) !== (int) $this->id) {
+            return false;
+        }
+
+        $membership = $this->resolveTeamAccessSnapshot()['activeMemberships']->firstWhere('team_id', $teamId);
+
+        return $membership !== null
+            && $membership->team_role !== 'leader'
+            && (bool) $membership->is_junior_dealer;
+    }
+
+    /**
      * Resolve team memberships & shared Inertia auth profile in minimal queries (eliminates duplicate team_user hits).
      *
      * @return array{active_team_id: ?int, is_team_finance: bool, is_team_leader: bool, permissions: array<string, mixed>}
@@ -414,6 +473,8 @@ class User extends Authenticatable
             'can_verify_ads' => true,
             'can_reconcile_cod' => true,
             'can_manage_jd_payouts' => true,
+            'can_update_own_order_status' => true,
+            'can_mark_own_jd_payout' => true,
             'can_manage_ai_settings' => true,
             'can_input_order' => true,
             'can_input_ads' => true,
@@ -454,6 +515,8 @@ class User extends Authenticatable
                 'can_verify_ads' => false,
                 'can_reconcile_cod' => false,
                 'can_manage_jd_payouts' => false,
+                'can_update_own_order_status' => false,
+                'can_mark_own_jd_payout' => false,
                 'can_manage_ai_settings' => false,
                 'can_input_order' => false,
                 'can_input_ads' => false,
@@ -486,6 +549,8 @@ class User extends Authenticatable
                 'can_verify_ads' => true,
                 'can_reconcile_cod' => true,
                 'can_manage_jd_payouts' => true,
+                'can_update_own_order_status' => true,
+                'can_mark_own_jd_payout' => true,
                 'can_manage_ai_settings' => true,
                 'can_input_order' => true,
                 'can_input_ads' => true,
@@ -528,6 +593,8 @@ class User extends Authenticatable
             'can_verify_ads' => false,
             'can_reconcile_cod' => false,
             'can_manage_jd_payouts' => false,
+            'can_update_own_order_status' => $isAdv || $isJd,
+            'can_mark_own_jd_payout' => $isJd,
             'can_manage_ai_settings' => false,
             'can_input_order' => $isAdv || $isCs,
             'can_input_ads' => $isAdv,

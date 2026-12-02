@@ -132,10 +132,10 @@ const roleWorkflows: Record<GuideRoleKey, {
                 cta: 'Buka Rekon COD',
             },
             {
-                title: '3. Khusus JD Modal Sendiri: Pantau Saldo Siap Cair',
-                detail: 'Order JD yang status pengirimannya diubah menjadi Terkirim otomatis masuk kolom "Siap Cair" di Portal JD & Advertiser untuk ditransfer Finance/Dealer.',
-                routeName: 'advertiser-jd.index',
-                cta: 'Buka Portal JD & Adv',
+                title: '3. Khusus JD Modal Sendiri: Update Status & Tandai Pencairan',
+                detail: 'Di menu Daftar Order, akun JD dapat langsung memperbarui status pengiriman dan menandai order berstatus Terkirim menjadi "Tandai Cair / Sudah TF" untuk porsi akunnya sendiri.',
+                routeName: 'orders.index',
+                cta: 'Buka Daftar Order',
             },
             {
                 title: '4. Evaluasi Produk, Daerah & Kinerja CS',
@@ -163,8 +163,8 @@ const roleWorkflows: Record<GuideRoleKey, {
             },
             {
                 title: '3. Transfer Pencairan Profit Junior Dealer',
-                detail: 'Di Portal JD & Advertiser, pilih order JD berstatus "Siap Cair" lalu klik "Tandai Sudah TF" beserta tanggal & referensi transfernya.',
-                routeName: 'advertiser-jd.index',
+                detail: 'Di Daftar Order (filter Pencairan: Siap Cair • JD), pilih order JD yang sudah Terkirim lalu klik "Tandai Cair" beserta nomor referensi & catatan transfernya.',
+                routeName: 'orders.index',
                 cta: 'Kelola Pencairan JD',
             },
             {

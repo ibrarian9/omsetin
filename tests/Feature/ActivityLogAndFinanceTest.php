@@ -151,7 +151,7 @@ class ActivityLogAndFinanceTest extends TestCase
         $this->assertSame('matched', $orderAziz->fresh()->reconciliation_status);
 
         $this->actingAs($financeAziz)
-            ->post('/advertiser-jd/mark-transferred', [
+            ->post('/orders/mark-transferred', [
                 'order_ids' => [$orderAziz->id],
                 'transfer_reference' => 'TF-FIN-01',
             ])

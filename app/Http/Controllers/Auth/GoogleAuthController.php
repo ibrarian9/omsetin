@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\FirebaseTokenVerifier;
+use App\Services\MenuAccessService;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -134,8 +135,8 @@ class GoogleAuthController extends Controller
      */
     public function firebaseCallback(Request $request, FirebaseTokenVerifier $verifier): RedirectResponse
     {
-        if (Auth::check()) {
-            return redirect()->intended(route('dashboard', absolute: false));
+        if ($user = $request->user()) {
+            return app(MenuAccessService::class)->intendedRedirect($user, $request);
         }
 
         $validated = $request->validate([
@@ -317,7 +318,7 @@ class GoogleAuthController extends Controller
             ]
         );
 
-        return redirect()->intended(route('dashboard', absolute: false));
+        return app(MenuAccessService::class)->intendedRedirect($user, $request);
     }
 
     protected function completeGoogleLinking(
