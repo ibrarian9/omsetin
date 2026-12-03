@@ -125,7 +125,9 @@ class CsWhatsappChatController extends Controller
         $validated = $request->validate([
             'team_id' => ['required', 'integer', 'exists:teams,id'],
             'cs_user_id' => ['required', 'integer', 'exists:users,id'],
-            'target_date' => ['required', 'date'],
+            'target_date' => ['required_without_all:start_date,end_date', 'nullable', 'date'],
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date'],
         ]);
 
         $resolved = $this->resolver->resolveAndEnsureSession(
@@ -134,9 +136,14 @@ class CsWhatsappChatController extends Controller
             (int) $validated['cs_user_id']
         );
 
-        $targetDate = Carbon::parse((string) $validated['target_date'])->toDateString();
+        [$startDate, $endDate] = $this->bridge->normalizeDateRange(
+            isset($validated['start_date']) ? (string) $validated['start_date'] : null,
+            isset($validated['end_date']) ? (string) $validated['end_date'] : null,
+            isset($validated['target_date']) ? (string) $validated['target_date'] : null
+        );
+        $rangeLabel = $startDate === $endDate ? $startDate : "{$startDate} s/d {$endDate}";
         $session = $resolved['session'];
-        $bridgeRes = $this->bridge->fetchHistory($session->session_key, $targetDate, 40);
+        $bridgeRes = $this->bridge->fetchHistory($session->session_key, $startDate, $endDate, 40);
 
         if (!($bridgeRes['reachable'] ?? false)) {
             return response()->json([
@@ -147,20 +154,26 @@ class CsWhatsappChatController extends Controller
         }
 
         $requestedChats = (int) ($bridgeRes['requested_chats'] ?? 0);
-        $messagesOnTarget = (int) ($bridgeRes['messages_on_target_date'] ?? 0);
+        $messagesOnTarget = (int) ($bridgeRes['messages_in_range'] ?? $bridgeRes['messages_on_target_date'] ?? 0);
+        $trackedCount = (int) ($bridgeRes['tracked_chats_count'] ?? 0);
 
         $notice = $messagesOnTarget > 0
-            ? "Berhasil menemukan {$messagesOnTarget} pesan teks pada tanggal {$targetDate}."
+            ? "Berhasil menemukan {$messagesOnTarget} pesan teks pada periode {$rangeLabel}."
             : ($requestedChats > 0
-                ? "Permintaan riwayat lama telah dikirim untuk {$requestedChats} percakapan aktif. Jika tanggal {$targetDate} masih kosong, klik Putuskan lalu Scan QR Ulang sekali agar HP mengirim penuh seluruh riwayat chat lama."
-                : "Indeks chat pada sesi ini belum menjangkau tanggal {$targetDate}. Klik Putuskan lalu Scan QR Ulang (Full History aktif) agar WA HP mengirim riwayat lama sejak {$targetDate}, atau gunakan Upload .txt.");
+                ? "Permintaan riwayat sudah dikirim untuk {$requestedChats} percakapan aktif. Tunggu beberapa detik lalu cek lagi, atau gunakan Upload .txt jika riwayat di server WA terbatas."
+                : ($trackedCount === 0
+                    ? "WA baru terhubung & belum menerima sinkronisasi daftar chat dari HP. Tunggu 15–30 detik atau buka/kirim 1 chat di HP lalu klik Tarik Riwayat lagi."
+                    : "Belum ada pesan di periode {$rangeLabel}. Coba pilih tanggal pada Tombol Pilih Cepat Tanggal atau gunakan Upload .txt."));
 
         return response()->json([
             'ok' => (bool) ($bridgeRes['ok'] ?? true),
             'reachable' => true,
-            'target_date' => $targetDate,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'target_date' => $endDate,
             'requested_chats' => $requestedChats,
             'messages_on_target_date' => $messagesOnTarget,
+            'messages_in_range' => $messagesOnTarget,
             'notice' => $notice,
             'error' => $bridgeRes['error'] ?? null,
             'bridge_version' => $bridgeRes['bridge_version'] ?? 1,
@@ -270,6 +283,8 @@ class CsWhatsappChatController extends Controller
             'team_id' => ['required', 'integer', 'exists:teams,id'],
             'cs_user_id' => ['required', 'integer', 'exists:users,id'],
             'export_date' => ['nullable', 'date'],
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date'],
             'download' => ['nullable', 'boolean'],
             'mode' => ['nullable', 'in:ai,local'],
             'model' => ['nullable', 'string', 'max:150'],
@@ -281,8 +296,13 @@ class CsWhatsappChatController extends Controller
             (int) $validated['cs_user_id']
         );
 
-        $exportDate = Carbon::parse((string) ($validated['export_date'] ?? now()->toDateString()))->toDateString();
-        $res = $this->bridge->exportTextChats($resolved['session']->session_key, $exportDate, $resolved['csUser']->name);
+        [$startDate, $endDate] = $this->bridge->normalizeDateRange(
+            isset($validated['start_date']) ? (string) $validated['start_date'] : null,
+            isset($validated['end_date']) ? (string) $validated['end_date'] : null,
+            isset($validated['export_date']) ? (string) $validated['export_date'] : null
+        );
+        $rangeLabel = $startDate === $endDate ? $startDate : "{$startDate} s/d {$endDate}";
+        $res = $this->bridge->exportTextChats($resolved['session']->session_key, $startDate, $resolved['csUser']->name, $endDate);
 
         if (!($res['reachable'] ?? false) || !($res['ok'] ?? false)) {
             return response()->json([
@@ -293,7 +313,26 @@ class CsWhatsappChatController extends Controller
         }
 
         $rawTxtContent = (string) ($res['txt_content'] ?? '');
+        $chatCount = (int) ($res['chat_count'] ?? 0);
         $csPhone = $this->normalizeOptionalPhone($res['cs_phone'] ?? null) ?? $resolved['session']->cs_phone;
+
+        if ($chatCount === 0 || trim($rawTxtContent) === '') {
+            $availableDates = collect($res['available_dates'] ?? [])
+                ->pluck('date')
+                ->filter()
+                ->values();
+            $rangeNote = $availableDates->isNotEmpty()
+                ? " Data tersedia tgl {$availableDates->last()} s/d {$availableDates->first()}."
+                : '';
+
+            return response()->json([
+                'ok' => false,
+                'reachable' => true,
+                'chat_count' => 0,
+                'available_dates' => $res['available_dates'] ?? [],
+                'error' => "Belum ada chat teks WA terekam pada periode {$rangeLabel}.{$rangeNote} Tunggu beberapa detik setelah scan QR atau klik Tarik Riwayat dulu.",
+            ], 422);
+        }
 
         $analysis = $analyzer->analyzeChatText($rawTxtContent, [
             'mode' => $validated['mode'] ?? 'ai',
@@ -308,20 +347,28 @@ class CsWhatsappChatController extends Controller
         );
 
         if (!empty($validated['download'])) {
-            $filename = "wa-id-cs-{$resolved['csUser']->name}-{$exportDate}.txt";
-            $safeFilename = preg_replace('/[^a-zA-Z0-9_.\-]+/', '-', $filename) ?: "wa-id-cs-{$exportDate}.txt";
+            $dateSlug = $startDate === $endDate ? $endDate : "{$startDate}-sd-{$endDate}";
+            $exportMode = $formattedTxt !== '' ? 'matched-ids' : 'raw-fallback';
+            $downloadBody = $formattedTxt !== ''
+                ? $formattedTxt
+                : "# Catatan: Belum ditemukan ID pada pesan ke-1/ke-2 di periode {$rangeLabel}; menampilkan arsip chat teks WA mentah.\n\n" . $analyzer->sanitizeTextOnlyContent($rawTxtContent);
+            $filename = "wa-id-cs-{$resolved['csUser']->name}-{$dateSlug}.txt";
+            $safeFilename = preg_replace('/[^a-zA-Z0-9_.\-]+/', '-', $filename) ?: "wa-id-cs-{$dateSlug}.txt";
 
-            return response($formattedTxt, 200, [
+            return response($downloadBody, 200, [
                 'Content-Type' => 'text/plain; charset=UTF-8',
                 'Content-Disposition' => 'attachment; filename="' . $safeFilename . '"',
+                'X-Omsetin-Export-Mode' => $exportMode,
             ]);
         }
 
         return response()->json([
             'ok' => true,
-            'date' => $exportDate,
+            'date' => $endDate,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
             'cs_phone' => $this->normalizeOptionalPhone($analysis['cs_phone'] ?? null) ?? $csPhone,
-            'chat_count' => (int) ($res['chat_count'] ?? 0),
+            'chat_count' => $chatCount,
             'message_count' => (int) ($res['message_count'] ?? 0),
             'txt_content' => $formattedTxt,
         ]);

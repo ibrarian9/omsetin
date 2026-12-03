@@ -51,8 +51,8 @@ const PORT = Number(process.env.WA_BRIDGE_PORT || 3100);
 const SECRET = process.env.WA_BRIDGE_SECRET || 'omsetin-local-wa-bridge-secret';
 const TIMEZONE = process.env.WA_BRIDGE_TIMEZONE || 'Asia/Jakarta';
 const RETENTION_DAYS = Math.max(1, Number(process.env.WA_BRIDGE_RETENTION_DAYS || 365));
-const SYNC_FULL_HISTORY = process.env.WA_BRIDGE_SYNC_FULL_HISTORY === 'true';
-const BRIDGE_VERSION = 4;
+const SYNC_FULL_HISTORY = process.env.WA_BRIDGE_SYNC_FULL_HISTORY !== 'false';
+const BRIDGE_VERSION = 5;
 
 const SESSIONS_ROOT = path.join(ROOT_DIR, 'storage', 'app', 'wa-sessions');
 const MESSAGES_ROOT = path.join(ROOT_DIR, 'storage', 'app', 'wa-messages');
@@ -282,9 +282,28 @@ function unwrapTimestampSeconds(rawTs) {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : Math.floor(Date.now() / 1000);
 }
 
+function unwrapTextPayload(rawMessage) {
+    if (!rawMessage || typeof rawMessage !== 'object') return null;
+    if (rawMessage.deviceSentMessage?.message) return unwrapTextPayload(rawMessage.deviceSentMessage.message);
+    if (rawMessage.ephemeralMessage?.message) return unwrapTextPayload(rawMessage.ephemeralMessage.message);
+    if (rawMessage.viewOnceMessage?.message) return unwrapTextPayload(rawMessage.viewOnceMessage.message);
+    if (rawMessage.viewOnceMessageV2?.message) return unwrapTextPayload(rawMessage.viewOnceMessageV2.message);
+    if (rawMessage.documentWithCaptionMessage?.message) return unwrapTextPayload(rawMessage.documentWithCaptionMessage.message);
+    if (rawMessage.editedMessage?.message) return unwrapTextPayload(rawMessage.editedMessage.message);
+    if (rawMessage.protocolMessage?.editedMessage) return unwrapTextPayload(rawMessage.protocolMessage.editedMessage);
+    return extractMessageContent(rawMessage) || rawMessage;
+}
+
+function appendAdTitleIfAny(text, contextInfo) {
+    const clean = String(text || '').trim();
+    if (!clean) return null;
+    const adTitle = contextInfo?.externalAdReply?.title?.trim();
+    return adTitle ? `[Ad: ${adTitle}] ${clean}` : clean;
+}
+
 function extractTextOnly(rawMessage, depth = 0) {
-    if (!rawMessage || depth > 4) return null;
-    const content = extractMessageContent(rawMessage);
+    if (!rawMessage || depth > 5) return null;
+    const content = unwrapTextPayload(rawMessage);
     if (!content) return null;
 
     if (content.editedMessage?.message) {
@@ -294,9 +313,16 @@ function extractTextOnly(rawMessage, depth = 0) {
         return content.conversation.trim();
     }
     if (typeof content.extendedTextMessage?.text === 'string' && content.extendedTextMessage.text.trim() !== '') {
-        const adTitle = content.extendedTextMessage?.contextInfo?.externalAdReply?.title?.trim();
-        const body = content.extendedTextMessage.text.trim();
-        return adTitle ? `[Ad: ${adTitle}] ${body}` : body;
+        return appendAdTitleIfAny(content.extendedTextMessage.text, content.extendedTextMessage.contextInfo);
+    }
+    if (typeof content.imageMessage?.caption === 'string' && content.imageMessage.caption.trim() !== '') {
+        return appendAdTitleIfAny(content.imageMessage.caption, content.imageMessage.contextInfo);
+    }
+    if (typeof content.videoMessage?.caption === 'string' && content.videoMessage.caption.trim() !== '') {
+        return appendAdTitleIfAny(content.videoMessage.caption, content.videoMessage.contextInfo);
+    }
+    if (typeof content.documentMessage?.caption === 'string' && content.documentMessage.caption.trim() !== '') {
+        return appendAdTitleIfAny(content.documentMessage.caption, content.documentMessage.contextInfo);
     }
     if (typeof content.buttonsResponseMessage?.selectedDisplayText === 'string' && content.buttonsResponseMessage.selectedDisplayText.trim() !== '') {
         return content.buttonsResponseMessage.selectedDisplayText.trim();
@@ -307,6 +333,17 @@ function extractTextOnly(rawMessage, depth = 0) {
     if (typeof content.listResponseMessage?.title === 'string' && content.listResponseMessage.title.trim() !== '') {
         const desc = content.listResponseMessage.description?.trim();
         return desc ? `${content.listResponseMessage.title.trim()} — ${desc}` : content.listResponseMessage.title.trim();
+    }
+    if (content.interactiveMessage?.body?.text || content.interactiveMessage?.header?.title) {
+        const parts = [
+            content.interactiveMessage?.header?.title?.trim(),
+            content.interactiveMessage?.body?.text?.trim(),
+            content.interactiveMessage?.footer?.text?.trim(),
+        ].filter(Boolean);
+        if (parts.length > 0) return parts.join(' — ');
+    }
+    if (typeof content.interactiveResponseMessage?.body?.text === 'string' && content.interactiveResponseMessage.body.text.trim() !== '') {
+        return content.interactiveResponseMessage.body.text.trim();
     }
     return null;
 }
@@ -926,10 +963,21 @@ class SessionManager {
             }
 
             if (events['chats.upsert']) {
+                const extraMessages = [];
                 for (const chat of events['chats.upsert']) {
                     if (chat?.id && chat?.name) {
                         this.upsertContactInfo(state, { id: chat.id, name: chat.name });
                     }
+                    if (Array.isArray(chat?.messages)) {
+                        for (const entry of chat.messages) {
+                            if (entry?.message?.key && entry?.message?.message) {
+                                extraMessages.push(entry.message);
+                            }
+                        }
+                    }
+                }
+                if (extraMessages.length > 0) {
+                    await this.ingestMessages(state, extraMessages, true);
                 }
             }
 
@@ -940,21 +988,44 @@ class SessionManager {
                         this.upsertContactInfo(state, c);
                     }
                 }
+                const extraChatMessages = [];
                 if (Array.isArray(hist.chats)) {
                     for (const chat of hist.chats) {
                         if (chat?.id && chat?.name) {
                             this.upsertContactInfo(state, { id: chat.id, name: chat.name });
                         }
+                        if (Array.isArray(chat?.messages)) {
+                            for (const entry of chat.messages) {
+                                if (entry?.message?.key && entry?.message?.message) {
+                                    extraChatMessages.push(entry.message);
+                                }
+                            }
+                        }
                     }
                 }
-                if (Array.isArray(hist.messages)) {
-                    await this.ingestMessages(state, hist.messages, true);
+                const combinedHistMsgs = [
+                    ...(Array.isArray(hist.messages) ? hist.messages : []),
+                    ...extraChatMessages,
+                ];
+                bridgeLog(state.sessionKey, 'history sync', {
+                    syncType: hist.syncType ?? null,
+                    chats: Array.isArray(hist.chats) ? hist.chats.length : 0,
+                    contacts: Array.isArray(hist.contacts) ? hist.contacts.length : 0,
+                    messages: combinedHistMsgs.length,
+                    isLatest: hist.isLatest ?? null,
+                });
+                if (combinedHistMsgs.length > 0) {
+                    await this.ingestMessages(state, combinedHistMsgs, true);
                 }
             }
 
             if (events['messages.upsert']) {
                 const upsert = events['messages.upsert'];
-                if (Array.isArray(upsert.messages)) {
+                if (Array.isArray(upsert.messages) && upsert.messages.length > 0) {
+                    bridgeLog(state.sessionKey, 'messages upsert', {
+                        type: upsert.type || 'notify',
+                        count: upsert.messages.length,
+                    });
                     await this.ingestMessages(state, upsert.messages, true);
                 }
             }
@@ -1062,8 +1133,41 @@ class SessionManager {
         };
     }
 
-    async fetchHistoryForDate(sessionKey, targetDate, limit = 35) {
+    resolveDateRange(startInput, endInput) {
+        const fallback = todayDateTz();
+        let start = isValidDateString(startInput) ? startInput : (isValidDateString(endInput) ? endInput : fallback);
+        let end = isValidDateString(endInput) ? endInput : start;
+        if (start > end) {
+            [start, end] = [end, start];
+        }
+        return { startDate: start, endDate: end };
+    }
+
+    listJsonlDatesInRange(state, startDate, endDate) {
+        try {
+            return fs.readdirSync(state.msgDir)
+                .filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f))
+                .map((f) => f.slice(0, 10))
+                .filter((dateStr) => dateStr >= startDate && dateStr <= endDate)
+                .sort();
+        } catch {
+            return [];
+        }
+    }
+
+    countMessagesForRange(state, startDate, endDate) {
+        const dates = this.listJsonlDatesInRange(state, startDate, endDate);
+        let total = 0;
+        for (const dateStr of dates) {
+            total += this.countMessagesForDate(state, dateStr);
+        }
+        return total;
+    }
+
+    async fetchHistoryForDate(sessionKey, targetDate, limit = 35, startDateInput = null) {
         const state = this.getOrCreateState(sessionKey);
+        const { startDate, endDate } = this.resolveDateRange(startDateInput || targetDate, targetDate);
+
         if (state.status !== 'connected' || !state.sock) {
             return {
                 ok: false,
@@ -1072,11 +1176,22 @@ class SessionManager {
             };
         }
 
-        const targetEndEpoch = Math.floor(Date.parse(`${targetDate}T23:59:59+07:00`) / 1000);
-        const candidates = Array.from(state.oldestByChat.entries())
-            .filter(([, info]) => info?.key?.id && Number.isFinite(info?.ts) && info.ts > targetEndEpoch)
+        const rangeStartEpoch = Math.floor(Date.parse(`${startDate}T00:00:00+07:00`) / 1000);
+        const allTracked = Array.from(state.oldestByChat.entries())
+            .filter(([, info]) => info?.key?.id && Number.isFinite(info?.ts));
+
+        // Chats whose oldest cached message is on/after rangeStartEpoch can still walk backward into the requested window
+        let candidates = allTracked
+            .filter(([, info]) => info.ts >= rangeStartEpoch)
             .sort((a, b) => a[1].ts - b[1].ts)
             .slice(0, Math.min(60, Math.max(1, limit)));
+
+        // If nothing sits at/after rangeStartEpoch, pull recent chats anyway so WhatsApp can backfill recent activity
+        if (candidates.length === 0 && allTracked.length > 0) {
+            candidates = allTracked
+                .sort((a, b) => b[1].ts - a[1].ts)
+                .slice(0, Math.min(35, Math.max(1, limit)));
+        }
 
         let requestedChats = 0;
         for (const [, info] of candidates) {
@@ -1094,34 +1209,46 @@ class SessionManager {
             await state.writeQueue;
         }
 
+        const messagesInRange = this.countMessagesForRange(state, startDate, endDate);
+        bridgeLog(state.sessionKey, 'fetch history', { startDate, endDate, tracked: allTracked.length, requestedChats, messagesInRange });
+
         return {
             ...this.buildStatusPayload(state),
-            target_date: targetDate,
+            start_date: startDate,
+            end_date: endDate,
+            target_date: endDate,
             requested_chats: requestedChats,
-            messages_on_target_date: this.countMessagesForDate(state, targetDate),
+            messages_on_target_date: messagesInRange,
+            messages_in_range: messagesInRange,
         };
     }
 
-    async exportTextOnlyForDate(sessionKey, dateStr, csNameOverride = '') {
+    async exportTextOnlyForDate(sessionKey, startInput, csNameOverride = '', endInput = null) {
         const state = this.getOrCreateState(sessionKey);
         await state.writeQueue;
 
-        const filePath = path.join(state.msgDir, `${dateStr}.jsonl`);
+        const { startDate, endDate } = this.resolveDateRange(startInput, endInput || startInput);
+        const matchingDates = this.listJsonlDatesInRange(state, startDate, endDate);
         const rows = [];
-        if (fs.existsSync(filePath)) {
+
+        for (const dateStr of matchingDates) {
+            const filePath = path.join(state.msgDir, `${dateStr}.jsonl`);
+            if (!fs.existsSync(filePath)) continue;
             const raw = await fsp.readFile(filePath, 'utf8');
             for (const line of raw.split('\n')) {
                 if (!line.trim()) continue;
                 try {
                     const row = JSON.parse(line);
-                    if (row?.text) rows.push(row);
+                    if (row?.text) {
+                        rows.push({ ...row, date: row.date || dateStr });
+                    }
                 } catch {
                     // skip broken jsonl line
                 }
             }
         }
 
-        // Resolve any @lid entries that may have gained mappings since ingestion
+        // Resolve any @lid entries and group cleanly per (date, customer) so top-2 chat IDs stay accurate per day
         const grouped = new Map();
         for (const row of rows) {
             let resolvedPhone = normalizePhone(row.phone);
@@ -1142,10 +1269,12 @@ class SessionManager {
                 continue;
             }
 
-            const chatKey = resolvedPhone || row.jid;
-            if (!grouped.has(chatKey)) {
+            const baseChatKey = resolvedPhone || row.jid;
+            const groupKey = startDate === endDate ? baseChatKey : `${row.date}|${baseChatKey}`;
+            if (!grouped.has(groupKey)) {
                 const contact = state.contacts.get(row.jid);
-                grouped.set(chatKey, {
+                grouped.set(groupKey, {
+                    date: row.date,
                     jid: row.jid,
                     customer_phone: resolvedPhone,
                     contact_name: contact?.name || row.name || '',
@@ -1153,7 +1282,7 @@ class SessionManager {
                 });
             }
 
-            const thread = grouped.get(chatKey);
+            const thread = grouped.get(groupKey);
             if (!thread.contact_name && row.name) {
                 thread.contact_name = row.name;
             }
@@ -1176,12 +1305,13 @@ class SessionManager {
 
         const effectiveCsName = csNameOverride || state.csName || state.sessionKey;
         const csPhone = state.csPhone || '';
+        const dateHeader = startDate === endDate ? startDate : `${startDate} s/d ${endDate}`;
 
         const headerLines = [
             '# OMSETIN WA BUSINESS CHAT EXPORT (TEXT ONLY)',
             `# CS_NAME: ${effectiveCsName}`,
             `# CS_PHONE: ${csPhone}`,
-            `# DATE: ${dateStr}`,
+            `# DATE: ${dateHeader}`,
             `# TOTAL_CHATS: ${chats.length}`,
             '==================================================',
             '',
@@ -1190,6 +1320,7 @@ class SessionManager {
         const bodyBlocks = chats.map((chat, idx) => {
             const lines = [
                 `=== CHAT #${idx + 1} ===`,
+                `CHAT_DATE: ${chat.date || endDate}`,
                 `CUSTOMER_PHONE: ${chat.customer_phone || '-'}`,
                 `CONTACT_NAME: ${chat.contact_name || '-'}`,
                 `CS_PHONE: ${csPhone || '-'}`,
@@ -1211,7 +1342,9 @@ class SessionManager {
             bridge_version: BRIDGE_VERSION,
             session_key: state.sessionKey,
             status: state.status,
-            date: dateStr,
+            date: endDate,
+            start_date: startDate,
+            end_date: endDate,
             cs_phone: csPhone || null,
             cs_name: effectiveCsName,
             chat_count: chats.length,
@@ -1349,23 +1482,25 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (req.method === 'GET' && action === 'export-txt') {
-            const dateStr = url.searchParams.get('date') || todayDateTz();
+            const startDateParam = url.searchParams.get('start_date') || url.searchParams.get('date') || todayDateTz();
+            const endDateParam = url.searchParams.get('end_date') || startDateParam;
             const csNameOverride = url.searchParams.get('cs_name') || '';
-            if (!isValidDateString(dateStr)) {
+            if (!isValidDateString(startDateParam) || !isValidDateString(endDateParam)) {
                 return sendJson(res, 422, { ok: false, error: 'Format tanggal harus YYYY-MM-DD.' });
             }
-            const payload = await manager.exportTextOnlyForDate(sessionKey, dateStr, csNameOverride);
+            const payload = await manager.exportTextOnlyForDate(sessionKey, startDateParam, csNameOverride, endDateParam);
             return sendJson(res, 200, payload);
         }
 
         if (req.method === 'POST' && action === 'fetch-history') {
             const body = await readJsonBody(req).catch(() => ({}));
-            const targetDate = body?.target_date || todayDateTz();
-            if (!isValidDateString(targetDate)) {
-                return sendJson(res, 422, { ok: false, error: 'Format target_date harus YYYY-MM-DD.' });
+            const startDateParam = body?.start_date || body?.target_date || todayDateTz();
+            const endDateParam = body?.end_date || body?.target_date || startDateParam;
+            if (!isValidDateString(startDateParam) || !isValidDateString(endDateParam)) {
+                return sendJson(res, 422, { ok: false, error: 'Format tanggal harus YYYY-MM-DD.' });
             }
             const limit = Number(body?.limit || 35);
-            const payload = await manager.fetchHistoryForDate(sessionKey, targetDate, limit);
+            const payload = await manager.fetchHistoryForDate(sessionKey, endDateParam, limit, startDateParam);
             return sendJson(res, 200, payload);
         }
 

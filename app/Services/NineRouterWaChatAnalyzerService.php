@@ -18,6 +18,8 @@ class NineRouterWaChatAnalyzerService
 
     private const MAX_CHATS_PER_AI_BATCH = 25;
     private const MAX_CHAT_MESSAGES_FOR_ID = 2;
+    private const MIN_LEAD_CODE_DIGITS = 4;
+    private const MAX_LEAD_CODE_DIGITS = 10;
 
     /**
      * Strip WA media placeholders so only pure text chat lines remain.
@@ -277,7 +279,7 @@ class NineRouterWaChatAnalyzerService
                 continue;
             }
             // Exclude CONTACT_NAME from AI context so IDs are strictly taken from 1st/2nd chat messages only
-            if (!$inMessages && preg_match('/^(?:===|CUSTOMER_PHONE:|CS_PHONE:)/i', $t)) {
+            if (!$inMessages && preg_match('/^(?:===|CUSTOMER_PHONE:|CS_PHONE:|CHAT_DATE:)/i', $t)) {
                 $headerLines[] = $t;
                 continue;
             }
@@ -308,6 +310,8 @@ class NineRouterWaChatAnalyzerService
         }
 
         $blockCsPhone = $this->normalizePhoneOrNull($this->extractHeaderValue($block, 'CS_PHONE')) ?? $csPhone;
+        $rawChatDate = $this->extractHeaderValue($block, 'CHAT_DATE');
+        $blockChatDate = ($rawChatDate && preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawChatDate)) ? $rawChatDate : null;
 
         // 1. Customer phone resolution
         $customerPhoneRaw = $this->extractHeaderValue($block, 'CUSTOMER_PHONE');
@@ -334,7 +338,7 @@ class NineRouterWaChatAnalyzerService
         $hasMessagesLabel = preg_match('/^MESSAGES\s*(?:\(TEXT ONLY\))?\s*:/im', $block) === 1;
 
         foreach ($cleanLines as $line) {
-            if (preg_match('/^(?:===|CUSTOMER_PHONE:|CONTACT_NAME:|CS_PHONE:)/i', $line)) {
+            if (preg_match('/^(?:===|CUSTOMER_PHONE:|CONTACT_NAME:|CS_PHONE:|CHAT_DATE:)/i', $line)) {
                 continue;
             }
             if (preg_match('/^MESSAGES\s*(?:\(TEXT ONLY\))?\s*:/i', $line)) {
@@ -382,6 +386,7 @@ class NineRouterWaChatAnalyzerService
             'customer_phone_raw' => $customerPhoneRaw ?: $customerPhone,
             'customer_name' => $contactName !== '' ? mb_substr($contactName, 0, 120) : null,
             'cs_phone' => $blockCsPhone,
+            'chat_date' => $blockChatDate,
             'first_message_time' => $firstTime,
             'top_snippet' => mb_substr(trim($topSnippetSource), 0, 280),
             'extraction_source' => 'local',
@@ -487,23 +492,41 @@ class NineRouterWaChatAnalyzerService
 
     /**
      * Strip Indonesian/international phone numbers & WhatsApp links so phone digits are never mistaken for IDs.
+     * Preserves contiguous 4-10 digit tracking IDs (including e.g. 9900110 or 89001234).
      */
     public function stripPhoneNumbersFromText(string $text): string
     {
         $cleaned = preg_replace('#https?://\S+|\bwa\.me/[0-9]+#iu', ' ', $text) ?? $text;
         // Strip +62 / 62 / 0xx phone numbers including dashes/spaces/dots/parens (e.g. +62 851-1131-8618, 0812-3456-7890)
         $cleaned = preg_replace('/(?<!\d)(?:\+?62|0)[\s.\-\/]*(?:\(?\d{2,4}\)?[\s.\-\/]*){2,6}\d{2,5}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
-        // Strip leading-zero-dropped Indonesian mobile numbers (e.g. 812-3456-7890, 851 1131 8618, 81311112222)
-        $cleaned = preg_replace('/(?<!\d)8[1-9][0-9](?:[\s.\-\/]*\d){5,13}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
-        // Strip any remaining 7+ digit sequences (with optional single spaces/dashes between digit groups)
-        $cleaned = preg_replace('/(?<!\d)(?:\d[\s.\-]?){7,18}\d(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        // Strip leading-zero-dropped Indonesian mobile numbers written with separators (e.g. 812-3456-7890, 851 1131 8618)
+        $cleaned = preg_replace('/(?<!\d)8[1235789][0-9](?:[\s.\-\/]+\d{2,5}){2,4}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        // Strip leading-zero-dropped Indonesian phones explicitly preceded by phone keywords (e.g. "Hubungi 8123456789")
+        $cleaned = preg_replace('/\b((?:nomor|no\.?\s*hp|no\.?\s*wa|no|hp|wa|whatsapp|telp|tlp|telepon|hubungi|kontak|alternatif|call)\b[\s:.\-]*)8[1235789][0-9]\d{6,11}(?!\d)/iu', '$1 ', $cleaned) ?? $cleaned;
+        // Strip 3+ dash/space-separated digit segments totaling 8+ digits (e.g. 555-123-4567, 813-8900-1234)
+        $cleaned = preg_replace('/(?<!\d)\d{2,4}(?:[\s\-]+\d{2,5}){2,4}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        // Strip any remaining 11+ digit sequences (longer than max 10-digit ID, e.g. 81311112222)
+        $cleaned = preg_replace('/(?<!\d)(?:\d[\s.\-]?){10,18}\d(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+
+        return trim(preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned);
+    }
+
+    /**
+     * Strip prices, currency values, and measurement/time tokens before fallback numeric ID scans.
+     */
+    protected function stripPricesAndUnitsFromText(string $text): string
+    {
+        $cleaned = preg_replace('/\b(?:Rp|IDR)\.?\s*[0-9.,]+|\b\d{1,3}(?:\.\d{3})+\b/iu', ' ', $text) ?? $text;
+        $cleaned = preg_replace('/\b(?:harga|harganya|nominal|total|ongkir|dp|transfer|tf|bayar|diskon|cashback|senilai|sebesar)\b[\s:.\-]*[0-9.,]+/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b[0-9.,]+\s*(?:rb|ribu|jt|juta|rupiah|gr|gram|kg|ml|liter|pcs|box|botol|sachet|kapsul|tablet|wib|wita|wit)\b/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b(?:jam|pukul)\s*[0-9.:]{3,5}\b/iu', ' ', $cleaned) ?? $cleaned;
 
         return trim(preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned);
     }
 
     /**
      * Search ONLY first chat & second chat lines (never 3rd+ chat, contact names, or phone numbers)
-     * for IDs like "8900", "8901", "#8900", "[8900]", "ID: 8900".
+     * for 4-10 digit IDs like "8900", "9900110", "#9900110", "[9900110]", "ID: 9900110".
      *
      * @param array<int, string> $firstTwoMessages
      */
@@ -526,38 +549,42 @@ class NineRouterWaChatAnalyzerService
                 continue;
             }
 
-            // Pattern 1: Entire message is an ID like "8900" or "#8900" or "[8901]"
-            if (preg_match('/^[#\[\(\s]*([0-9]{3,6})[\]\)\s]*$/u', $line, $m)) {
+            // Pattern 1: Entire message is an ID like "8900", "9900110", "#9900110", or "[9900110]"
+            if (preg_match('/^[#\[\(\s]*([0-9]{4,10})[\]\)\s]*$/u', $line, $m)) {
                 if ($this->isValidLeadCodeCandidate($m[1])) {
                     return $m[1];
                 }
             }
 
-            // Pattern 2: Explicit label e.g. "ID: 8900", "ID 8901", "Kode: 8900", "(O) 8900", "[8900]", "#8900"
-            if (preg_match('/(?:^|\s)(?:#|ID\s*:?\s*|KODE\s*:?\s*|REF\s*:?\s*|\([OFR]\)\s*)([A-Z0-9\-]{3,10})(?=\s|$|[\]\),.!?:])/iu', $line, $m)) {
+            // Pattern 2: Explicit label e.g. "ID: 9900110", "ID 8901", "Kode: 9900110", "(O) 8900", "#9900110"
+            if (preg_match('/(?:^|\s)(?:#|ID\s*:?\s*|KODE\s*:?\s*|REF\s*:?\s*|\([OFR]\)\s*)([A-Z0-9\-]{4,14})(?=\s|$|[\]\),.!?:])/iu', $line, $m)) {
                 $code = strtoupper($m[1]);
                 if ($this->isValidLeadCodeCandidate($code)) {
                     return $code;
                 }
             }
 
-            // Pattern 3: Bracketed numeric code e.g. "[8900]" or "(8901)"
-            if (preg_match('/[\[\(]([0-9]{3,6})[\]\)]/u', $line, $m)) {
+            // Pattern 3: Bracketed numeric code e.g. "[9900110]" or "(8901)"
+            if (preg_match('/[\[\(]([0-9]{4,10})[\]\)]/u', $line, $m)) {
                 if ($this->isValidLeadCodeCandidate($m[1])) {
                     return $m[1];
                 }
             }
 
-            // Pattern 4: Leading number token at start of chat message e.g. "8900 Halo kak" or "8900 - Budi"
-            if (preg_match('/^([0-9]{3,6})(?=\s|[-|_,.:;]|$)/u', $line, $m)) {
+            $withoutPrices = $this->stripPricesAndUnitsFromText($line);
+            if ($withoutPrices === '') {
+                continue;
+            }
+
+            // Pattern 4: Leading 4-10 digit number token at start of chat message e.g. "9900110 Halo kak" or "8900 - Budi"
+            if (preg_match('/^([0-9]{4,10})(?=\s|[-|_,.:;]|$)/u', $withoutPrices, $m)) {
                 if ($this->isValidLeadCodeCandidate($m[1])) {
                     return $m[1];
                 }
             }
 
-            // Pattern 5: Standalone 4-5 digit code inside greeting line (excluding prices & years)
-            $withoutPrices = preg_replace('/Rp\.?\s*[0-9.,]+|\b\d{1,3}(?:\.\d{3})+\b/iu', ' ', $line) ?? $line;
-            if (preg_match('/\b([1-9][0-9]{3,4})\b/', $withoutPrices, $m)) {
+            // Pattern 5: Standalone 4-10 digit code inside greeting line (excluding prices, units & years)
+            if (preg_match('/\b([1-9][0-9]{3,9})\b/', $withoutPrices, $m)) {
                 if ($this->isValidLeadCodeCandidate($m[1])) {
                     return $m[1];
                 }
@@ -570,26 +597,22 @@ class NineRouterWaChatAnalyzerService
     protected function isValidLeadCodeCandidate(string $code): bool
     {
         $clean = trim($code);
-        if ($clean === '' || strlen($clean) < 3 || strlen($clean) > 10) {
+        if ($clean === '' || strlen($clean) < self::MIN_LEAD_CODE_DIGITS || strlen($clean) > 14) {
             return false;
         }
         // Reject years 2020..2039
         if (preg_match('/^20[23][0-9]$/', $clean)) {
             return false;
         }
-        // Reject phone prefixes or numbers >= 7 digits
+        // Reject Indonesian phone prefixes (+628 / 628 / 08)
         if (preg_match('/^(?:\+?62|0)8/i', $clean)) {
             return false;
         }
         $digitsOnly = preg_replace('/[^0-9]/', '', $clean) ?? '';
-        if (strlen($digitsOnly) >= 7) {
+        if (strlen($digitsOnly) < self::MIN_LEAD_CODE_DIGITS || strlen($digitsOnly) > self::MAX_LEAD_CODE_DIGITS) {
             return false;
         }
-        if (ctype_digit($clean) && strlen($clean) >= 7) {
-            return false;
-        }
-        // Require at least one digit
-        if (!preg_match('/\d/', $clean)) {
+        if (ctype_digit($clean) && (strlen($clean) < self::MIN_LEAD_CODE_DIGITS || strlen($clean) > self::MAX_LEAD_CODE_DIGITS)) {
             return false;
         }
 
@@ -670,7 +693,7 @@ class NineRouterWaChatAnalyzerService
                     ],
                     [
                         'role' => 'user',
-                        'content' => "Ekstrak daftar ID chat (di bagian atas tiap chat, contoh 8900/8901), nomor HP ID/customer, dan nomor HP CS dari log chat teks WA berikut:\n\n" . $batchText,
+                        'content' => "Ekstrak daftar ID chat (4-10 digit di bagian atas tiap chat, contoh 8900 / 9900110), nomor HP ID/customer, dan nomor HP CS dari log chat teks WA berikut:\n\n" . $batchText,
                     ],
                 ],
             ]);
@@ -736,9 +759,9 @@ class NineRouterWaChatAnalyzerService
                     ? strtoupper($rawCode)
                     : null;
 
-                // Strictly verify AI-detected ID appears in phone-scrubbed 1st or 2nd chat only (Rules 2 & 3)
+                // Strictly verify AI-detected ID appears in phone/price-scrubbed 1st or 2nd chat only (Rules 2 & 3)
                 if ($candidateCode !== null && isset($rowBaseline['_scrubbed_top_two'])) {
-                    $scrubbedTopTwo = (string) $rowBaseline['_scrubbed_top_two'];
+                    $scrubbedTopTwo = $this->stripPricesAndUnitsFromText((string) $rowBaseline['_scrubbed_top_two']);
                     if (
                         $scrubbedTopTwo === ''
                         || preg_match('/(?<![A-Z0-9])' . preg_quote($candidateCode, '/') . '(?![A-Z0-9])/i', $scrubbedTopTwo) !== 1
@@ -763,6 +786,7 @@ class NineRouterWaChatAnalyzerService
                     'customer_phone_raw' => $rowBaseline['customer_phone_raw'] ?? ($item['customer_phone'] ?? $customerPhone),
                     'customer_name' => $this->nullableShortString($item['customer_name'] ?? ($rowBaseline['customer_name'] ?? null), 120),
                     'cs_phone' => $itemCsPhone,
+                    'chat_date' => $rowBaseline['chat_date'] ?? null,
                     'first_message_time' => $this->nullableShortString($item['first_message_time'] ?? ($rowBaseline['first_message_time'] ?? null), 20),
                     'top_snippet' => $this->nullableShortString($item['top_snippet'] ?? ($rowBaseline['top_snippet'] ?? null), 280),
                     'extraction_source' => 'ai',
@@ -805,10 +829,10 @@ Kamu adalah AI Chat Analyzer untuk sistem Omsetin (omsetin.my.id). Tugasmu menga
 
 ATURAN EKSTRAKSI KETAT:
 1. Setiap blok chat mewakili percakapan dengan 1 nomor customer (=== CHAT #N ===). Fokus HANYA pada isi MESSAGES (pesan chat #1 dan chat #2 saja).
-2. Ambil kode ID iklan/lead seperti "8900", "8901", "#8900", "[8900]", "ID: 8900" ke field "lead_code" HANYA JIKA ID tersebut muncul di CHAT PERTAMA (pesan #1) atau CHAT KEDUA (pesan #2).
+2. Ambil kode ID iklan/lead berukuran 4-10 digit seperti "8900", "8901", "9900110", "#9900110", "[9900110]", "ID: 9900110" ke field "lead_code" HANYA JIKA ID tersebut muncul di CHAT PERTAMA (pesan #1) atau CHAT KEDUA (pesan #2).
 3. ABAIKAN & JANGAN MASUKKAN ke array "items" jika sebuah chat:
-   - TIDAK memiliki kode ID sama sekali;
-   - Angkanya berasal dari nomor HP ("0812...", "628...", "+62 851-1131-8618", potongan nomor HP), jam ("09:15"), tahun ("2026"), harga ("659000"), atau kode pos;
+   - TIDAK memiliki kode ID 4-10 digit sama sekali (kode <4 digit atau >10 digit diabaikan);
+   - Angkanya berasal dari nomor HP ("0812...", "628...", "+62 851-1131-8618", potongan nomor HP), jam ("09:15"), tahun ("2026"), harga ("659000", "Rp 1.500.000"), atau kode pos;
    - Kode ID hanya muncul di chat KE-3 atau setelahnya (pesan #3 ke atas), atau hanya ada di nama kontak / header nomor.
 4. JANGAN pernah mengambil nomor HP sebagai "lead_code".
 5. "customer_phone" adalah nomor HP customer pemilik chat (format angka 628xxx, JANGAN sama dengan nomor HP CS).
@@ -874,14 +898,16 @@ PROMPT;
                 continue;
             }
 
-            if (!isset($byKey[$phone])) {
-                $byKey[$phone] = $item;
+            $dedupKey = !empty($item['chat_date']) ? "{$item['chat_date']}|{$phone}" : $phone;
+
+            if (!isset($byKey[$dedupKey])) {
+                $byKey[$dedupKey] = $item;
                 continue;
             }
 
             // Keep existing unless the new item has a lead_code while existing didn't
-            if (empty($byKey[$phone]['lead_code']) && !empty($item['lead_code'])) {
-                $byKey[$phone] = $item;
+            if (empty($byKey[$dedupKey]['lead_code']) && !empty($item['lead_code'])) {
+                $byKey[$dedupKey] = $item;
             }
         }
 

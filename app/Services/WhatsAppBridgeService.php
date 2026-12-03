@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Carbon\Carbon;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -14,6 +15,35 @@ class WhatsAppBridgeService
     public function isEnabled(): bool
     {
         return (bool) config('services.whatsapp_bridge.enabled', true);
+    }
+
+    /**
+     * Normalize single/range date parameters into ordered [startDate, endDate] YYYY-MM-DD strings.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public function normalizeDateRange(?string $startInput, ?string $endInput, ?string $fallbackSingle = null): array
+    {
+        $tz = (string) config('services.whatsapp_bridge.timezone', 'Asia/Jakarta');
+        $today = Carbon::now($tz)->toDateString();
+
+        $fallback = ($fallbackSingle !== null && trim($fallbackSingle) !== '')
+            ? Carbon::parse($fallbackSingle)->toDateString()
+            : $today;
+
+        $start = ($startInput !== null && trim($startInput) !== '')
+            ? Carbon::parse($startInput)->toDateString()
+            : $fallback;
+
+        $end = ($endInput !== null && trim($endInput) !== '')
+            ? Carbon::parse($endInput)->toDateString()
+            : (($startInput !== null && trim($startInput) !== '') ? $start : $fallback);
+
+        if ($start > $end) {
+            [$start, $end] = [$end, $start];
+        }
+
+        return [$start, $end];
     }
 
     public function buildSessionKey(int $csUserId): string
@@ -108,10 +138,14 @@ class WhatsAppBridgeService
     /**
      * @return array<string, mixed>
      */
-    public function fetchHistory(string $sessionKey, string $targetDate, int $limit = 35): array
+    public function fetchHistory(string $sessionKey, string $startDate, ?string $endDate = null, int $limit = 35): array
     {
+        $end = $endDate ?: $startDate;
+
         return $this->requestBridge('POST', "/sessions/{$sessionKey}/fetch-history", [
-            'target_date' => $targetDate,
+            'start_date' => $startDate,
+            'end_date' => $end,
+            'target_date' => $end,
             'limit' => $limit,
         ]);
     }
@@ -119,10 +153,14 @@ class WhatsAppBridgeService
     /**
      * @return array<string, mixed>
      */
-    public function exportTextChats(string $sessionKey, string $date, string $csName = ''): array
+    public function exportTextChats(string $sessionKey, string $startDate, string $csName = '', ?string $endDate = null): array
     {
+        $end = $endDate ?: $startDate;
+
         return $this->requestBridge('GET', "/sessions/{$sessionKey}/export-txt", [
-            'date' => $date,
+            'date' => $end,
+            'start_date' => $startDate,
+            'end_date' => $end,
             'cs_name' => $csName,
         ]);
     }

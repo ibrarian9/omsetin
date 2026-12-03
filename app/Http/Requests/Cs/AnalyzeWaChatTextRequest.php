@@ -32,7 +32,9 @@ class AnalyzeWaChatTextRequest extends FormRequest
         return [
             'team_id' => ['required', 'integer', 'exists:teams,id'],
             'cs_user_id' => ['required', 'integer', 'exists:users,id'],
-            'export_date' => ['required', 'date'],
+            'export_date' => ['required_without_all:start_date,end_date', 'nullable', 'date'],
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date'],
             'source_type' => ['required', 'in:wa_bridge,txt_upload,txt_paste'],
             'cs_phone' => ['nullable', 'string', 'max:30'],
             'raw_text' => ['nullable', 'string', 'max:500000'],

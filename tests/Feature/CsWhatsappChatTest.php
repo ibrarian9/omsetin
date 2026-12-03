@@ -747,5 +747,365 @@ TXT;
             ->assertOk();
         $this->assertSame('', $readDownload($zeroDownload));
     }
+
+    public function test_preview_bridge_txt_returns_422_when_empty_and_raw_fallback_when_zero_matched_ids(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $sessionKey = "team-{$team->id}-cs-{$csViona->id}";
+
+        $rawNoIdTxt = <<<TXT
+# CS_PHONE: 6281299990001
+# PERIODE: 2026-12-01 s/d 2026-12-02
+==================================================
+
+=== CHAT #1 ===
+CHAT_DATE: 2026-12-01
+CUSTOMER_PHONE: 6281377778888
+CONTACT_NAME: Rini
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:10] Customer: Halo kak mau tanya harga produknya dong
+[09:11] CS: Baik kak silakan isi data
+[09:12] Customer: <Media omitted>
+TXT;
+
+        CsWhatsappSession::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'session_key' => $sessionKey,
+            'cs_phone' => '6281299990001',
+            'status' => 'connected',
+        ]);
+
+        Http::fake(function (\Illuminate\Http\Client\Request $request) use ($sessionKey, $rawNoIdTxt) {
+            if (str_contains($request->url(), 'start_date=2026-12-02')) {
+                return Http::response([
+                    'ok' => true,
+                    'session_key' => $sessionKey,
+                    'cs_phone' => '6281299990001',
+                    'chat_count' => 0,
+                    'message_count' => 0,
+                    'txt_content' => '',
+                    'available_dates' => [
+                        ['date' => '2026-12-01', 'chats' => 3, 'messages' => 9],
+                    ],
+                ], 200);
+            }
+
+            return Http::response([
+                'ok' => true,
+                'session_key' => $sessionKey,
+                'cs_phone' => '6281299990001',
+                'chat_count' => 1,
+                'message_count' => 3,
+                'txt_content' => $rawNoIdTxt,
+                'available_dates' => [
+                    ['date' => '2026-12-01', 'chats' => 1, 'messages' => 3],
+                ],
+            ], 200);
+        });
+
+        // 1. Empty range on bridge must return HTTP 422 JSON (never a 0-byte .txt file) with available_dates hint
+        $emptyRes = $this->actingAs($csViona)
+            ->getJson("/cs-activity/wa/preview-txt?team_id={$team->id}&cs_user_id={$csViona->id}&start_date=2026-12-02&end_date=2026-12-03&download=1&mode=local")
+            ->assertStatus(422)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('chat_count', 0)
+            ->assertJsonPath('available_dates.0.date', '2026-12-01');
+
+        $this->assertStringContainsString('2026-12-01', (string) $emptyRes->json('error'));
+        $this->assertStringContainsString('2026-12-02 s/d 2026-12-03', (string) $emptyRes->json('error'));
+
+        // 2. Non-empty bridge archive without numeric IDs in messages 1-2 falls back to sanitized raw text (.txt non-empty)
+        $fallbackRes = $this->actingAs($csViona)
+            ->get("/cs-activity/wa/preview-txt?team_id={$team->id}&cs_user_id={$csViona->id}&start_date=2026-12-01&end_date=2026-12-02&download=1&mode=local")
+            ->assertOk();
+
+        $this->assertSame('raw-fallback', $fallbackRes->headers->get('X-Omsetin-Export-Mode'));
+        $body = $fallbackRes->getContent();
+        $this->assertStringContainsString('CUSTOMER_PHONE: 6281377778888', $body);
+        $this->assertStringContainsString('Halo kak mau tanya harga produknya dong', $body);
+        $this->assertStringNotContainsString('<Media omitted>', $body);
+    }
+
+    public function test_date_range_fetch_history_preview_and_multi_day_lead_persistence(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $sessionKey = "team-{$team->id}-cs-{$csViona->id}";
+
+        CsWhatsappSession::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'session_key' => $sessionKey,
+            'cs_phone' => '6281299990001',
+            'status' => 'connected',
+        ]);
+
+        $rangeTxt = <<<TXT
+# CS_PHONE: 6281299990001
+# PERIODE: 2026-12-01 s/d 2026-12-03
+==================================================
+
+=== CHAT #1 ===
+CHAT_DATE: 2026-12-01
+CUSTOMER_PHONE: 6281311110001
+CONTACT_NAME: Andi
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:00] Customer: 8900 Tanya harga dong
+
+=== CHAT #2 ===
+CHAT_DATE: 2026-12-03
+CUSTOMER_PHONE: 6285722220002
+CONTACT_NAME: Sari
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[14:00] Customer: 8901 Mau order kak
+TXT;
+
+        Http::fake(function (\Illuminate\Http\Client\Request $request) use ($sessionKey, $rangeTxt) {
+            if (str_contains($request->url(), '/fetch-history')) {
+                $payload = $request->data();
+                $this->assertSame('2026-12-01', $payload['start_date'] ?? null);
+                $this->assertSame('2026-12-03', $payload['end_date'] ?? null);
+
+                return Http::response([
+                    'ok' => true,
+                    'status' => 'connected',
+                    'cs_phone' => '6281299990001',
+                    'start_date' => '2026-12-01',
+                    'end_date' => '2026-12-03',
+                    'requested_chats' => 2,
+                    'requested_messages' => 2,
+                    'captured_before' => 2,
+                    'captured_after' => 2,
+                    'captured_added' => 0,
+                    'messages_in_range' => 2,
+                    'messages_on_target_date' => 2,
+                    'available_dates' => [
+                        ['date' => '2026-12-01', 'chats' => 1, 'messages' => 1],
+                        ['date' => '2026-12-03', 'chats' => 1, 'messages' => 1],
+                    ],
+                ], 200);
+            }
+
+            if (str_contains($request->url(), '/export-txt')) {
+                $this->assertStringContainsString('start_date=2026-12-01', $request->url());
+                $this->assertStringContainsString('end_date=2026-12-03', $request->url());
+
+                return Http::response([
+                    'ok' => true,
+                    'session_key' => $sessionKey,
+                    'cs_phone' => '6281299990001',
+                    'chat_count' => 2,
+                    'message_count' => 2,
+                    'txt_content' => $rangeTxt,
+                    'available_dates' => [
+                        ['date' => '2026-12-01', 'chats' => 1, 'messages' => 1],
+                        ['date' => '2026-12-03', 'chats' => 1, 'messages' => 1],
+                    ],
+                ], 200);
+            }
+
+            return Http::response(['ok' => true], 200);
+        });
+
+        $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/fetch-history', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-03',
+            ])
+            ->assertOk()
+            ->assertJsonPath('start_date', '2026-12-01')
+            ->assertJsonPath('end_date', '2026-12-03')
+            ->assertJsonPath('messages_in_range', 2);
+
+        $previewRes = $this->actingAs($csViona)
+            ->get("/cs-activity/wa/preview-txt?team_id={$team->id}&cs_user_id={$csViona->id}&start_date=2026-12-01&end_date=2026-12-03&download=1&mode=local")
+            ->assertOk();
+
+        $this->assertSame('matched-ids', $previewRes->headers->get('X-Omsetin-Export-Mode'));
+        $this->assertSame(
+            "8900, 6281311110001, 6281299990001\n8901, 6285722220002, 6281299990001",
+            $previewRes->getContent()
+        );
+
+        $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-03',
+                'source_type' => 'wa_bridge',
+                'mode' => 'local',
+            ])
+            ->assertOk()
+            ->assertJsonPath('total_chats_in_txt', 2)
+            ->assertJsonPath('matched_id_count', 2);
+
+        // Each matched chat is stored under its own CHAT_DATE inside the selected range
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'lead_code' => '8900',
+            'customer_phone' => '6281311110001',
+            'export_date' => '2026-12-01',
+        ]);
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'lead_code' => '8901',
+            'customer_phone' => '6285722220002',
+            'export_date' => '2026-12-03',
+        ]);
+    }
+
+    public function test_lead_code_supports_4_to_10_digits_including_9900110_and_rejects_out_of_range_or_phones(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+
+        $sampleTxt = <<<TXT
+# CS_PHONE: 6281299990001
+==================================================
+
+=== CHAT #1 ===
+CUSTOMER_PHONE: 6281311110001
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:00] Customer: 9900110
+[09:01] Customer: Mau tanya produk kak
+
+=== CHAT #2 ===
+CUSTOMER_PHONE: 6281311110002
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:05] Customer: Halo kak ID: 9900110 mau pesan harga 659000
+
+=== CHAT #3 ===
+CUSTOMER_PHONE: 6281311110003
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:10] Customer: 89001234 Saya mau order paket DVN
+
+=== CHAT #4 ===
+CUSTOMER_PHONE: 6281311110004
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:15] Customer: [1234567890] Info promo dong kak
+
+=== CHAT #5 ===
+CUSTOMER_PHONE: 6281311110005
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:20] Customer: 123 Halo kak (< 4 digit harus diabaikan)
+
+=== CHAT #6 ===
+CUSTOMER_PHONE: 6281311110006
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:25] Customer: ID: 12345678901 (> 10 digit harus diabaikan)
+
+=== CHAT #7 ===
+CUSTOMER_PHONE: 6281311110007
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:30] Customer: Hubungi nomor 8123456789 atau harga 1500000
+[09:31] CS: Baik Rp 1.500.000 sudah termasuk ongkir
+TXT;
+
+        // Verify local parser extracts only valid 4-10 digit IDs (#1..#4) and ignores #5..#7
+        $localRes = $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'export_date' => '2026-12-03',
+                'source_type' => 'txt_paste',
+                'raw_text' => $sampleTxt,
+                'mode' => 'local',
+            ])
+            ->assertOk()
+            ->assertJsonPath('total_chats_in_txt', 7)
+            ->assertJsonPath('matched_id_count', 4)
+            ->assertJsonPath('unmatched_count', 3);
+
+        $exportId = $localRes->json('export_id');
+
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'export_id' => $exportId,
+            'customer_phone' => '6281311110001',
+            'lead_code' => '9900110',
+        ]);
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'export_id' => $exportId,
+            'customer_phone' => '6281311110002',
+            'lead_code' => '9900110',
+        ]);
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'export_id' => $exportId,
+            'customer_phone' => '6281311110003',
+            'lead_code' => '89001234',
+        ]);
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'export_id' => $exportId,
+            'customer_phone' => '6281311110004',
+            'lead_code' => '1234567890',
+        ]);
+
+        foreach (['6281311110005', '6281311110006', '6281311110007'] as $ignoredPhone) {
+            $this->assertDatabaseMissing('cs_wa_chat_leads', [
+                'export_id' => $exportId,
+                'customer_phone' => $ignoredPhone,
+            ]);
+        }
+
+        // Also verify AI mode accepts 7-10 digit codes while filtering AI-hallucinated <4 / >10 / phone digits
+        $aiJson = json_encode([
+            'cs_phone' => '6281299990001',
+            'items' => [
+                ['lead_code' => '9900110', 'customer_phone' => '6281311110001', 'cs_phone' => '6281299990001'],
+                ['lead_code' => '9900110', 'customer_phone' => '6281311110002', 'cs_phone' => '6281299990001'],
+                ['lead_code' => '89001234', 'customer_phone' => '6281311110003', 'cs_phone' => '6281299990001'],
+                ['lead_code' => '1234567890', 'customer_phone' => '6281311110004', 'cs_phone' => '6281299990001'],
+                ['lead_code' => '123', 'customer_phone' => '6281311110005', 'cs_phone' => '6281299990001'],
+                ['lead_code' => '12345678901', 'customer_phone' => '6281311110006', 'cs_phone' => '6281299990001'],
+                ['lead_code' => '8123456789', 'customer_phone' => '6281311110007', 'cs_phone' => '6281299990001'],
+            ],
+        ]);
+
+        Http::fake([
+            'https://herbalcarebytasya.my.id/v1/chat/completions' => Http::response([
+                'model' => 'ag/gemini-2.5-flash',
+                'choices' => [['message' => ['content' => $aiJson]]],
+            ], 200),
+        ]);
+
+        $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'export_date' => '2026-12-03',
+                'source_type' => 'txt_paste',
+                'raw_text' => $sampleTxt,
+                'mode' => 'ai',
+            ])
+            ->assertOk()
+            ->assertJsonPath('total_chats_in_txt', 7)
+            ->assertJsonPath('matched_id_count', 4)
+            ->assertJsonPath('unmatched_count', 3);
+    }
 }
 

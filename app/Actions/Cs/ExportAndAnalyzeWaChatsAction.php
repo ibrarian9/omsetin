@@ -39,7 +39,13 @@ class ExportAndAnalyzeWaChatsAction
         array $validated,
         ?UploadedFile $txtFile = null
     ): array {
-        $exportDate = Carbon::parse((string) $validated['export_date'])->toDateString();
+        [$startDate, $endDate] = $this->bridge->normalizeDateRange(
+            isset($validated['start_date']) ? (string) $validated['start_date'] : null,
+            isset($validated['end_date']) ? (string) $validated['end_date'] : null,
+            isset($validated['export_date']) ? (string) $validated['export_date'] : null
+        );
+        $exportDate = $endDate;
+        $dateRangeLabel = $startDate === $endDate ? $startDate : "{$startDate} s/d {$endDate}";
         $sourceType = (string) $validated['source_type'];
         $inputCsPhone = $this->normalizeOptionalPhone($validated['cs_phone'] ?? null);
 
@@ -48,16 +54,18 @@ class ExportAndAnalyzeWaChatsAction
         $bridgeCsPhone = null;
 
         if ($sourceType === 'wa_bridge') {
-            $bridgeRes = $this->bridge->exportTextChats($session->session_key, $exportDate, $csUser->name);
+            $bridgeRes = $this->bridge->exportTextChats($session->session_key, $startDate, $csUser->name, $endDate);
             if (!($bridgeRes['reachable'] ?? false) || !($bridgeRes['ok'] ?? false)) {
                 throw ValidationException::withMessages([
-                    'wa_bridge' => $bridgeRes['error'] ?? 'Gagal mengambil chat teks hari ini dari WA Business Bridge.',
+                    'wa_bridge' => $bridgeRes['error'] ?? 'Gagal mengambil chat teks dari WA Business Bridge.',
                 ]);
             }
 
             $rawText = (string) ($bridgeRes['txt_content'] ?? '');
             $bridgeCsPhone = $this->normalizeOptionalPhone($bridgeRes['cs_phone'] ?? null);
-            $originalFilename = "wa-text-{$session->session_key}-{$exportDate}.txt";
+            $originalFilename = $startDate === $endDate
+                ? "wa-text-{$session->session_key}-{$endDate}.txt"
+                : "wa-text-{$session->session_key}-{$startDate}-sd-{$endDate}.txt";
 
             $session->update([
                 'status' => (string) ($bridgeRes['status'] ?? $session->status),
@@ -77,7 +85,7 @@ class ExportAndAnalyzeWaChatsAction
                     : '';
 
                 throw ValidationException::withMessages([
-                    'wa_bridge' => "Belum ada chat terekam pada tanggal {$exportDate} di WA {$csUser->name}.{$rangeNote} Coba klik Tarik Riwayat atau pakai Upload .txt.",
+                    'wa_bridge' => "Belum ada chat terekam pada tanggal {$dateRangeLabel} di WA {$csUser->name}.{$rangeNote} Coba klik Tarik Riwayat atau pakai Upload .txt.",
                 ]);
             }
         } elseif ($sourceType === 'txt_upload') {
@@ -140,6 +148,8 @@ class ExportAndAnalyzeWaChatsAction
             $team,
             $csUser,
             $session,
+            $startDate,
+            $endDate,
             $exportDate,
             $finalCsPhone,
             $sourceType,
@@ -156,11 +166,11 @@ class ExportAndAnalyzeWaChatsAction
                 $session->update(['cs_phone' => $finalCsPhone]);
             }
 
-            // Purge any legacy un-IDed rows for this CS/date so re-export leaves strictly valid IDs in chat 1-2
+            // Purge any legacy un-IDed rows for this CS/range so re-export leaves strictly valid IDs in chat 1-2
             CsWaChatLead::withoutGlobalScopes()
                 ->where('team_id', $team->id)
                 ->where('cs_user_id', $csUser->id)
-                ->whereDate('export_date', $exportDate)
+                ->whereBetween('export_date', [$startDate, $endDate])
                 ->where(function ($q): void {
                     $q->where('has_lead_code', false)
                         ->orWhereNull('lead_code')
@@ -194,6 +204,10 @@ class ExportAndAnalyzeWaChatsAction
                     continue;
                 }
                 $rowCsPhone = $this->normalizeOptionalPhone($item['cs_phone'] ?? $finalCsPhone);
+                $rawItemDate = isset($item['chat_date']) && is_string($item['chat_date']) ? trim($item['chat_date']) : '';
+                $leadDate = ($rawItemDate !== '' && $rawItemDate >= $startDate && $rawItemDate <= $endDate)
+                    ? $rawItemDate
+                    : $exportDate;
 
                 $attributes = [
                     'export_id' => $exportRecord->id,
@@ -212,7 +226,7 @@ class ExportAndAnalyzeWaChatsAction
                         [
                             'team_id' => $team->id,
                             'cs_user_id' => $csUser->id,
-                            'export_date' => $exportDate,
+                            'export_date' => $leadDate,
                             'customer_phone' => $customerPhone,
                         ],
                         $attributes
@@ -221,7 +235,7 @@ class ExportAndAnalyzeWaChatsAction
                     CsWaChatLead::withoutGlobalScopes()->create(array_merge($attributes, [
                         'team_id' => $team->id,
                         'cs_user_id' => $csUser->id,
-                        'export_date' => $exportDate,
+                        'export_date' => $leadDate,
                         'customer_phone' => null,
                     ]));
                 }
@@ -233,7 +247,7 @@ class ExportAndAnalyzeWaChatsAction
         $this->activityLogger->log(
             'cs_wa_export',
             'cs_wa_chats_analyzed',
-            "Mengekspor & menganalisis {$export->total_chats_in_txt} chat teks WA CS {$csUser->name} ({$exportDate}): {$matchedCount} ber-ID valid (chat 1-2), {$unmatchedCount} diabaikan",
+            "Mengekspor & menganalisis {$export->total_chats_in_txt} chat teks WA CS {$csUser->name} ({$dateRangeLabel}): {$matchedCount} ber-ID valid (chat 1-2), {$unmatchedCount} diabaikan",
             [
                 'team_id' => $team->id,
                 'subject' => $export,
