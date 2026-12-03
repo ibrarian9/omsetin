@@ -451,30 +451,32 @@ class CsWhatsappChatController extends Controller
     {
         $user = $request->user();
         $teamId = $this->resolveScopedTeamId($request);
-        $permissions = $user->teamPermissionProfile($teamId);
+        $filters = $this->waQuery->resolveLeadFilters($request, $user, $teamId);
 
-        $startDate = (string) $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
-        $endDate = (string) $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
-        $defaultCsFilter = $permissions['lock_cs_to_self'] ? (string) $user->id : 'all';
-        $requestedCsId = $request->query('cs_id');
-        $csFilter = ($requestedCsId !== null && $requestedCsId !== '') ? (string) $requestedCsId : $defaultCsFilter;
-        $idStatus = (string) $request->query('wa_id_status', 'all');
-        $search = (string) $request->query('wa_search', '');
-        $csPhoneFilter = trim((string) $request->query('wa_cs_phone', 'all')) ?: 'all';
         $format = in_array(strtolower((string) $request->query('format', 'xlsx')), ['xlsx', 'csv', 'txt'], true)
             ? strtolower((string) $request->query('format', 'xlsx'))
             : 'xlsx';
 
-        $query = $this->waQuery->buildLeadsQuery($user, $teamId, $csFilter, $startDate, $endDate, $idStatus, $search, $csPhoneFilter);
+        $query = $this->waQuery->buildLeadsQueryFromFilters($user, $teamId, $filters);
 
-        $scopeSlug = null;
-        if ($csPhoneFilter !== 'all') {
-            $scopeSlug = "phone-{$csPhoneFilter}";
-        } elseif ($csFilter !== 'all' && is_numeric($csFilter)) {
-            $scopeSlug = "cs-{$csFilter}";
+        $scopeParts = [];
+        if ($filters['cs_phone'] !== 'all') {
+            $scopeParts[] = 'phone-' . $filters['cs_phone'];
+        } elseif ($filters['cs_id'] !== 'all' && is_numeric($filters['cs_id'])) {
+            $scopeParts[] = 'cs-' . $filters['cs_id'];
         }
+        if ($filters['lead_code'] !== 'all') {
+            $scopeParts[] = 'id-' . str_replace(',', '_', $filters['lead_code']);
+        }
+        $scopeSlug = !empty($scopeParts) ? implode('_', $scopeParts) : null;
 
-        return $exporter->download($query, $format, $startDate, $endDate, $scopeSlug);
+        return $exporter->download(
+            $query,
+            $format,
+            $filters['effective_start_date'],
+            $filters['effective_end_date'],
+            $scopeSlug
+        );
     }
 
     public function destroyLead(Request $request, CsWaChatLead $lead): RedirectResponse

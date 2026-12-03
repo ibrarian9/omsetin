@@ -26,30 +26,31 @@ class UserAndTeamSeeder extends Seeder
         }
 
         // 1. Akun Eksekutif & Akuntansi Sistem
-        User::updateOrCreate(
-            ['email' => 'owner@gmail.com'],
-            ['name' => 'Owner Utama', 'password' => $defaultPassword, 'global_role' => 'owner', 'cs_code' => 'OWNER', 'is_active' => true]
+        $this->upsertSeedUser(
+            'owner@gmail.com',
+            ['name' => 'Owner Utama', 'global_role' => 'owner', 'cs_code' => 'OWNER', 'is_active' => true],
+            $defaultPassword
         );
 
-        User::updateOrCreate(
-            ['email' => 'accounting@gmail.com'],
-            ['name' => 'Tim Akuntansi', 'password' => $defaultPassword, 'global_role' => 'accounting', 'cs_code' => 'ACC', 'is_active' => true]
+        $this->upsertSeedUser(
+            'accounting@gmail.com',
+            ['name' => 'Tim Akuntansi', 'global_role' => 'accounting', 'cs_code' => 'ACC', 'is_active' => true],
+            $defaultPassword
         );
 
         Team::whereNotIn('code', ['TIM-AZIZ', 'TIM-BERRY'])->update(['is_active' => false]);
 
         // 2. Dealer Utama: Abdul Aziz (Tarif: Entry Dealer, memakai 3 CS aktif: Viona, Via, Yolan)
-        $azizUser = User::updateOrCreate(
-            ['email' => 'de-aziz@gmail.com'],
+        $azizUser = $this->upsertSeedUser(
+            'de-aziz@gmail.com',
             [
-                'email' => 'de-aziz@gmail.com',
                 'name' => 'Abdul Aziz',
-                'password' => $defaultPassword,
                 'global_role' => 'member',
                 'cs_code' => 'AZIZ',
                 'aliases_json' => ['abdul aziz', 'aziz', 'Aziz'],
                 'is_active' => true,
-            ]
+            ],
+            $defaultPassword
         );
 
         $team = Team::updateOrCreate(
@@ -139,16 +140,16 @@ class UserAndTeamSeeder extends Seeder
         ];
 
         foreach ($advertisers as $advItem) {
-            $advUser = User::updateOrCreate(
-                ['email' => $advItem['email']],
+            $advUser = $this->upsertSeedUser(
+                $advItem['email'],
                 [
                     'name' => $advItem['name'],
-                    'password' => $defaultPassword,
                     'global_role' => 'member',
                     'cs_code' => $advItem['code'],
                     'aliases_json' => $advItem['aliases'],
                     'is_active' => true,
-                ]
+                ],
+                $defaultPassword
             );
 
             $membersSync[$advUser->id] = [
@@ -177,16 +178,16 @@ class UserAndTeamSeeder extends Seeder
         ];
 
         foreach ($csList as $csItem) {
-            $csUser = User::updateOrCreate(
-                ['email' => $csItem['email']],
+            $csUser = $this->upsertSeedUser(
+                $csItem['email'],
                 [
                     'name' => $csItem['name'],
-                    'password' => $defaultPassword,
                     'global_role' => 'member',
                     'cs_code' => $csItem['code'],
                     'aliases_json' => $csItem['aliases'],
                     'is_active' => true,
-                ]
+                ],
+                $defaultPassword
             );
 
             $membersSync[$csUser->id] = [
@@ -203,16 +204,16 @@ class UserAndTeamSeeder extends Seeder
         }
 
         // 5. Akun Finance Khusus Per-Tim (scope terbatas pada TIM-AZIZ)
-        $financeUser = User::updateOrCreate(
-            ['email' => 'finance-aziz@gmail.com'],
+        $financeUser = $this->upsertSeedUser(
+            'finance-aziz@gmail.com',
             [
                 'name' => 'Amel',
-                'password' => $defaultPassword,
                 'global_role' => 'member',
                 'cs_code' => 'AMEL',
                 'aliases_json' => ['amel', 'Amel', 'finance amel', 'finance aziz'],
                 'is_active' => true,
-            ]
+            ],
+            $defaultPassword
         );
 
         $membersSync[$financeUser->id] = [
@@ -228,9 +229,9 @@ class UserAndTeamSeeder extends Seeder
             'is_active' => true,
         ];
 
-        // Replace seluruh keanggotaan TIM-AZIZ agar tidak ada sisa anggota dummy
+        // Pertahankan anggota kustom/manual sambil memperbarui role akun inti TIM-AZIZ
         DB::transaction(function () use ($team, $membersSync) {
-            $team->members()->sync($membersSync);
+            $team->members()->syncWithoutDetaching($membersSync);
         });
 
         // 6. Tim Bg Berry & Akun Dummy CS: Ilham
@@ -247,16 +248,16 @@ class UserAndTeamSeeder extends Seeder
             ]
         );
 
-        $ilhamUser = User::updateOrCreate(
-            ['email' => 'cs-ilham@gmail.com'],
+        $ilhamUser = $this->upsertSeedUser(
+            'cs-ilham@gmail.com',
             [
                 'name' => 'Ilham',
-                'password' => $defaultPassword,
                 'global_role' => 'member',
                 'cs_code' => 'ILHAM',
                 'aliases_json' => ['ilham', 'Ilham', 'ilham cs'],
                 'is_active' => true,
-            ]
+            ],
+            $defaultPassword
         );
 
         $berryTeam->members()->syncWithoutDetaching([
@@ -282,5 +283,30 @@ class UserAndTeamSeeder extends Seeder
         ))
             ->whereNull('email_verified_at')
             ->update(['email_verified_at' => now()]);
+    }
+
+    /**
+     * Create or update a seeded user while preserving any existing custom password.
+     *
+     * @param array<string, mixed> $attributes
+     */
+    protected function upsertSeedUser(string $email, array $attributes, string $defaultPassword): User
+    {
+        $existing = User::withTrashed()->whereRaw('LOWER(email) = ?', [strtolower($email)])->first();
+
+        if ($existing) {
+            if ($existing->trashed()) {
+                $existing->restore();
+            }
+            $existing->fill($attributes);
+            $existing->save();
+
+            return $existing;
+        }
+
+        return User::create(array_merge($attributes, [
+            'email' => $email,
+            'password' => $defaultPassword,
+        ]));
     }
 }

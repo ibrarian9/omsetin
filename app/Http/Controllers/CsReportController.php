@@ -41,13 +41,10 @@ class CsReportController extends Controller
         $canAccessReports = $menuAccess->canAccessMenu($user, 'cs_activity', $teamId);
         $canAccessWa = $menuAccess->canAccessMenu($user, 'cs_wa_ai', $teamId);
 
-        $startDate = (string) $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
-        $endDate = (string) $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
-        $waIdStatus = in_array((string) $request->query('wa_id_status', 'all'), ['all', 'with_id', 'without_id'], true)
-            ? (string) $request->query('wa_id_status', 'all')
-            : 'all';
-        $waSearch = (string) $request->query('wa_search', '');
-        $waCsPhone = trim((string) $request->query('wa_cs_phone', 'all')) ?: 'all';
+        $waLeadFilters = $waQuery->resolveLeadFilters($request, $user, $teamId);
+        $startDate = $waLeadFilters['start_date'];
+        $endDate = $waLeadFilters['end_date'];
+        $csFilter = $waLeadFilters['cs_id'];
 
         if ($waOnly) {
             $activeTab = 'whatsapp';
@@ -58,10 +55,6 @@ class CsReportController extends Controller
                 ? (string) $request->query('tab', 'reports')
                 : 'reports';
         }
-
-        $defaultCsFilter = $permissions['lock_cs_to_self'] ? (string) $user->id : 'all';
-        $requestedCsId = $request->query('cs_id');
-        $csFilter = ($requestedCsId !== null && $requestedCsId !== '') ? (string) $requestedCsId : $defaultCsFilter;
 
         $teams = $user->canAccessAllTeams()
             ? Team::where('is_active', true)->with('activeMembers')->get()
@@ -185,27 +178,43 @@ class CsReportController extends Controller
             'permissions' => $permissions,
             'waSessions' => fn () => $canAccessWa ? $waQuery->getSessionsForCsIds($csList->pluck('id')->all()) : [],
             'waCsPhones' => fn () => $canAccessWa ? $waQuery->getAvailableCsPhones($user, $teamId, $csFilter) : [],
+            'waLeadCodes' => fn () => $canAccessWa ? $waQuery->getAvailableLeadCodes($user, $teamId, $waLeadFilters) : [],
             'waSummary' => fn () => $canAccessWa
-                ? $waQuery->buildWaSummary($user, $teamId, $csFilter, $startDate, $endDate, $waCsPhone)
+                ? $waQuery->buildWaSummary($user, $teamId, $csFilter, $startDate, $endDate, $waLeadFilters['cs_phone'])
                 : ['totalLeads' => 0, 'withIdCount' => 0, 'withoutIdCount' => 0, 'uniqueIdCount' => 0],
             'waFilters' => [
                 'tab' => $activeTab,
-                'id_status' => $waIdStatus,
-                'search' => $waSearch,
-                'cs_phone' => $waCsPhone,
-                'today_date' => Carbon::now((string) config('services.whatsapp_bridge.timezone', 'Asia/Jakarta'))->toDateString(),
+                'id_status' => $waLeadFilters['id_status'],
+                'search' => $waLeadFilters['search'],
+                'cs_phone' => $waLeadFilters['cs_phone'],
+                'lead_code' => $waLeadFilters['lead_code'],
+                'source' => $waLeadFilters['source'],
+                'date_from' => $waLeadFilters['date_from'],
+                'date_to' => $waLeadFilters['date_to'],
+                'sort_by' => $waLeadFilters['sort_by'],
+                'sort_dir' => $waLeadFilters['sort_dir'],
+                'per_page' => $waLeadFilters['per_page'],
+                'today_date' => $waLeadFilters['today_date'],
             ],
             'waExports' => Inertia::defer(
-                fn () => $canAccessWa ? $waQuery->getRecentExports($user, $teamId, $csFilter, $startDate, $endDate, 12, $waCsPhone) : [],
+                fn () => $canAccessWa
+                    ? $waQuery->getRecentExports(
+                        $user,
+                        $teamId,
+                        $csFilter,
+                        $waLeadFilters['effective_start_date'],
+                        $waLeadFilters['effective_end_date'],
+                        12,
+                        $waLeadFilters['cs_phone']
+                    )
+                    : [],
                 'wa'
             ),
             'waLeads' => Inertia::defer(
                 fn () => $canAccessWa
-                    ? $waQuery->buildLeadsQuery($user, $teamId, $csFilter, $startDate, $endDate, $waIdStatus, $waSearch, $waCsPhone)
+                    ? $waQuery->buildLeadsQueryFromFilters($user, $teamId, $waLeadFilters)
                         ->with(['cs:id,name,cs_code', 'team:id,code,name'])
-                        ->orderByDesc('export_date')
-                        ->orderByDesc('id')
-                        ->paginate(25, ['*'], 'wa_page')
+                        ->paginate($waLeadFilters['per_page'], ['*'], 'wa_page')
                         ->withQueryString()
                     : null,
                 'wa'

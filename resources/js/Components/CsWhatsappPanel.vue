@@ -42,10 +42,18 @@ const props = defineProps<{
         id_status: string;
         search: string;
         cs_phone?: string;
+        lead_code?: string;
+        source?: string;
+        date_from?: string;
+        date_to?: string;
+        sort_by?: string;
+        sort_dir?: 'asc' | 'desc';
+        per_page?: number;
         today_date: string;
     };
     waSessions: Record<string, any>;
     waCsPhones?: Array<{ cs_phone: string; cs_name: string | null; label: string }>;
+    waLeadCodes?: Array<{ lead_code: string; count: number }>;
     waSummary: {
         totalLeads: number;
         withIdCount: number;
@@ -576,7 +584,7 @@ async function runExportAndAnalyze() {
             liveSession.value.cs_phone = response.data.cs_phone;
         }
         notifySuccess(`Selesai menyaring chat: ${response.data?.matched_id_count || 0} ID valid ditemukan.`, 'Analisis Chat Selesai');
-        router.reload({ only: ['waLeads', 'waExports', 'waSummary', 'waSessions', 'waCsPhones'] });
+        router.reload({ only: ['waLeads', 'waExports', 'waSummary', 'waSessions', 'waCsPhones', 'waLeadCodes'] });
     } catch (err: any) {
         const msg = toFriendlyErrorMessage(err, 'Gagal mengambil atau menyaring chat WA.');
         analyzeError.value = msg;
@@ -589,30 +597,126 @@ async function runExportAndAnalyze() {
 const waIdStatus = ref<string>(props.waFilters.id_status || 'all');
 const waSearch = ref<string>(props.waFilters.search || '');
 const waCsPhone = ref<string>(props.waFilters.cs_phone || 'all');
+const waLeadCode = ref<string>(props.waFilters.lead_code || 'all');
+const waSource = ref<string>(props.waFilters.source || 'all');
+const waDateFrom = ref<string>(props.waFilters.date_from || '');
+const waDateTo = ref<string>(props.waFilters.date_to || '');
+const waSortBy = ref<string>(props.waFilters.sort_by || 'export_date');
+const waSortDir = ref<'asc' | 'desc'>(props.waFilters.sort_dir === 'asc' ? 'asc' : 'desc');
+const waPerPage = ref<number>(Number(props.waFilters.per_page || 25));
+const waCsId = ref<string>(props.filters.cs_id || 'all');
+const waFilteringBusy = ref<boolean>(false);
 const syncCountMode = ref<'matched_only' | 'all_chats'>('matched_only');
 const syncingReport = ref<boolean>(false);
 
+watch(
+    () => [props.waFilters, props.filters.cs_id] as const,
+    ([wf, headerCsId]) => {
+        waIdStatus.value = wf.id_status || 'all';
+        waSearch.value = wf.search || '';
+        waCsPhone.value = wf.cs_phone || 'all';
+        waLeadCode.value = wf.lead_code || 'all';
+        waSource.value = wf.source || 'all';
+        waDateFrom.value = wf.date_from || '';
+        waDateTo.value = wf.date_to || '';
+        waSortBy.value = wf.sort_by || 'export_date';
+        waSortDir.value = wf.sort_dir === 'asc' ? 'asc' : 'desc';
+        waPerPage.value = Number(wf.per_page || 25);
+        waCsId.value = headerCsId || 'all';
+    },
+    { deep: true }
+);
+
 function applyWaFilters() {
+    if (searchTimeout) {
+        clearTimeout(searchTimeout);
+        searchTimeout = null;
+    }
+
     const targetRoute = props.waRouteName || 'cs-activity.index';
+    const nextCsId = props.lockCsToSelf ? props.filters.cs_id : (waCsId.value || 'all');
+    const csChanged = nextCsId !== props.filters.cs_id;
+    const onlyProps = ['waLeads', 'waExports', 'waSummary', 'waFilters', 'waCsPhones', 'waLeadCodes', 'filters'];
+    if (csChanged && targetRoute === 'cs-activity.index') {
+        onlyProps.push('reports', 'summary');
+    }
+
+    const isDefaultSort = waSortBy.value === 'export_date' && waSortDir.value === 'desc';
+
     router.get(
         route(targetRoute),
         {
             start_date: props.filters.start_date,
             end_date: props.filters.end_date,
-            cs_id: props.filters.cs_id,
+            cs_id: nextCsId,
             ...(targetRoute === 'cs-activity.index' ? { tab: 'whatsapp' } : {}),
-            wa_id_status: waIdStatus.value,
+            wa_id_status: waIdStatus.value !== 'all' ? waIdStatus.value : undefined,
             wa_cs_phone: waCsPhone.value !== 'all' ? waCsPhone.value : undefined,
+            wa_lead_code: waLeadCode.value !== 'all' ? waLeadCode.value : undefined,
+            wa_source: waSource.value !== 'all' ? waSource.value : undefined,
+            wa_date_from: waDateFrom.value || undefined,
+            wa_date_to: waDateTo.value || undefined,
             wa_search: waSearch.value.trim() || undefined,
+            wa_sort_by: !isDefaultSort ? waSortBy.value : undefined,
+            wa_sort_dir: !isDefaultSort ? waSortDir.value : undefined,
+            wa_per_page: waPerPage.value !== 25 ? waPerPage.value : undefined,
         },
-        { only: ['waLeads', 'waExports', 'waSummary', 'waFilters', 'waCsPhones'], preserveState: true, preserveScroll: true, replace: true }
+        {
+            only: onlyProps,
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+            onStart: () => {
+                waFilteringBusy.value = true;
+            },
+            onFinish: () => {
+                waFilteringBusy.value = false;
+            },
+        }
     );
 }
 
-watch(waSearch, () => {
+function handleWaSearchInput(val: string) {
+    waSearch.value = val;
     if (searchTimeout) clearTimeout(searchTimeout);
     searchTimeout = setTimeout(() => applyWaFilters(), 350);
-});
+}
+
+function handleWaDateRangeApply(payload: { startDate: string; endDate: string }) {
+    waDateFrom.value = payload.startDate || '';
+    waDateTo.value = payload.endDate || '';
+    applyWaFilters();
+}
+
+function handleWaSort(column: string) {
+    if (waSortBy.value === column) {
+        waSortDir.value = waSortDir.value === 'asc' ? 'desc' : 'asc';
+    } else {
+        waSortBy.value = column;
+        waSortDir.value = column === 'export_date' ? 'desc' : 'asc';
+    }
+    applyWaFilters();
+}
+
+function handleWaPerPage(nextPerPage: number) {
+    waPerPage.value = nextPerPage;
+    applyWaFilters();
+}
+
+function resetWaFilters() {
+    waIdStatus.value = 'all';
+    waSearch.value = '';
+    waCsPhone.value = 'all';
+    waLeadCode.value = 'all';
+    waSource.value = 'all';
+    waDateFrom.value = '';
+    waDateTo.value = '';
+    waSortBy.value = 'export_date';
+    waSortDir.value = 'desc';
+    waPerPage.value = 25;
+    waCsId.value = 'all';
+    applyWaFilters();
+}
 
 function syncLeadsToDailyReport() {
     if (!props.canManageWa || syncingReport.value) return;
@@ -905,20 +1009,36 @@ function syncLeadsToDailyReport() {
         </div>
 
         <CsWaLeadsHistorySection
-            v-model:wa-search="waSearch"
             v-model:wa-id-status="waIdStatus"
             v-model:wa-cs-phone="waCsPhone"
+            v-model:wa-lead-code="waLeadCode"
+            v-model:wa-source="waSource"
+            v-model:wa-cs-id="waCsId"
             v-model:sync-count-mode="syncCountMode"
+            :wa-search="waSearch"
+            :wa-date-from="waDateFrom"
+            :wa-date-to="waDateTo"
+            :wa-sort-by="waSortBy"
+            :wa-sort-dir="waSortDir"
             :wa-leads="waLeads"
             :wa-exports="waExports"
             :wa-cs-phones="waCsPhones || []"
+            :wa-lead-codes="waLeadCodes || []"
+            :cs-list="csList"
+            :lock-cs-to-self="lockCsToSelf"
             :filters="filters"
+            :filtering-busy="waFilteringBusy"
             :syncing-report="syncingReport"
             :capture-end-date="captureEndDate"
             :current-user-id="currentUserId"
             :is-manager="isManager"
             :can-manage-wa="canManageWa"
             :can-sync-report="canSyncReport"
+            @update:wa-search="handleWaSearchInput"
+            @apply-date-range="handleWaDateRangeApply"
+            @sort="handleWaSort"
+            @per-page="handleWaPerPage"
+            @reset="resetWaFilters"
             @filter="applyWaFilters"
             @sync="syncLeadsToDailyReport"
         />

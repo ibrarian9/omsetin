@@ -44,10 +44,18 @@ const props = defineProps<{
         id_status: string;
         search: string;
         cs_phone?: string;
+        lead_code?: string;
+        source?: string;
+        date_from?: string;
+        date_to?: string;
+        sort_by?: string;
+        sort_dir?: 'asc' | 'desc';
+        per_page?: number;
         today_date: string;
     };
     waSessions?: Record<string, any>;
     waCsPhones?: Array<{ cs_phone: string; cs_name: string | null; label: string }>;
+    waLeadCodes?: Array<{ lead_code: string; count: number }>;
     waSummary?: {
         totalLeads: number;
         withIdCount: number;
@@ -247,6 +255,27 @@ function confirmDeleteReport() {
     });
 }
 
+function buildPreservedWaQuery(): Record<string, any> {
+    const wf = props.waFilters;
+    if (!wf) return {};
+
+    const headerDatesUnchanged =
+        startDate.value === props.filters.start_date && endDate.value === props.filters.end_date;
+
+    return {
+        wa_id_status: wf.id_status && wf.id_status !== 'all' ? wf.id_status : undefined,
+        wa_cs_phone: wf.cs_phone && wf.cs_phone !== 'all' ? wf.cs_phone : undefined,
+        wa_lead_code: wf.lead_code && wf.lead_code !== 'all' ? wf.lead_code : undefined,
+        wa_source: wf.source && wf.source !== 'all' ? wf.source : undefined,
+        wa_search: wf.search?.trim() || undefined,
+        wa_date_from: headerDatesUnchanged && wf.date_from ? wf.date_from : undefined,
+        wa_date_to: headerDatesUnchanged && wf.date_to ? wf.date_to : undefined,
+        wa_sort_by: wf.sort_by && wf.sort_by !== 'export_date' ? wf.sort_by : undefined,
+        wa_sort_dir: wf.sort_by && wf.sort_by !== 'export_date' ? wf.sort_dir : (wf.sort_dir && wf.sort_dir !== 'desc' ? wf.sort_dir : undefined),
+        wa_per_page: wf.per_page && wf.per_page !== 25 ? wf.per_page : undefined,
+    };
+}
+
 function applyFilters() {
     const targetRoute = activeTab.value === 'whatsapp' ? waRouteName.value : 'cs-activity.index';
     router.get(
@@ -256,6 +285,7 @@ function applyFilters() {
             end_date: endDate.value,
             cs_id: csId.value,
             ...(targetRoute === 'cs-activity.index' ? { tab: activeTab.value } : {}),
+            ...(activeTab.value === 'whatsapp' ? buildPreservedWaQuery() : {}),
         },
         { preserveState: true, preserveScroll: true }
     );
@@ -664,9 +694,10 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                 :cs-list="csList"
                 :active-team-id="activeTeamId"
                 :filters="filters"
-                :wa-filters="waFilters || { tab: 'whatsapp', id_status: 'all', search: '', cs_phone: 'all', today_date: new Date().toISOString().split('T')[0] }"
+                :wa-filters="waFilters || { tab: 'whatsapp', id_status: 'all', search: '', cs_phone: 'all', lead_code: 'all', source: 'all', date_from: '', date_to: '', sort_by: 'export_date', sort_dir: 'desc', per_page: 25, today_date: new Date().toISOString().split('T')[0] }"
                 :wa-sessions="waSessions || {}"
                 :wa-cs-phones="waCsPhones || []"
+                :wa-lead-codes="waLeadCodes || []"
                 :wa-summary="waSummary || { totalLeads: 0, withIdCount: 0, withoutIdCount: 0, uniqueIdCount: 0 }"
                 :wa-exports="waExports"
                 :wa-leads="waLeads"

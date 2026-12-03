@@ -16,5 +16,9 @@ class DatabaseSeeder extends Seeder
             UserAndTeamSeeder::class,
             RealNovember2026Seeder::class,
         ]);
+
+        if (app()->environment('local')) {
+            $this->call(IlhamAccountSeeder::class);
+        }
     }
 }

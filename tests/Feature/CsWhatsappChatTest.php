@@ -1367,5 +1367,141 @@ TXT;
             ->assertOk();
         $this->assertSame('7788,60172223344,60129998888', trim((string) $rawDl->streamedContent()));
     }
+
+    public function test_wa_leads_filtering_by_lead_code_date_source_search_sort_and_exports(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $csVia = User::where('email', 'cs-via@gmail.com')->firstOrFail();
+
+        $exportDay1 = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-01',
+            'cs_phone' => '6281111111111',
+            'source_type' => 'wa_bridge',
+            'analysis_source' => 'ai',
+        ]);
+
+        $exportDay2 = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'export_date' => '2026-12-02',
+            'cs_phone' => '6282222222222',
+            'source_type' => 'txt_paste',
+            'analysis_source' => 'local_fallback',
+        ]);
+
+        // Phone intentionally contains "8090" so exact wa_lead_code=8090 vs fuzzy wa_search=8090 can be asserted
+        CsWaChatLead::create([
+            'export_id' => $exportDay1->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-01',
+            'lead_code' => '8090',
+            'has_lead_code' => true,
+            'customer_phone' => '6281355550001',
+            'customer_name' => 'Andi Alpha',
+            'cs_phone' => '6281111111111',
+            'extraction_source' => 'ai',
+        ]);
+
+        CsWaChatLead::create([
+            'export_id' => $exportDay2->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'export_date' => '2026-12-02',
+            'lead_code' => '8900',
+            'has_lead_code' => true,
+            'customer_phone' => '6285280901234',
+            'customer_name' => 'Budi Beta',
+            'cs_phone' => '6282222222222',
+            'extraction_source' => 'local',
+        ]);
+
+        CsWaChatLead::create([
+            'export_id' => $exportDay2->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-02',
+            'lead_code' => '9100',
+            'has_lead_code' => true,
+            'customer_phone' => '6281977778888',
+            'customer_name' => 'Citra Gamma',
+            'cs_phone' => '6281111111111',
+            'extraction_source' => 'ai',
+        ]);
+
+        // 1. Exact filter by wa_lead_code=8090 must NOT accidentally include customer_phone 6285280901234
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp&wa_lead_code=8090')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('waFilters.lead_code', '8090')
+                ->has('waLeadCodes', 3)
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->has('waLeads.data', 1)
+                    ->where('waLeads.data.0.lead_code', '8090')
+                    ->where('waLeads.data.0.customer_phone', '6281355550001')
+                )
+            );
+
+        // 2. Comma-separated multi-ID filter + .txt export follows exact filtered leads
+        $multiTxt = $this->actingAs($dealerAziz)
+            ->get('/cs-activity/wa/leads/export?start_date=2026-12-01&end_date=2026-12-31&wa_lead_code=8090,9100&format=txt')
+            ->assertOk();
+        $this->assertStringContainsString('id-8090_9100', (string) $multiTxt->headers->get('content-disposition'));
+        $lines = explode("\n", trim((string) file_get_contents($multiTxt->getFile()->getPathname())));
+        sort($lines);
+        $this->assertSame([
+            '8090,6281355550001,6281111111111',
+            '9100,6281977778888,6281111111111',
+        ], $lines);
+
+        // 3. Filter by wa_date_from & wa_date_to + wa_source=local + wa_per_page=50
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp&wa_date_from=2026-12-02&wa_date_to=2026-12-02&wa_source=local&wa_per_page=50')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('waFilters.date_from', '2026-12-02')
+                ->where('waFilters.date_to', '2026-12-02')
+                ->where('waFilters.source', 'local')
+                ->where('waFilters.per_page', 50)
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->where('waLeads.per_page', 50)
+                    ->has('waLeads.data', 1)
+                    ->where('waLeads.data.0.lead_code', '8900')
+                )
+            );
+
+        // 4. Searching local 08... format matches stored 628... number
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp&wa_search=0813-5555-0001')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->has('waLeads.data', 1)
+                    ->where('waLeads.data.0.lead_code', '8090')
+                )
+            );
+
+        // 5. Sort by customer_phone ASC + wa_sort_dir=asc
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp&wa_sort_by=customer_phone&wa_sort_dir=asc')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('waFilters.sort_by', 'customer_phone')
+                ->where('waFilters.sort_dir', 'asc')
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->has('waLeads.data', 3)
+                    ->where('waLeads.data.0.customer_phone', '6281355550001')
+                    ->where('waLeads.data.2.customer_phone', '6285280901234')
+                )
+            );
+    }
 }
 

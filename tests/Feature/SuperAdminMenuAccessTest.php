@@ -315,5 +315,35 @@ class SuperAdminMenuAccessTest extends TestCase
             ])
             ->assertRedirect(url('/orders'));
     }
+
+    public function test_ilham_account_seeder_persists_credentials_and_survives_user_seeder_rerun(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class, \Database\Seeders\IlhamAccountSeeder::class]);
+
+        // Manually attach a custom CS member in TIM-AZIZ to verify re-seeding does not detach them
+        $azizTeam = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $customMember = User::factory()->create(['global_role' => 'member', 'name' => 'Custom CS', 'email' => 'cs-custom@gmail.com']);
+        $azizTeam->members()->attach($customMember->id, [
+            'team_role' => 'cs',
+            'is_cs' => true,
+            'is_active' => true,
+        ]);
+
+        // Re-run UserAndTeamSeeder -> must preserve Ilham's & Owner's custom passwords, menu permissions, and custom member
+        $this->seed([UserAndTeamSeeder::class]);
+
+        $owner = User::where('email', 'owner@gmail.com')->firstOrFail();
+        $ilham = User::where('email', 'cs-ilham@gmail.com')->firstOrFail();
+
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('baiklah09', $owner->password));
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('exel123', $ilham->password));
+        $this->assertSame(['cs_wa_ai'], app(MenuAccessService::class)->allowedMenusForUser($ilham));
+        $this->assertTrue($azizTeam->members()->where('users.id', $customMember->id)->exists());
+
+        $this->post('/login', [
+            'email' => 'cs-ilham@gmail.com',
+            'password' => 'exel123',
+        ])->assertRedirect('/wa-business');
+    }
 }
 
