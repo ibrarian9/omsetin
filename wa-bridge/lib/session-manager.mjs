@@ -117,7 +117,7 @@ export class SessionManager {
      * Bind (or switch) a session state to the isolated SQLite database belonging strictly to `csPhone`.
      */
     bindStateDatabase(state, csPhone, csName = '', allowStaging = false) {
-        const normalized = normalizePhone(csPhone);
+        const normalized = normalizePhone(csPhone, { assumeInternational: true });
         if (!normalized && !allowStaging) {
             return null;
         }
@@ -267,7 +267,7 @@ export class SessionManager {
         if (isIgnoredChatJid(jid)) return;
         const prev = state.contacts.get(jid) || { name: '', phoneNumber: '', lid: '' };
         const nextName = contact.name || contact.notify || contact.verifiedName || prev.name || '';
-        const nextPhone = normalizePhone(contact.phoneNumber) || phoneFromJid(jid) || prev.phoneNumber || '';
+        const nextPhone = normalizePhone(contact.phoneNumber, { assumeInternational: true }) || phoneFromJid(jid) || prev.phoneNumber || '';
         const nextLid = contact.lid || (jid.endsWith('@lid') ? jid : prev.lid) || '';
         const entry = {
             name: nextName,
@@ -641,9 +641,9 @@ export class SessionManager {
 
             const me = sock.user || authState.creds?.me;
             const resolvedCsPhone =
-                normalizePhone(me?.phoneNumber) ||
+                normalizePhone(me?.phoneNumber, { assumeInternational: true }) ||
                 phoneFromJid(me?.id) ||
-                normalizePhone(String(me?.id || '').split(':')[0]?.split('@')[0]) ||
+                normalizePhone(String(me?.id || '').split(':')[0]?.split('@')[0], { assumeInternational: true }) ||
                 state.csPhone;
             const resolvedCsName = me?.name || state.csName || '';
 
@@ -913,7 +913,7 @@ export class SessionManager {
 
         const grouped = new Map();
         for (const row of rows) {
-            let resolvedPhone = normalizePhone(row.phone);
+            let resolvedPhone = normalizePhone(row.phone, { assumeInternational: true });
             if (!resolvedPhone && row.jid) {
                 resolvedPhone = await this.resolvePhoneForMessage(state, null, row.jid);
             }

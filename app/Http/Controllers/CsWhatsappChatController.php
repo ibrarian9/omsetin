@@ -506,12 +506,7 @@ class CsWhatsappChatController extends Controller
 
     protected function normalizeOptionalPhone(?string $raw): ?string
     {
-        if ($raw === null || trim($raw) === '' || trim($raw) === '-') {
-            return null;
-        }
-        $norm = Customer::normalizePhone($raw);
-
-        return strlen($norm) >= 8 ? substr($norm, 0, 30) : null;
+        return Customer::normalizeOptionalPhone($raw, true, 30);
     }
 }
 

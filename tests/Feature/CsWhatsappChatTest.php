@@ -1264,5 +1264,108 @@ TXT;
                 )
             );
     }
+
+    public function test_international_non_indonesian_customer_and_cs_phone_numbers_are_preserved(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        // Direct Customer::normalizePhone assertions across Indonesian & foreign formats
+        $this->assertSame('628123456789', \App\Models\Customer::normalizePhone('0812-3456-789'));
+        $this->assertSame('628123456789', \App\Models\Customer::normalizePhone('+62 812-3456-789'));
+        $this->assertSame('628123456789', \App\Models\Customer::normalizePhone('8123456789'));
+        $this->assertSame('60123456789', \App\Models\Customer::normalizePhone('+60 12-345-6789'));
+        $this->assertSame('60123456789', \App\Models\Customer::normalizePhone('60123456789'));
+        $this->assertSame('60123456789', \App\Models\Customer::normalizePhone('0060123456789'));
+        $this->assertSame('6581234567', \App\Models\Customer::normalizePhone('+65 8123 4567'));
+        $this->assertSame('6581234567', \App\Models\Customer::normalizePhone('6581234567'));
+        $this->assertSame('886912345678', \App\Models\Customer::normalizePhone('+886 912-345-678'));
+        $this->assertSame('886912345678', \App\Models\Customer::normalizePhone('886912345678', true));
+        $this->assertSame('85291234567', \App\Models\Customer::normalizePhone('+852 9123 4567'));
+        $this->assertSame('819012345678', \App\Models\Customer::normalizePhone('+81 90-1234-5678'));
+        $this->assertSame('14155551234', \App\Models\Customer::normalizePhone('+1 415 555 1234'));
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+
+        // Mixed raw WA exports: Malaysian CS number + SG, TW, MY, JP customers (no fake "62" prefixing!)
+        $intlTxt = <<<TXT
+# CS_PHONE: +60 12-999-8888
+==================================================
+
+=== CHAT #1 ===
+CUSTOMER_PHONE: 6581234567
+CONTACT_NAME: Siti SG
+CS_PHONE: 60129998888
+MESSAGES (TEXT ONLY):
+[09:00] Customer: 8005 Order DVN kirim ke Singapore
+
+=== CHAT #2 ===
+CUSTOMER_PHONE: 886912345678
+CONTACT_NAME: Chen TW
+CS_PHONE: 60129998888
+MESSAGES (TEXT ONLY):
+[10:00] Customer: 8006 Mau promo Taiwan kak
+
+=== CHAT #3 ===
+CUSTOMER_PHONE: +60 19-888-7766
+CONTACT_NAME: Ali MY
+CS_PHONE: +60 12-999-8888
+MESSAGES (TEXT ONLY):
+[11:00] Customer: Call my number +65 8123 4567 or 60198887766 (no tracking ID here)
+TXT;
+
+        $res = $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'export_date' => '2026-12-03',
+                'source_type' => 'txt_paste',
+                'cs_phone' => '+60 12-999-8888',
+                'raw_text' => $intlTxt,
+                'mode' => 'local',
+            ])
+            ->assertOk()
+            ->assertJsonPath('cs_phone', '60129998888')
+            ->assertJsonPath('database_file', 'phone-60129998888.sqlite')
+            ->assertJsonPath('total_chats_in_txt', 3)
+            ->assertJsonPath('matched_id_count', 2)
+            ->assertJsonPath('unmatched_count', 1);
+
+        $dlRes = $this->actingAs($csViona)
+            ->get("/cs-activity/wa/exports/{$res->json('export_id')}/download-txt")
+            ->assertOk();
+
+        $this->assertSame(
+            "8005,6581234567,60129998888\n8006,886912345678,60129998888",
+            trim((string) $dlRes->streamedContent())
+        );
+
+        // Chat #3 only contained foreign phone numbers without an ID -> strictly ignored
+        $this->assertDatabaseMissing('cs_wa_chat_leads', [
+            'cs_user_id' => $csViona->id,
+            'customer_phone' => '60198887766',
+        ]);
+
+        // Raw WA export line with foreign +60 sender also detected without prepending 62
+        $rawSenderTxt = "03/12/26, 09.15 - +60 17-222-3344: 7788 Hello saya dari Malaysia";
+        $rawRes = $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'export_date' => '2026-12-03',
+                'source_type' => 'txt_paste',
+                'cs_phone' => '+60 12-999-8888',
+                'raw_text' => $rawSenderTxt,
+                'mode' => 'local',
+            ])
+            ->assertOk()
+            ->assertJsonPath('matched_id_count', 1);
+
+        $rawDl = $this->actingAs($csViona)
+            ->get("/cs-activity/wa/exports/{$rawRes->json('export_id')}/download-txt")
+            ->assertOk();
+        $this->assertSame('7788,60172223344,60129998888', trim((string) $rawDl->streamedContent()));
+    }
 }
 

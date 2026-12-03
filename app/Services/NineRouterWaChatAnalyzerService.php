@@ -376,10 +376,10 @@ ATURAN EKSTRAKSI KETAT:
 3. JIKA DALAM 1 HARI TERDAPAT 2, 3, ATAU LEBIH ID dari Customer pada chat tersebut, WAJIB pilih hanya 1 ID yang PALING TERBARU (yang muncul paling akhir/bawah pada hari itu).
 4. ABAIKAN & JANGAN MASUKKAN ke array "items" jika sebuah chat:
    - TIDAK memiliki kode ID 4-10 digit sama sekali di isi pesan Customer (kode <4 digit atau >10 digit diabaikan);
-   - Angkanya berasal dari nomor HP ("0812...", "628...", "+62 851-1131-8618", potongan nomor HP), rekening/resi, jam ("09:15"), tahun ("2026"), harga ("659000", "Rp 1.500.000"), kode pos, atau hanya ada di nama kontak / header nomor.
+   - Angkanya berasal dari nomor HP Indonesia maupun internasional ("0812...", "628...", "+62 851-1131-8618", "+60 12-345 6789", "+65 8123 4567", "+886...", potongan nomor HP), rekening/resi, jam ("09:15"), tahun ("2026"), harga ("659000", "Rp 1.500.000"), kode pos, atau hanya ada di nama kontak / header nomor.
 5. JANGAN pernah mengambil nomor HP sebagai "lead_code".
-6. "customer_phone" adalah nomor HP customer pemilik chat (format angka 628xxx, JANGAN sama dengan nomor HP CS).
-7. "cs_phone" adalah nomor HP WhatsApp Business CS (format angka 628xxx).
+6. "customer_phone" adalah nomor HP customer pemilik chat dalam format digit E.164 tanpa '+' (misal "62813..." untuk Indonesia atau "6012...", "6581...", "886..." untuk nomor internasional; JANGAN ubah kode negara non-62 menjadi 62, dan JANGAN sama dengan nomor HP CS).
+7. "cs_phone" adalah nomor HP WhatsApp Business CS dalam format digit E.164 tanpa '+' (misal "628..." atau kode negara asal nomor CS).
 
 Kembalikan HANYA JSON dengan skema persis berikut:
 {

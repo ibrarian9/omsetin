@@ -191,12 +191,12 @@ class WaChatTextExtractor
             return null;
         }
 
-        $blockCsPhone = $this->normalizePhoneOrNull($this->extractHeaderValue($block, 'CS_PHONE')) ?? $csPhone;
+        $blockCsPhone = $this->normalizePhoneOrNull($this->extractHeaderValue($block, 'CS_PHONE'), true) ?? $csPhone;
         $rawChatDate = $this->extractHeaderValue($block, 'CHAT_DATE');
         $blockChatDate = ($rawChatDate && preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawChatDate)) ? $rawChatDate : null;
 
         $customerPhoneRaw = $this->extractHeaderValue($block, 'CUSTOMER_PHONE');
-        $customerPhone = $this->normalizePhoneOrNull($customerPhoneRaw);
+        $customerPhone = $this->normalizePhoneOrNull($customerPhoneRaw, true);
 
         $contactName = (string) ($this->extractHeaderValue($block, 'CONTACT_NAME') ?? '');
         if ($contactName === '-') {
@@ -291,27 +291,9 @@ class WaChatTextExtractor
         return null;
     }
 
-    public function normalizePhoneOrNull(?string $raw): ?string
+    public function normalizePhoneOrNull(?string $raw, bool $assumeInternational = false): ?string
     {
-        if ($raw === null) {
-            return null;
-        }
-        $trimmed = trim($raw);
-        if ($trimmed === '' || $trimmed === '-') {
-            return null;
-        }
-
-        $digitsOnly = preg_replace('/[^0-9]/', '', $trimmed) ?? '';
-        if (strlen($digitsOnly) < 8 || strlen($digitsOnly) > 16) {
-            return null;
-        }
-
-        $norm = Customer::normalizePhone($digitsOnly);
-        if (strlen($norm) < 9 || strlen($norm) > 16) {
-            return null;
-        }
-
-        return $norm;
+        return Customer::normalizeOptionalPhone($raw, $assumeInternational, 30);
     }
 
     /**
@@ -337,7 +319,7 @@ class WaChatTextExtractor
                 }
             }
 
-            if ($candidateRaw === null && preg_match('/(\+?62[\s\-]?8[0-9\s\-]{7,14}|08[0-9\s\-]{8,14})/', $line, $pm)) {
+            if ($candidateRaw === null && preg_match('/(\+[1-9][0-9\s\-]{6,15}[0-9]|00[1-9][0-9\s\-]{6,15}[0-9]|08[0-9\s\-]{7,14})/', $line, $pm)) {
                 $norm = $this->normalizePhoneOrNull($pm[1]);
                 if ($norm && $norm !== $csPhone) {
                     $candidateRaw = trim($pm[1]);
@@ -414,10 +396,20 @@ class WaChatTextExtractor
     public function stripPhoneNumbersFromText(string $text): string
     {
         $cleaned = preg_replace('#https?://\S+|\bwa\.me/[0-9]+#iu', ' ', $text) ?? $text;
+        // Explicit '+' or '00' international numbers (e.g. +60 12-345 6789, +65 8123 4567, +886 912 345 678, +1 415 555 1234)
+        $cleaned = preg_replace('/(?<!\d)\+[1-9]\d{0,3}[\s.\-\/]*(?:\(?\d{1,5}\)?[\s.\-\/]*){1,5}\d{2,6}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/(?<!\d)00[1-9]\d{6,14}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        // Indonesian +62 / 0 local numbers
         $cleaned = preg_replace('/(?<!\d)(?:\+?62|0)[\s.\-\/]*(?:\(?\d{2,4}\)?[\s.\-\/]*){2,6}\d{2,5}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
-        $cleaned = preg_replace('/(?<!\d)8[1235789][0-9](?:[\s.\-\/]+\d{2,5}){2,4}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
-        $cleaned = preg_replace('/\b((?:nomor|no\.?\s*hp|no\.?\s*wa|no|hp|wa|whatsapp|telp|tlp|telepon|hubungi|kontak|alternatif|call)\b[\s:.\-]*)8[1235789][0-9]\d{6,11}(?!\d)/iu', '$1 ', $cleaned) ?? $cleaned;
-        $cleaned = preg_replace('/(?<!\d)\d{2,4}(?:[\s\-]+\d{2,5}){2,4}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        // Spaced local/international phone patterns without prefix (>= 9 digits total so short grouped quantities stay intact)
+        $cleaned = preg_replace_callback('/(?<!\d)\d{1,4}(?:[\s.\-]+\d{2,5}){2,4}(?!\d)/u', static function (array $m): string {
+            $digits = preg_replace('/[^0-9]/', '', $m[0]) ?? '';
+
+            return (strlen($digits) >= 9 && strlen($digits) <= 16) ? ' ' : $m[0];
+        }, $cleaned) ?? $cleaned;
+        // Keyword-prefixed Indonesian or international numbers (8-16 digits)
+        $cleaned = preg_replace('/\b((?:nomor|no\.?\s*hp|no\.?\s*wa|no\.?\s*telp|no|hp|wa|whatsapp|telp|tlp|telepon|phone|mobile|hubungi|kontak|alternatif|call|contact)\b[\s:.\-]*)(?:\+?\d[\d\s.\-]{6,15}\d)(?!\d)/iu', '$1 ', $cleaned) ?? $cleaned;
+        // Long unspaced phone sequences (>= 11 digits)
         $cleaned = preg_replace('/(?<!\d)(?:\d[\s.\-]?){10,18}\d(?!\d)/u', ' ', $cleaned) ?? $cleaned;
 
         return trim(preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned);
@@ -540,9 +532,9 @@ class WaChatTextExtractor
             $item['lead_code'] = strtoupper($rawCode);
             $item['has_lead_code'] = true;
 
-            $phone = $this->normalizePhoneOrNull($item['customer_phone'] ?? null);
+            $phone = $this->normalizePhoneOrNull($item['customer_phone'] ?? null, true);
             $item['customer_phone'] = $phone;
-            $item['cs_phone'] = $this->normalizePhoneOrNull($item['cs_phone'] ?? null) ?? $defaultCsPhone;
+            $item['cs_phone'] = $this->normalizePhoneOrNull($item['cs_phone'] ?? null, true) ?? $defaultCsPhone;
 
             if ($phone === null) {
                 $anonymous[] = $item;

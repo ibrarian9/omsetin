@@ -45,15 +45,28 @@ export function resolveDateRange(startInput, endInput) {
     return { startDate: start, endDate: end };
 }
 
-export function normalizePhone(raw) {
-    const digits = String(raw || '').replace(/[^0-9]/g, '');
+export function normalizePhone(raw, { assumeInternational = false } = {}) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    const hasPlus = trimmed.startsWith('+');
+    const digits = trimmed.replace(/[^0-9]/g, '');
     if (!digits) return '';
+
     let normalized = digits;
-    if (normalized.startsWith('0')) {
+    if (!hasPlus && normalized.startsWith('00') && normalized.length >= 9) {
+        normalized = normalized.slice(2);
+    } else if (normalized.startsWith('0')) {
         normalized = '62' + normalized.slice(1);
-    } else if (!normalized.startsWith('62') && normalized.length >= 8 && normalized.length <= 13 && normalized.startsWith('8')) {
+    } else if (
+        !hasPlus &&
+        !assumeInternational &&
+        !normalized.startsWith('62') &&
+        /^8[1235789][0-9]{6,10}$/.test(normalized) &&
+        !/^(?:852\d{8}|853\d{8}|855\d{8,9}|856\d{8,10}|886\d{8,9}|880\d{10})$/.test(normalized)
+    ) {
         normalized = '62' + normalized;
     }
+
     if (normalized.length < 8 || normalized.length > 16) return '';
     return normalized;
 }
@@ -63,7 +76,7 @@ export function phoneFromJid(jid) {
     const dec = jidDecode(jid);
     if (!dec || !dec.user) return '';
     if (dec.server === 's.whatsapp.net' || dec.server === 'c.us' || dec.server === 'hosted') {
-        return normalizePhone(dec.user);
+        return normalizePhone(dec.user, { assumeInternational: true });
     }
     return '';
 }

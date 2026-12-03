@@ -300,12 +300,7 @@ class ExportAndAnalyzeWaChatsAction
 
     protected function normalizeOptionalPhone(?string $raw): ?string
     {
-        if ($raw === null || trim($raw) === '' || trim($raw) === '-') {
-            return null;
-        }
-        $normalized = Customer::normalizePhone($raw);
-
-        return strlen($normalized) >= 8 ? substr($normalized, 0, 30) : null;
+        return Customer::normalizeOptionalPhone($raw, true, 30);
     }
 }
 

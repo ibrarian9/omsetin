@@ -40,10 +40,25 @@ export const INDONESIA_PROVINCES: string[] = [
 ];
 
 export function formatWhatsAppUrl(phone?: string | null): string | null {
-    const digits = String(phone || '').replace(/\D/g, '');
+    const trimmed = String(phone || '').trim();
+    if (!trimmed) return null;
+    const hasPlus = trimmed.startsWith('+');
+    const digits = trimmed.replace(/\D/g, '');
     if (!digits) return null;
-    if (digits.startsWith('0')) return `https://wa.me/62${digits.slice(1)}`;
-    if (digits.startsWith('62')) return `https://wa.me/${digits}`;
+    if (!hasPlus && digits.startsWith('00') && digits.length >= 9) {
+        return `https://wa.me/${digits.slice(2)}`;
+    }
+    if (digits.startsWith('0')) {
+        return `https://wa.me/62${digits.slice(1)}`;
+    }
+    if (
+        hasPlus
+        || digits.startsWith('62')
+        || !/^8[1235789]\d{6,10}$/.test(digits)
+        || /^(?:852\d{8}|853\d{8}|855\d{8,9}|856\d{8,10}|886\d{8,9}|880\d{10})$/.test(digits)
+    ) {
+        return `https://wa.me/${digits}`;
+    }
     return `https://wa.me/62${digits}`;
 }
 

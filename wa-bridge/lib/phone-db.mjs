@@ -10,7 +10,7 @@ const DB_POOL = new Map();
  * Resolve the isolated SQLite filename and path for a CS WhatsApp phone number (or unbound staging session).
  */
 export function resolvePhoneDbTarget(csPhone, sessionKey) {
-    const normalized = normalizePhone(csPhone);
+    const normalized = normalizePhone(csPhone, { assumeInternational: true });
     const filename = normalized ? `phone-${normalized}.sqlite` : `staging-${sessionKey}.sqlite`;
     return {
         normalizedPhone: normalized,
@@ -101,7 +101,7 @@ export function readBoundIdentityFromAuthDir(authDir) {
     if (fs.existsSync(bindingFile)) {
         try {
             const parsed = JSON.parse(fs.readFileSync(bindingFile, 'utf8'));
-            const phone = normalizePhone(parsed?.csPhone);
+            const phone = normalizePhone(parsed?.csPhone, { assumeInternational: true });
             if (phone) {
                 return { csPhone: phone, csName: String(parsed?.csName || '') };
             }
@@ -116,9 +116,9 @@ export function readBoundIdentityFromAuthDir(authDir) {
             const creds = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
             const me = creds?.me;
             const phone =
-                normalizePhone(me?.phoneNumber) ||
+                normalizePhone(me?.phoneNumber, { assumeInternational: true }) ||
                 phoneFromJid(me?.id) ||
-                normalizePhone(String(me?.id || '').split(':')[0]?.split('@')[0]);
+                normalizePhone(String(me?.id || '').split(':')[0]?.split('@')[0], { assumeInternational: true });
             if (phone) {
                 return { csPhone: phone, csName: String(me?.name || '') };
             }
@@ -131,7 +131,7 @@ export function readBoundIdentityFromAuthDir(authDir) {
 }
 
 export function writeBoundIdentityToAuthDir(authDir, csPhone, csName = '') {
-    const normalized = normalizePhone(csPhone);
+    const normalized = normalizePhone(csPhone, { assumeInternational: true });
     if (!normalized) return;
     fs.mkdirSync(authDir, { recursive: true });
     const bindingFile = path.join(authDir, 'phone-binding.json');
@@ -274,7 +274,7 @@ export function insertMessagesToDb(db, items) {
  * Migrate legacy JSONL/JSON directory for `sessionKey` once when `meta.json` matches the connected phone.
  */
 export function migrateLegacyJsonlIfMatchingPhone(db, msgDir, csPhone, sessionKey) {
-    const normalized = normalizePhone(csPhone);
+    const normalized = normalizePhone(csPhone, { assumeInternational: true });
     if (!db || !normalized || !fs.existsSync(msgDir)) return;
 
     const flagKey = `migrated_legacy_${sessionKey}`;
@@ -289,7 +289,7 @@ export function migrateLegacyJsonlIfMatchingPhone(db, msgDir, csPhone, sessionKe
 
     try {
         const legacyMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-        const legacyPhone = normalizePhone(legacyMeta?.csPhone);
+        const legacyPhone = normalizePhone(legacyMeta?.csPhone, { assumeInternational: true });
         if (!legacyPhone || legacyPhone !== normalized) {
             // Do NOT leak messages belonging to a different phone number
             saveMetaToDb(db, { [flagKey]: '1' });
