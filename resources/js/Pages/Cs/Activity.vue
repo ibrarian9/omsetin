@@ -43,9 +43,11 @@ const props = defineProps<{
         tab: string;
         id_status: string;
         search: string;
+        cs_phone?: string;
         today_date: string;
     };
     waSessions?: Record<string, any>;
+    waCsPhones?: Array<{ cs_phone: string; cs_name: string | null; label: string }>;
     waSummary?: {
         totalLeads: number;
         withIdCount: number;
@@ -279,7 +281,7 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                     <p class="text-xs text-slate-500 mt-1">
                         {{
                             activeTab === 'whatsapp'
-                                ? 'Hubungkan QR WA Business, tarik chat masuk harian, & ekstrak ID Chat AI (Chat 1–2)'
+                                ? 'Hubungkan QR WA Business, tarik chat masuk harian, & ekstrak 1 ID Chat terbaru per hari'
                                 : 'Catat jumlah chat masuk harian & ukur Closing Rate CS otomatis terhadap jumlah order harian'
                         }}
                     </p>
@@ -662,8 +664,9 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                 :cs-list="csList"
                 :active-team-id="activeTeamId"
                 :filters="filters"
-                :wa-filters="waFilters || { tab: 'whatsapp', id_status: 'all', search: '', today_date: new Date().toISOString().split('T')[0] }"
+                :wa-filters="waFilters || { tab: 'whatsapp', id_status: 'all', search: '', cs_phone: 'all', today_date: new Date().toISOString().split('T')[0] }"
                 :wa-sessions="waSessions || {}"
+                :wa-cs-phones="waCsPhones || []"
                 :wa-summary="waSummary || { totalLeads: 0, withIdCount: 0, withoutIdCount: 0, uniqueIdCount: 0 }"
                 :wa-exports="waExports"
                 :wa-leads="waLeads"

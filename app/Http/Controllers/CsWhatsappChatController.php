@@ -49,11 +49,15 @@ class CsWhatsappChatController extends Controller
 
         if ($bridgeStatus['reachable'] ?? false) {
             $nextStatus = (string) ($bridgeStatus['status'] ?? $session->status);
-            $nextPhone = $this->normalizeOptionalPhone($bridgeStatus['cs_phone'] ?? null) ?? $session->cs_phone;
+            $livePhone = $this->normalizeOptionalPhone($bridgeStatus['cs_phone'] ?? null);
+            $nextPhone = $livePhone ?? ($nextStatus === 'disconnected' ? null : $session->cs_phone);
+            $nextWaName = !empty($bridgeStatus['cs_name'])
+                ? (string) $bridgeStatus['cs_name']
+                : ($nextStatus === 'disconnected' ? null : $session->cs_wa_name);
             $session->update([
                 'status' => $nextStatus,
                 'cs_phone' => $nextPhone,
-                'cs_wa_name' => $bridgeStatus['cs_name'] ?? $session->cs_wa_name,
+                'cs_wa_name' => $nextWaName,
                 'last_connected_at' => $nextStatus === 'connected' ? ($bridgeStatus['last_connected_at'] ?? $session->last_connected_at ?? now()) : $session->last_connected_at,
                 'last_synced_at' => $bridgeStatus['last_synced_at'] ?? $session->last_synced_at,
                 'last_error' => $bridgeStatus['last_error'] ?? null,
@@ -85,11 +89,15 @@ class CsWhatsappChatController extends Controller
 
         if ($bridgeRes['reachable'] ?? false) {
             $nextStatus = (string) ($bridgeRes['status'] ?? 'connecting');
-            $nextPhone = $this->normalizeOptionalPhone($bridgeRes['cs_phone'] ?? null) ?? $session->cs_phone;
+            $livePhone = $this->normalizeOptionalPhone($bridgeRes['cs_phone'] ?? null);
+            $nextPhone = $livePhone ?? (in_array($nextStatus, ['qr', 'disconnected'], true) ? null : $session->cs_phone);
+            $nextWaName = !empty($bridgeRes['cs_name'])
+                ? (string) $bridgeRes['cs_name']
+                : (in_array($nextStatus, ['qr', 'disconnected'], true) ? null : $session->cs_wa_name);
             $session->update([
                 'status' => $nextStatus,
                 'cs_phone' => $nextPhone,
-                'cs_wa_name' => $bridgeRes['cs_name'] ?? $session->cs_wa_name,
+                'cs_wa_name' => $nextWaName,
                 'last_connected_at' => $nextStatus === 'connected' ? now() : $session->last_connected_at,
                 'last_error' => $bridgeRes['error'] ?? $bridgeRes['last_error'] ?? null,
             ]);
@@ -194,6 +202,7 @@ class CsWhatsappChatController extends Controller
             'status' => $session->status,
             'cs_phone' => $session->cs_phone,
             'cs_wa_name' => $session->cs_wa_name,
+            'database_file' => $bridgePayload['database_file'] ?? ($session->cs_phone ? "phone-{$session->cs_phone}.sqlite" : null),
             'qr_data_url' => $bridgePayload['qr_data_url'] ?? null,
             'message_count_today' => (int) ($bridgePayload['message_count_today'] ?? 0),
             'available_dates' => array_values((array) ($bridgePayload['available_dates'] ?? [])),
@@ -244,6 +253,7 @@ class CsWhatsappChatController extends Controller
                 'status' => 'disconnected',
                 'cs_phone' => null,
                 'cs_wa_name' => null,
+                'database_file' => null,
                 'qr_data_url' => null,
                 'message_count_today' => 0,
             ],
@@ -334,6 +344,21 @@ class CsWhatsappChatController extends Controller
             ], 422);
         }
 
+        if (!empty($validated['download'])) {
+            $dateSlug = $startDate === $endDate ? $endDate : "{$startDate}-sd-{$endDate}";
+            $sanitizedRaw = trim($analyzer->sanitizeTextOnlyContent($rawTxtContent));
+            $downloadBody = $sanitizedRaw !== '' ? $sanitizedRaw : trim($rawTxtContent);
+            $phoneTag = $csPhone ? "-{$csPhone}" : '';
+            $filename = "wa-chat-mentah-{$resolved['csUser']->name}{$phoneTag}-{$dateSlug}.txt";
+            $safeFilename = preg_replace('/[^a-zA-Z0-9_.\-]+/', '-', $filename) ?: "wa-chat-mentah-{$dateSlug}.txt";
+
+            return response($downloadBody, 200, [
+                'Content-Type' => 'text/plain; charset=UTF-8',
+                'Content-Disposition' => 'attachment; filename="' . $safeFilename . '"',
+                'X-Omsetin-Export-Mode' => 'raw-text',
+            ]);
+        }
+
         $analysis = $analyzer->analyzeChatText($rawTxtContent, [
             'mode' => $validated['mode'] ?? 'ai',
             'model' => $validated['model'] ?? null,
@@ -345,22 +370,6 @@ class CsWhatsappChatController extends Controller
             true,
             $this->normalizeOptionalPhone($analysis['cs_phone'] ?? null) ?? $csPhone
         );
-
-        if (!empty($validated['download'])) {
-            $dateSlug = $startDate === $endDate ? $endDate : "{$startDate}-sd-{$endDate}";
-            $exportMode = $formattedTxt !== '' ? 'matched-ids' : 'raw-fallback';
-            $downloadBody = $formattedTxt !== ''
-                ? $formattedTxt
-                : "# Catatan: Belum ditemukan ID pada pesan ke-1/ke-2 di periode {$rangeLabel}; menampilkan arsip chat teks WA mentah.\n\n" . $analyzer->sanitizeTextOnlyContent($rawTxtContent);
-            $filename = "wa-id-cs-{$resolved['csUser']->name}-{$dateSlug}.txt";
-            $safeFilename = preg_replace('/[^a-zA-Z0-9_.\-]+/', '-', $filename) ?: "wa-id-cs-{$dateSlug}.txt";
-
-            return response($downloadBody, 200, [
-                'Content-Type' => 'text/plain; charset=UTF-8',
-                'Content-Disposition' => 'attachment; filename="' . $safeFilename . '"',
-                'X-Omsetin-Export-Mode' => $exportMode,
-            ]);
-        }
 
         return response()->json([
             'ok' => true,
@@ -430,7 +439,8 @@ class CsWhatsappChatController extends Controller
         }
 
         $dateStr = $export->export_date?->toDateString() ?? 'export';
-        $filename = "wa-chat-text-cs{$export->cs_user_id}-{$dateStr}-{$export->id}.txt";
+        $phoneSlug = $export->cs_phone ? "-{$export->cs_phone}" : '';
+        $filename = "wa-hasil-id-cs{$export->cs_user_id}{$phoneSlug}-{$dateStr}-{$export->id}.txt";
 
         return Storage::disk('local')->download($path, $filename, [
             'Content-Type' => 'text/plain; charset=UTF-8',
@@ -450,13 +460,21 @@ class CsWhatsappChatController extends Controller
         $csFilter = ($requestedCsId !== null && $requestedCsId !== '') ? (string) $requestedCsId : $defaultCsFilter;
         $idStatus = (string) $request->query('wa_id_status', 'all');
         $search = (string) $request->query('wa_search', '');
+        $csPhoneFilter = trim((string) $request->query('wa_cs_phone', 'all')) ?: 'all';
         $format = in_array(strtolower((string) $request->query('format', 'xlsx')), ['xlsx', 'csv', 'txt'], true)
             ? strtolower((string) $request->query('format', 'xlsx'))
             : 'xlsx';
 
-        $query = $this->waQuery->buildLeadsQuery($user, $teamId, $csFilter, $startDate, $endDate, $idStatus, $search);
+        $query = $this->waQuery->buildLeadsQuery($user, $teamId, $csFilter, $startDate, $endDate, $idStatus, $search, $csPhoneFilter);
 
-        return $exporter->download($query, $format, $startDate, $endDate);
+        $scopeSlug = null;
+        if ($csPhoneFilter !== 'all') {
+            $scopeSlug = "phone-{$csPhoneFilter}";
+        } elseif ($csFilter !== 'all' && is_numeric($csFilter)) {
+            $scopeSlug = "cs-{$csFilter}";
+        }
+
+        return $exporter->download($query, $format, $startDate, $endDate, $scopeSlug);
     }
 
     public function destroyLead(Request $request, CsWaChatLead $lead): RedirectResponse

@@ -47,6 +47,7 @@ class CsReportController extends Controller
             ? (string) $request->query('wa_id_status', 'all')
             : 'all';
         $waSearch = (string) $request->query('wa_search', '');
+        $waCsPhone = trim((string) $request->query('wa_cs_phone', 'all')) ?: 'all';
 
         if ($waOnly) {
             $activeTab = 'whatsapp';
@@ -183,22 +184,24 @@ class CsReportController extends Controller
             ],
             'permissions' => $permissions,
             'waSessions' => fn () => $canAccessWa ? $waQuery->getSessionsForCsIds($csList->pluck('id')->all()) : [],
+            'waCsPhones' => fn () => $canAccessWa ? $waQuery->getAvailableCsPhones($user, $teamId, $csFilter) : [],
             'waSummary' => fn () => $canAccessWa
-                ? $waQuery->buildWaSummary($user, $teamId, $csFilter, $startDate, $endDate)
+                ? $waQuery->buildWaSummary($user, $teamId, $csFilter, $startDate, $endDate, $waCsPhone)
                 : ['totalLeads' => 0, 'withIdCount' => 0, 'withoutIdCount' => 0, 'uniqueIdCount' => 0],
             'waFilters' => [
                 'tab' => $activeTab,
                 'id_status' => $waIdStatus,
                 'search' => $waSearch,
+                'cs_phone' => $waCsPhone,
                 'today_date' => Carbon::now((string) config('services.whatsapp_bridge.timezone', 'Asia/Jakarta'))->toDateString(),
             ],
             'waExports' => Inertia::defer(
-                fn () => $canAccessWa ? $waQuery->getRecentExports($user, $teamId, $csFilter, $startDate, $endDate) : [],
+                fn () => $canAccessWa ? $waQuery->getRecentExports($user, $teamId, $csFilter, $startDate, $endDate, 12, $waCsPhone) : [],
                 'wa'
             ),
             'waLeads' => Inertia::defer(
                 fn () => $canAccessWa
-                    ? $waQuery->buildLeadsQuery($user, $teamId, $csFilter, $startDate, $endDate, $waIdStatus, $waSearch)
+                    ? $waQuery->buildLeadsQuery($user, $teamId, $csFilter, $startDate, $endDate, $waIdStatus, $waSearch, $waCsPhone)
                         ->with(['cs:id,name,cs_code', 'team:id,code,name'])
                         ->orderByDesc('export_date')
                         ->orderByDesc('id')

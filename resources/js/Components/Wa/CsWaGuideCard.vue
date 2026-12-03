@@ -18,7 +18,7 @@ const showMiniGuide = ref<boolean>(false);
                     <span>Panduan Singkat</span>
                 </h3>
                 <p class="text-xs text-slate-500 mt-0.5">
-                    3 langkah scan QR WA Business dan aturan penyaringan ID chat ke-1 &amp; ke-2.
+                    3 langkah scan QR WA Business dan aturan pengambilan 1 ID terbaru per hari per nomor customer.
                 </p>
             </div>
 
@@ -95,12 +95,12 @@ const showMiniGuide = ref<boolean>(false);
 
             <div class="lg:col-span-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-2.5">
                 <div class="text-xs font-extrabold text-indigo-700 uppercase tracking-wide">
-                    3. Tips Aturan ID Chat 1&ndash;2
+                    3. Tips Aturan ID Terbaru Harian
                 </div>
                 <ul class="rounded-lg bg-white border border-slate-200 p-3 space-y-1.5 text-[11px] text-slate-600 leading-relaxed list-disc pl-6">
-                    <li>ID <strong class="text-slate-900">4&ndash;10 digit</strong> (cth: <strong class="font-mono text-slate-900">8900</strong>, <strong class="font-mono text-slate-900">9900110</strong>) diambil hanya jika ada di <strong class="text-slate-900">chat ke-1 atau ke-2</strong>.</li>
-                    <li>Chat tanpa ID, ID &lt;4 / &gt;10 digit, &amp; ID di chat ke-3+ otomatis <strong class="text-slate-900">diabaikan</strong>.</li>
-                    <li>Angka <strong class="text-slate-900">Nomor HP</strong> (<span class="font-mono">08... / +62...</span>) tidak akan dianggap ID.</li>
+                    <li>ID <strong class="text-slate-900">4&ndash;10 digit</strong> (cth: <strong class="font-mono text-slate-900">8900</strong>, <strong class="font-mono text-slate-900">9900110</strong>) diambil dari pesan Customer di hari tersebut.</li>
+                    <li>Jika dalam <strong class="text-slate-900">1 hari ada 2, 3, atau lebih ID</strong> pada customer yang sama, sistem otomatis mengambil <strong class="text-slate-900">1 ID paling terbaru</strong> untuk masuk ke file <span class="font-mono">.txt</span>.</li>
+                    <li>Angka <strong class="text-slate-900">Nomor HP</strong> (<span class="font-mono">08... / +62...</span>), harga, rekening, &amp; kode pos otomatis diabaikan.</li>
                     <li>Foto/video/stiker otomatis dilewati.</li>
                 </ul>
             </div>

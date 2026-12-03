@@ -41,9 +41,11 @@ const props = defineProps<{
         tab: string;
         id_status: string;
         search: string;
+        cs_phone?: string;
         today_date: string;
     };
     waSessions: Record<string, any>;
+    waCsPhones?: Array<{ cs_phone: string; cs_name: string | null; label: string }>;
     waSummary: {
         totalLeads: number;
         withIdCount: number;
@@ -128,6 +130,7 @@ const liveSession = ref<{
     status: string;
     cs_phone: string | null;
     cs_wa_name: string | null;
+    database_file: string | null;
     qr_data_url: string | null;
     message_count_today: number;
     available_dates: Array<{ date: string; message_count: number; chat_count?: number; chats?: number; messages?: number }>;
@@ -138,6 +141,7 @@ const liveSession = ref<{
     status: dbSession.value?.status || 'disconnected',
     cs_phone: dbSession.value?.cs_phone || null,
     cs_wa_name: dbSession.value?.cs_wa_name || null,
+    database_file: dbSession.value?.cs_phone ? `phone-${dbSession.value.cs_phone}.sqlite` : null,
     qr_data_url: null,
     message_count_today: 0,
     available_dates: [],
@@ -227,6 +231,7 @@ async function refreshSessionStatus(silent = false): Promise<void> {
                     status: data.session.status || 'disconnected',
                     cs_phone: data.session.cs_phone || null,
                     cs_wa_name: data.session.cs_wa_name || null,
+                    database_file: data.session.database_file || (data.session.cs_phone ? `phone-${data.session.cs_phone}.sqlite` : null),
                     qr_data_url: data.session.qr_data_url || null,
                     message_count_today: Number(data.session.message_count_today || 0),
                     available_dates: Array.isArray(data.session.available_dates) ? data.session.available_dates : [],
@@ -329,6 +334,7 @@ async function disconnectWhatsapp() {
             status: data.session?.status || 'disconnected',
             cs_phone: null,
             cs_wa_name: null,
+            database_file: null,
             qr_data_url: null,
             message_count_today: 0,
             available_dates: [],
@@ -387,6 +393,10 @@ watch(
     () => [selectedTeamId.value, selectedCsUserId.value],
     () => {
         stopPolling();
+        lastAnalyzeResult.value = null;
+        analyzeError.value = null;
+        fetchHistoryNotice.value = null;
+        showTxtPreview.value = false;
         refreshSessionStatus(true);
     }
 );
@@ -489,17 +499,13 @@ async function downloadLiveTxtFromBridge() {
         const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: 'text/plain;charset=utf-8' }));
         const link = document.createElement('a');
         link.href = blobUrl;
-        link.download = match?.[1] || `wa-id-cs-${fallbackSlug}.txt`;
+        link.download = match?.[1] || `wa-chat-mentah-${fallbackSlug}.txt`;
         document.body.appendChild(link);
         link.click();
         link.remove();
         window.URL.revokeObjectURL(blobUrl);
 
-        if (String(response.headers['x-omsetin-export-mode'] || 'matched-ids') === 'raw-fallback') {
-            notifyInfo('Belum ada ID di pesan ke-1/2; file .txt berisi teks chat WA mentah berhasil diunduh.', 'Unduh .txt');
-        } else {
-            notifySuccess('File .txt hasil penyaringan WA berhasil diunduh.', 'Unduh .txt');
-        }
+        notifySuccess('File .txt arsip chat teks WA mentah (tanpa filter ID) berhasil diunduh.', 'Unduh Chat Mentah');
     } catch (err: any) {
         let serverError: string | null = null;
         if (err?.response?.data instanceof Blob) {
@@ -570,7 +576,7 @@ async function runExportAndAnalyze() {
             liveSession.value.cs_phone = response.data.cs_phone;
         }
         notifySuccess(`Selesai menyaring chat: ${response.data?.matched_id_count || 0} ID valid ditemukan.`, 'Analisis Chat Selesai');
-        router.reload({ only: ['waLeads', 'waExports', 'waSummary', 'waSessions'] });
+        router.reload({ only: ['waLeads', 'waExports', 'waSummary', 'waSessions', 'waCsPhones'] });
     } catch (err: any) {
         const msg = toFriendlyErrorMessage(err, 'Gagal mengambil atau menyaring chat WA.');
         analyzeError.value = msg;
@@ -582,6 +588,7 @@ async function runExportAndAnalyze() {
 
 const waIdStatus = ref<string>(props.waFilters.id_status || 'all');
 const waSearch = ref<string>(props.waFilters.search || '');
+const waCsPhone = ref<string>(props.waFilters.cs_phone || 'all');
 const syncCountMode = ref<'matched_only' | 'all_chats'>('matched_only');
 const syncingReport = ref<boolean>(false);
 
@@ -595,9 +602,10 @@ function applyWaFilters() {
             cs_id: props.filters.cs_id,
             ...(targetRoute === 'cs-activity.index' ? { tab: 'whatsapp' } : {}),
             wa_id_status: waIdStatus.value,
+            wa_cs_phone: waCsPhone.value !== 'all' ? waCsPhone.value : undefined,
             wa_search: waSearch.value.trim() || undefined,
         },
-        { only: ['waLeads', 'waExports', 'waSummary', 'waFilters'], preserveState: true, preserveScroll: true, replace: true }
+        { only: ['waLeads', 'waExports', 'waSummary', 'waFilters', 'waCsPhones'], preserveState: true, preserveScroll: true, replace: true }
     );
 }
 
@@ -668,7 +676,7 @@ function syncLeadsToDailyReport() {
                     <div>
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
                             <Sparkles class="w-4 h-4 text-indigo-600" />
-                            Langkah 2: Ambil Chat &amp; Kumpulkan ID (Chat 1&ndash;2)
+                            Langkah 2: Ambil Chat &amp; Kumpulkan ID Terbaru Harian
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Menyaring ID valid ke format <code class="font-mono">id,no_hp_customer,no_hp_cs</code>.
@@ -756,7 +764,7 @@ function syncLeadsToDailyReport() {
 
                     <div v-if="sourceType === 'wa_bridge'" class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600 space-y-3">
                         <p>
-                            Mengambil seluruh chat <strong>teks saja</strong> periode <strong>{{ captureRangeLabel }}</strong> lalu menyaring hanya chat yang memiliki ID di pesan ke-1 atau ke-2.
+                            Mengambil seluruh chat <strong>teks saja</strong> periode <strong>{{ captureRangeLabel }}</strong> lalu mengambil <strong>1 ID terbaru</strong> dari pesan Customer per nomor di hari tersebut (jika ada 2&ndash;3+ ID dalam 1 hari, diambil ID paling terakhir).
                         </p>
 
                         <div v-if="fetchHistoryNotice" class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900 font-medium">
@@ -772,7 +780,7 @@ function syncLeadsToDailyReport() {
                             >
                                 <Loader2 v-if="downloadingLiveTxt" class="w-3.5 h-3.5 animate-spin" />
                                 <Download v-else class="w-3.5 h-3.5" />
-                                {{ downloadingLiveTxt ? 'Menyiapkan .txt...' : 'Unduh .txt Langsung' }}
+                                {{ downloadingLiveTxt ? 'Menyiapkan Chat Mentah...' : 'Unduh Chat Mentah (.txt)' }}
                             </button>
 
                             <button
@@ -785,6 +793,10 @@ function syncLeadsToDailyReport() {
                                 {{ fetchHistoryBusy ? 'Menarik Chat...' : `Tarik Riwayat (${captureRangeLabel})` }}
                             </button>
                         </div>
+
+                        <p class="text-[11px] text-slate-500">
+                            <strong>Unduh Chat Mentah (.txt)</strong> mengunduh arsip percakapan teks asli WA tanpa media; sedangkan tombol <strong>Ambil &amp; Analisis ID Chat</strong> menghasilkan rekap ber-ID (<code class="font-mono">id,no_hp_customer,no_hp_cs</code>).
+                        </p>
                     </div>
 
                     <div v-else-if="sourceType === 'txt_upload'" class="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 space-y-2">
@@ -855,7 +867,7 @@ function syncLeadsToDailyReport() {
                                     :href="lastAnalyzeResult.download_txt_url"
                                     class="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-700 text-white text-[11px] font-bold hover:bg-emerald-800 shadow-xs"
                                 >
-                                    <Download class="w-3 h-3" /> Download .txt
+                                    <Download class="w-3 h-3" /> Download Hasil ID (.txt)
                                 </a>
                             </div>
                         </div>
@@ -866,7 +878,7 @@ function syncLeadsToDailyReport() {
                                 <strong class="font-mono text-slate-900 text-xs">{{ lastAnalyzeResult.total_chats_in_txt }}</strong>
                             </div>
                             <div class="rounded-lg bg-white border border-emerald-200/80 px-2.5 py-1.5">
-                                <span class="text-slate-500 block">ID Valid (1&ndash;2)</span>
+                                <span class="text-slate-500 block">ID Valid (Terbaru)</span>
                                 <strong class="font-mono text-indigo-700 text-xs">{{ lastAnalyzeResult.matched_id_count }}</strong>
                             </div>
                             <div class="rounded-lg bg-white border border-emerald-200/80 px-2.5 py-1.5">
@@ -886,7 +898,7 @@ function syncLeadsToDailyReport() {
                         <pre
                             v-if="showTxtPreview"
                             class="max-h-56 overflow-auto rounded-lg bg-slate-900 text-slate-100 p-3 text-[11px] font-mono whitespace-pre-wrap"
-                        >{{ lastAnalyzeResult.clean_txt_preview || '(Kosong — tidak ada chat yang lolos aturan ID chat 1-2)' }}</pre>
+                        >{{ lastAnalyzeResult.clean_txt_preview || '(Kosong — tidak ada chat dengan ID valid 4-10 digit)' }}</pre>
                     </div>
                 </div>
             </div>
@@ -895,9 +907,11 @@ function syncLeadsToDailyReport() {
         <CsWaLeadsHistorySection
             v-model:wa-search="waSearch"
             v-model:wa-id-status="waIdStatus"
+            v-model:wa-cs-phone="waCsPhone"
             v-model:sync-count-mode="syncCountMode"
             :wa-leads="waLeads"
             :wa-exports="waExports"
+            :wa-cs-phones="waCsPhones || []"
             :filters="filters"
             :syncing-report="syncingReport"
             :capture-end-date="captureEndDate"

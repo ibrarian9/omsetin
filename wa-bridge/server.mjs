@@ -62,6 +62,7 @@ const server = http.createServer(async (req, res) => {
                     session_key: s.sessionKey,
                     status: s.status,
                     cs_phone: s.csPhone || null,
+                    database_file: s.dbFile || null,
                 })),
             });
         }

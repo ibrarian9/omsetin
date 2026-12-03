@@ -37,6 +37,25 @@ import {
     todayDateTz,
     unwrapTimestampSeconds,
 } from './message-utils.mjs';
+import {
+    absorbStagingDbIntoPhoneDb,
+    closePhoneDb,
+    insertMessagesToDb,
+    loadPhoneDbState,
+    migrateLegacyJsonlIfMatchingPhone,
+    openPhoneDb,
+    pruneAllPhoneDbs,
+    queryAvailableDates,
+    queryDateStats,
+    queryMessagesInRange,
+    queryRangeMessageCount,
+    readBoundIdentityFromAuthDir,
+    resolvePhoneDbTarget,
+    saveMetaToDb,
+    upsertContactsToDb,
+    upsertOldestChatsToDb,
+    writeBoundIdentityToAuthDir,
+} from './phone-db.mjs';
 
 export class SessionManager {
     constructor() {
@@ -48,20 +67,22 @@ export class SessionManager {
     getOrCreateState(sessionKey) {
         if (!this.sessions.has(sessionKey)) {
             const authDir = path.join(SESSIONS_ROOT, sessionKey);
-            const msgDir = path.join(MESSAGES_ROOT, sessionKey);
+            const legacyMsgDir = path.join(MESSAGES_ROOT, sessionKey);
             fs.mkdirSync(authDir, { recursive: true });
-            fs.mkdirSync(msgDir, { recursive: true });
 
             const state = {
                 sessionKey,
                 authDir,
-                msgDir,
+                legacyMsgDir,
                 sock: null,
                 status: 'disconnected',
                 qrText: null,
                 qrDataUrl: null,
                 csPhone: '',
                 csName: '',
+                db: null,
+                dbFile: null,
+                dbPath: null,
                 lastConnectedAt: null,
                 lastSyncedAt: null,
                 lastError: null,
@@ -75,109 +96,144 @@ export class SessionManager {
                 connectPromise: null,
                 contacts: new Map(),
                 oldestByChat: new Map(),
-                seenIdsByDate: new Map(),
                 writeQueue: Promise.resolve(),
+                contactsBuffer: new Map(),
+                oldestBuffer: new Map(),
                 contactsSaveTimer: null,
                 oldestSaveTimer: null,
             };
 
-            this.loadMetadataSync(state);
+            const identity = readBoundIdentityFromAuthDir(authDir);
+            if (identity.csPhone) {
+                this.bindStateDatabase(state, identity.csPhone, identity.csName);
+            }
+
             this.sessions.set(sessionKey, state);
         }
         return this.sessions.get(sessionKey);
     }
 
-    loadMetadataSync(state) {
-        const metaFile = path.join(state.msgDir, 'meta.json');
-        if (fs.existsSync(metaFile)) {
-            try {
-                const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-                state.csPhone = meta.csPhone || '';
-                state.csName = meta.csName || '';
-                state.lastConnectedAt = meta.lastConnectedAt || null;
-                state.lastSyncedAt = meta.lastSyncedAt || null;
-            } catch {
-                // ignore malformed meta cache
-            }
+    /**
+     * Bind (or switch) a session state to the isolated SQLite database belonging strictly to `csPhone`.
+     */
+    bindStateDatabase(state, csPhone, csName = '', allowStaging = false) {
+        const normalized = normalizePhone(csPhone);
+        if (!normalized && !allowStaging) {
+            return null;
         }
 
-        const contactsFile = path.join(state.msgDir, 'contacts.json');
-        if (fs.existsSync(contactsFile)) {
-            try {
-                const entries = JSON.parse(fs.readFileSync(contactsFile, 'utf8'));
-                if (Array.isArray(entries)) {
-                    for (const item of entries) {
-                        if (item?.jid) {
-                            state.contacts.set(item.jid, {
-                                name: item.name || '',
-                                phoneNumber: item.phoneNumber || '',
-                                lid: item.lid || '',
-                            });
-                        }
-                    }
-                }
-            } catch {
-                // ignore malformed contacts cache
+        const target = resolvePhoneDbTarget(normalized, state.sessionKey);
+        const stagingTarget = resolvePhoneDbTarget('', state.sessionKey);
+
+        if (state.dbPath === target.filePath && state.db) {
+            if (normalized) {
+                state.csPhone = normalized;
+                if (csName) state.csName = csName;
+                writeBoundIdentityToAuthDir(state.authDir, normalized, state.csName);
+                saveMetaToDb(state.db, {
+                    csPhone: normalized,
+                    csName: state.csName,
+                    sessionKey: state.sessionKey,
+                });
             }
+            return state.db;
         }
 
-        const chatsIndexFile = path.join(state.msgDir, 'chats-index.json');
-        if (fs.existsSync(chatsIndexFile)) {
-            try {
-                const entries = JSON.parse(fs.readFileSync(chatsIndexFile, 'utf8'));
-                if (Array.isArray(entries)) {
-                    for (const item of entries) {
-                        if (item?.jid && item?.key && Number.isFinite(item?.ts)) {
-                            state.oldestByChat.set(item.jid, { key: item.key, ts: item.ts });
-                        }
-                    }
-                }
-            } catch {
-                // ignore malformed chats index cache
+        this.flushPendingBuffers(state);
+        const entry = openPhoneDb(normalized, state.sessionKey);
+
+        state.db = entry.db;
+        state.dbFile = entry.filename;
+        state.dbPath = entry.filePath;
+
+        if (normalized) {
+            state.csPhone = normalized;
+            if (csName) state.csName = csName;
+            writeBoundIdentityToAuthDir(state.authDir, normalized, state.csName);
+
+            if (fs.existsSync(stagingTarget.filePath) && stagingTarget.filePath !== target.filePath) {
+                absorbStagingDbIntoPhoneDb(stagingTarget.filePath, state.db);
             }
+
+            migrateLegacyJsonlIfMatchingPhone(state.db, state.legacyMsgDir, normalized, state.sessionKey);
+            saveMetaToDb(state.db, {
+                csPhone: normalized,
+                csName: state.csName,
+                sessionKey: state.sessionKey,
+            });
+        }
+
+        loadPhoneDbState(state);
+        return state.db;
+    }
+
+    ensureActiveDb(state) {
+        if (state.db) return state.db;
+        return this.bindStateDatabase(state, state.csPhone, state.csName, true);
+    }
+
+    flushPendingBuffers(state) {
+        if (!state.db) return;
+        if (state.contactsSaveTimer) {
+            clearTimeout(state.contactsSaveTimer);
+            state.contactsSaveTimer = null;
+        }
+        if (state.oldestSaveTimer) {
+            clearTimeout(state.oldestSaveTimer);
+            state.oldestSaveTimer = null;
+        }
+        if (state.contactsBuffer.size > 0) {
+            const batch = Array.from(state.contactsBuffer.entries()).map(([jid, info]) => ({ jid, ...info }));
+            state.contactsBuffer.clear();
+            upsertContactsToDb(state.db, batch);
+        }
+        if (state.oldestBuffer.size > 0) {
+            const batch = Array.from(state.oldestBuffer.entries()).map(([jid, info]) => ({ jid, ...info }));
+            state.oldestBuffer.clear();
+            upsertOldestChatsToDb(state.db, batch);
         }
     }
 
     persistMeta(state) {
-        const metaFile = path.join(state.msgDir, 'meta.json');
-        const payload = {
-            csPhone: state.csPhone,
-            csName: state.csName,
-            lastConnectedAt: state.lastConnectedAt,
-            lastSyncedAt: state.lastSyncedAt,
-        };
-        fsp.writeFile(metaFile, JSON.stringify(payload, null, 2)).catch(() => {});
+        if (!state.db) return;
+        saveMetaToDb(state.db, {
+            csPhone: state.csPhone || '',
+            csName: state.csName || '',
+            sessionKey: state.sessionKey,
+            lastConnectedAt: state.lastConnectedAt || '',
+            lastSyncedAt: state.lastSyncedAt || '',
+        });
     }
 
     scheduleSaveContacts(state) {
+        if (!state.db || state.contactsBuffer.size === 0) return;
         if (state.contactsSaveTimer) return;
         state.contactsSaveTimer = setTimeout(() => {
             state.contactsSaveTimer = null;
-            const contactsFile = path.join(state.msgDir, 'contacts.json');
-            const arr = Array.from(state.contacts.entries()).map(([jid, info]) => ({ jid, ...info }));
-            fsp.writeFile(contactsFile, JSON.stringify(arr.slice(-20000))).catch(() => {});
-        }, 1500);
+            if (!state.db || state.contactsBuffer.size === 0) return;
+            const batch = Array.from(state.contactsBuffer.entries()).map(([jid, info]) => ({ jid, ...info }));
+            state.contactsBuffer.clear();
+            upsertContactsToDb(state.db, batch);
+        }, 1200);
     }
 
     scheduleSaveOldestIndex(state) {
+        if (!state.db || state.oldestBuffer.size === 0) return;
         if (state.oldestSaveTimer) return;
         state.oldestSaveTimer = setTimeout(() => {
             state.oldestSaveTimer = null;
-            const indexFile = path.join(state.msgDir, 'chats-index.json');
-            const arr = Array.from(state.oldestByChat.entries()).map(([jid, info]) => ({
-                jid,
-                key: info.key,
-                ts: info.ts,
-            }));
-            fsp.writeFile(indexFile, JSON.stringify(arr.slice(-5000))).catch(() => {});
-        }, 2000);
+            if (!state.db || state.oldestBuffer.size === 0) return;
+            const batch = Array.from(state.oldestBuffer.entries()).map(([jid, info]) => ({ jid, ...info }));
+            state.oldestBuffer.clear();
+            upsertOldestChatsToDb(state.db, batch);
+        }, 1500);
     }
 
     trackOldestChatMessage(state, jid, msgKey, ts) {
         if (!jid || !msgKey?.id || !ts) return;
         const current = state.oldestByChat.get(jid);
         if (!current || ts < current.ts) {
-            state.oldestByChat.set(jid, {
+            const record = {
                 key: {
                     remoteJid: msgKey.remoteJid || jid,
                     fromMe: Boolean(msgKey.fromMe),
@@ -185,39 +241,11 @@ export class SessionManager {
                     ...(msgKey.participant ? { participant: msgKey.participant } : {}),
                 },
                 ts,
-            });
+            };
+            state.oldestByChat.set(jid, record);
+            state.oldestBuffer.set(jid, record);
             this.scheduleSaveOldestIndex(state);
         }
-    }
-
-    getSeenSet(state, dateStr) {
-        if (state.seenIdsByDate.has(dateStr)) {
-            return state.seenIdsByDate.get(dateStr);
-        }
-        const seen = new Set();
-        const filePath = path.join(state.msgDir, `${dateStr}.jsonl`);
-        if (fs.existsSync(filePath)) {
-            try {
-                const content = fs.readFileSync(filePath, 'utf8');
-                for (const line of content.split('\n')) {
-                    if (!line.trim()) continue;
-                    try {
-                        const row = JSON.parse(line);
-                        if (row?.id) seen.add(row.id);
-                    } catch {
-                        // ignore partial line
-                    }
-                }
-            } catch {
-                // ignore read error
-            }
-        }
-        if (state.seenIdsByDate.size > 5) {
-            const firstKey = state.seenIdsByDate.keys().next().value;
-            if (firstKey) state.seenIdsByDate.delete(firstKey);
-        }
-        state.seenIdsByDate.set(dateStr, seen);
-        return seen;
     }
 
     async appendTextMessages(state, items) {
@@ -225,21 +253,8 @@ export class SessionManager {
         let added = 0;
 
         state.writeQueue = state.writeQueue.then(async () => {
-            const byDate = new Map();
-            for (const item of items) {
-                const seen = this.getSeenSet(state, item.date);
-                const dedupKey = `${item.jid}|${item.id}`;
-                if (seen.has(dedupKey)) continue;
-                seen.add(dedupKey);
-                if (!byDate.has(item.date)) byDate.set(item.date, []);
-                byDate.get(item.date).push(JSON.stringify({ ...item, id: dedupKey }));
-                added += 1;
-            }
-
-            for (const [dateStr, lines] of byDate.entries()) {
-                const filePath = path.join(state.msgDir, `${dateStr}.jsonl`);
-                await fsp.appendFile(filePath, lines.join('\n') + '\n', 'utf8');
-            }
+            const db = this.ensureActiveDb(state);
+            added = insertMessagesToDb(db, items);
         }).catch(() => {});
 
         await state.writeQueue;
@@ -254,18 +269,22 @@ export class SessionManager {
         const nextName = contact.name || contact.notify || contact.verifiedName || prev.name || '';
         const nextPhone = normalizePhone(contact.phoneNumber) || phoneFromJid(jid) || prev.phoneNumber || '';
         const nextLid = contact.lid || (jid.endsWith('@lid') ? jid : prev.lid) || '';
-        state.contacts.set(jid, {
+        const entry = {
             name: nextName,
             phoneNumber: nextPhone,
             lid: nextLid,
-        });
+        };
+        state.contacts.set(jid, entry);
+        state.contactsBuffer.set(jid, entry);
         if (nextLid && nextPhone && nextLid !== jid) {
             const prevLid = state.contacts.get(nextLid) || { name: '', phoneNumber: '', lid: nextLid };
-            state.contacts.set(nextLid, {
+            const lidEntry = {
                 name: nextName || prevLid.name,
                 phoneNumber: nextPhone,
                 lid: nextLid,
-            });
+            };
+            state.contacts.set(nextLid, lidEntry);
+            state.contactsBuffer.set(nextLid, lidEntry);
         }
         this.scheduleSaveContacts(state);
     }
@@ -302,6 +321,7 @@ export class SessionManager {
     async ingestMessages(state, rawMessages, updateTimestamp = false) {
         if (!Array.isArray(rawMessages) || rawMessages.length === 0) return;
 
+        this.ensureActiveDb(state);
         const cutoffEpoch = Math.floor(Date.now() / 1000) - RETENTION_DAYS * 86400;
         const parsedBatch = [];
 
@@ -326,8 +346,10 @@ export class SessionManager {
                 }
 
                 const contact = state.contacts.get(jid);
+                const msgId = msg.key.id || `${ts}-${Math.random().toString(36).slice(2, 8)}`;
                 parsedBatch.push({
-                    id: msg.key.id || `${ts}-${Math.random().toString(36).slice(2, 8)}`,
+                    id: msgId,
+                    dedup_key: `${jid}|${msgId}`,
                     jid,
                     phone,
                     name: contact?.name || (!msg.key.fromMe ? msg.pushName || '' : ''),
@@ -412,6 +434,21 @@ export class SessionManager {
         return this.cachedWaVersion;
     }
 
+    _detachSessionIdentity(state) {
+        this.flushPendingBuffers(state);
+        state.db = null;
+        state.dbFile = null;
+        state.dbPath = null;
+        state.csPhone = '';
+        state.csName = '';
+        state.lastConnectedAt = null;
+        state.lastSyncedAt = null;
+        state.contacts.clear();
+        state.oldestByChat.clear();
+        state.contactsBuffer.clear();
+        state.oldestBuffer.clear();
+    }
+
     async _connectImpl(state, options = {}) {
         const forceQr = Boolean(options?.forceQr);
         const myToken = (state.connectToken = (state.connectToken || 0) + 1);
@@ -434,6 +471,7 @@ export class SessionManager {
         if (forceQr) {
             await fsp.rm(state.authDir, { recursive: true, force: true }).catch(() => {});
             fs.mkdirSync(state.authDir, { recursive: true });
+            this._detachSessionIdentity(state);
             state.reconnectAttempts = 0;
             state.qrAutoRetries = 0;
         }
@@ -600,19 +638,22 @@ export class SessionManager {
             state.qrAutoRetries = 0;
             state.pairingBlocker = null;
             state.lastError = null;
+
+            const me = sock.user || authState.creds?.me;
+            const resolvedCsPhone =
+                normalizePhone(me?.phoneNumber) ||
+                phoneFromJid(me?.id) ||
+                normalizePhone(String(me?.id || '').split(':')[0]?.split('@')[0]) ||
+                state.csPhone;
+            const resolvedCsName = me?.name || state.csName || '';
+
+            this.bindStateDatabase(state, resolvedCsPhone, resolvedCsName, true);
             state.lastConnectedAt = new Date().toISOString();
             state.lastSyncedAt = state.lastConnectedAt;
 
-            const me = sock.user || authState.creds?.me;
-            state.csPhone =
-                normalizePhone(me?.phoneNumber) ||
-                phoneFromJid(me?.id) ||
-                normalizePhone(me?.id?.split(':')[0]?.split('@')[0]) ||
-                state.csPhone;
-            state.csName = me?.name || state.csName || '';
             await saveCreds().catch(() => {});
             this.persistMeta(state);
-            bridgeLog(state.sessionKey, 'connected', { phone: state.csPhone || 'unknown' });
+            bridgeLog(state.sessionKey, 'connected', { phone: state.csPhone || 'unknown', db: state.dbFile });
         }
 
         if (connection === 'close') {
@@ -663,6 +704,7 @@ export class SessionManager {
                         : 'Penautan QR ditolak oleh WhatsApp. Nonaktifkan Passkey/coba ulang atau gunakan Upload .txt.');
             await fsp.rm(state.authDir, { recursive: true, force: true }).catch(() => {});
             fs.mkdirSync(state.authDir, { recursive: true });
+            this._detachSessionIdentity(state);
             return;
         }
 
@@ -674,6 +716,7 @@ export class SessionManager {
             if (isLoggedOut) {
                 await fsp.rm(state.authDir, { recursive: true, force: true }).catch(() => {});
                 fs.mkdirSync(state.authDir, { recursive: true });
+                this._detachSessionIdentity(state);
             }
             return;
         }
@@ -745,63 +788,31 @@ export class SessionManager {
         state.lastError = null;
 
         if (logout) {
+            this.flushPendingBuffers(state);
+            const prevDbPath = state.dbPath;
             await fsp.rm(state.authDir, { recursive: true, force: true }).catch(() => {});
             fs.mkdirSync(state.authDir, { recursive: true });
-            state.csPhone = '';
-            state.csName = '';
-            this.persistMeta(state);
+            this._detachSessionIdentity(state);
+            // Keep existing phone SQLite file safely on disk; only close pooled handle if staging
+            if (prevDbPath && path.basename(prevDbPath).startsWith('staging-')) {
+                closePhoneDb(prevDbPath);
+                fs.rmSync(prevDbPath, { force: true });
+            }
         }
 
         return this.buildStatusPayload(state);
     }
 
     getDateStats(state, dateStr) {
-        const filePath = path.join(state.msgDir, `${dateStr}.jsonl`);
-        if (!fs.existsSync(filePath)) return { messageCount: 0, chatCount: 0 };
-        try {
-            const lines = fs.readFileSync(filePath, 'utf8').trim().split('\n').filter(Boolean);
-            const chatSet = new Set();
-            for (const line of lines) {
-                try {
-                    const row = JSON.parse(line);
-                    const chatKey = row?.chat_jid || row?.jid || row?.phone;
-                    if (chatKey) chatSet.add(chatKey);
-                } catch {
-                    // ignore malformed line
-                }
-            }
-            return {
-                messageCount: lines.length,
-                chatCount: chatSet.size || (lines.length > 0 ? 1 : 0),
-            };
-        } catch {
-            return { messageCount: 0, chatCount: 0 };
-        }
+        return queryDateStats(state.db, dateStr);
     }
 
     countMessagesForDate(state, dateStr) {
-        return this.getDateStats(state, dateStr).messageCount;
+        return queryDateStats(state.db, dateStr).messageCount;
     }
 
     getAvailableDates(state, limit = 90) {
-        try {
-            const files = fs.readdirSync(state.msgDir)
-                .filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f))
-                .sort()
-                .reverse()
-                .slice(0, limit);
-            return files.map((file) => {
-                const date = file.slice(0, 10);
-                const stats = this.getDateStats(state, date);
-                return {
-                    date,
-                    chat_count: stats.chatCount,
-                    message_count: stats.messageCount,
-                };
-            }).filter((item) => item.message_count > 0);
-        } catch {
-            return [];
-        }
+        return queryAvailableDates(state.db, limit);
     }
 
     buildStatusPayload(state) {
@@ -814,6 +825,7 @@ export class SessionManager {
             qr_data_url: state.qrDataUrl,
             cs_phone: state.csPhone || null,
             cs_name: state.csName || null,
+            database_file: state.dbFile || null,
             last_connected_at: state.lastConnectedAt,
             last_synced_at: state.lastSyncedAt,
             last_error: state.lastError,
@@ -823,24 +835,8 @@ export class SessionManager {
         };
     }
 
-    listJsonlDatesInRange(state, startDate, endDate) {
-        try {
-            return fs.readdirSync(state.msgDir)
-                .filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f))
-                .map((f) => f.slice(0, 10))
-                .filter((dateStr) => dateStr >= startDate && dateStr <= endDate)
-                .sort();
-        } catch {
-            return [];
-        }
-    }
-
     countMessagesForRange(state, startDate, endDate) {
-        let total = 0;
-        for (const dateStr of this.listJsonlDatesInRange(state, startDate, endDate)) {
-            total += this.countMessagesForDate(state, dateStr);
-        }
-        return total;
+        return queryRangeMessageCount(state.db, startDate, endDate);
     }
 
     async fetchHistoryForDate(sessionKey, targetDate, limit = 35, startDateInput = null) {
@@ -887,7 +883,15 @@ export class SessionManager {
         }
 
         const messagesInRange = this.countMessagesForRange(state, startDate, endDate);
-        bridgeLog(state.sessionKey, 'fetch history', { startDate, endDate, tracked: allTracked.length, requestedChats, messagesInRange });
+        bridgeLog(state.sessionKey, 'fetch history', {
+            phone: state.csPhone || 'unknown',
+            db: state.dbFile,
+            startDate,
+            endDate,
+            tracked: allTracked.length,
+            requestedChats,
+            messagesInRange,
+        });
 
         return {
             ...this.buildStatusPayload(state),
@@ -905,25 +909,7 @@ export class SessionManager {
         await state.writeQueue;
 
         const { startDate, endDate } = resolveDateRange(startInput, endInput || startInput);
-        const matchingDates = this.listJsonlDatesInRange(state, startDate, endDate);
-        const rows = [];
-
-        for (const dateStr of matchingDates) {
-            const filePath = path.join(state.msgDir, `${dateStr}.jsonl`);
-            if (!fs.existsSync(filePath)) continue;
-            const raw = await fsp.readFile(filePath, 'utf8');
-            for (const line of raw.split('\n')) {
-                if (!line.trim()) continue;
-                try {
-                    const row = JSON.parse(line);
-                    if (row?.text) {
-                        rows.push({ ...row, date: row.date || dateStr });
-                    }
-                } catch {
-                    // skip broken jsonl line
-                }
-            }
-        }
+        const rows = queryMessagesInRange(state.db, startDate, endDate);
 
         const grouped = new Map();
         for (const row of rows) {
@@ -1008,6 +994,7 @@ export class SessionManager {
             end_date: endDate,
             cs_phone: csPhone || null,
             cs_name: effectiveCsName,
+            database_file: state.dbFile || null,
             chat_count: chats.length,
             message_count: rows.length,
             available_dates: this.getAvailableDates(state),
@@ -1018,6 +1005,8 @@ export class SessionManager {
     async pruneOldMessageFiles() {
         const cutoff = new Date(Date.now() - RETENTION_DAYS * 86400 * 1000);
         const cutoffStr = dateFormatter.format(cutoff);
+        pruneAllPhoneDbs(cutoffStr);
+
         try {
             const sessionDirs = await fsp.readdir(MESSAGES_ROOT, { withFileTypes: true });
             for (const dir of sessionDirs) {

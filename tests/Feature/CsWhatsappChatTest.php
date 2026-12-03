@@ -185,7 +185,7 @@ TXT;
         $this->assertStringNotContainsString('<Media omitted>', $storedTxt);
         $this->assertStringNotContainsString('Halo kak, saya mau pesan paket DVN 1 box', $storedTxt);
 
-        // 4. Download saved .txt & direct bridge download return ONLY ID, customer phone, CS WA phone
+        // 4. Saved analyzed export returns ONLY ID, customer phone, CS WA phone; direct bridge download returns raw chat text without media
         $downloadRes = $this->actingAs($csViona)
             ->get("/cs-activity/wa/exports/{$exportId}/download-txt")
             ->assertOk();
@@ -194,7 +194,12 @@ TXT;
         $previewDownloadRes = $this->actingAs($csViona)
             ->get("/cs-activity/wa/preview-txt?team_id={$team->id}&cs_user_id={$csViona->id}&export_date=2026-12-01&download=1&mode=local")
             ->assertOk();
-        $this->assertSame($expectedTxt, $previewDownloadRes->getContent());
+        $this->assertSame('raw-text', $previewDownloadRes->headers->get('X-Omsetin-Export-Mode'));
+        $rawBody = $previewDownloadRes->getContent();
+        $this->assertNotSame($expectedTxt, $rawBody);
+        $this->assertStringContainsString('Halo kak, saya mau pesan paket DVN 1 box', $rawBody);
+        $this->assertStringContainsString('CUSTOMER_PHONE: 6281311110001', $rawBody);
+        $this->assertStringNotContainsString('<Media omitted>', $rawBody);
 
         // 5. Verify collected leads in DB (2 with ID, 1 without ID)
         $this->assertDatabaseHas('cs_wa_chat_leads', [
@@ -580,7 +585,7 @@ TXT;
         $this->assertDatabaseMissing('cs_wa_chat_leads', ['id' => $lead->id]);
     }
 
-    public function test_strict_wa_analyzer_rules_ignore_no_id_phone_numbers_and_chat_3_plus_ids(): void
+    public function test_wa_analyzer_picks_latest_daily_id_and_ignores_invalid_tokens(): void
     {
         Storage::fake('local');
         $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
@@ -614,24 +619,26 @@ CUSTOMER_PHONE: 6289633330003
 CONTACT_NAME: Tanpa ID
 CS_PHONE: 6281299990001
 MESSAGES (TEXT ONLY):
-[09:10] Customer: Cek resi pengiriman saya dong
+[09:10] Customer: Cek resi 77889900 pengiriman saya dong, Kode Pos 74861
 
 === CHAT #4 ===
 CUSTOMER_PHONE: 6285111318618
 CONTACT_NAME: +62 851-1131-8618
 CS_PHONE: 6281299990001
 MESSAGES (TEXT ONLY):
-[09:15] Customer: Hubungi nomor saya 0813-8900-1234
+[09:15] Customer: Hubungi nomor saya 0813-8900-1234 atau Rekening BCA 88123456
 [09:16] CS: Nomor alternatif 812-3456-7890 dicatat ya
 
 === CHAT #5 ===
 CUSTOMER_PHONE: 6287744440005
-CONTACT_NAME: Rina
+CONTACT_NAME: Rina Multi Ad
 CS_PHONE: 6281299990001
 MESSAGES (TEXT ONLY):
-[09:20] Customer: Halo admin
+[09:20] Customer: 8901 Halo admin iklan pertama
 [09:21] CS: Iya kak ada yang bisa dibantu?
-[09:22] Customer: Ini kode iklan 8902 saya baru kirim di chat ke-3
+[12:15] Customer: 8902 Eh ini lihat promo kedua kak
+[12:16] CS: Siap kak, ongkir Rp 25.000 ya
+[16:40] Customer: ID: 9900222 Saya jadi order promo terbaru ini kak
 
 === CHAT #6 ===
 CUSTOMER_PHONE: 6287855550006
@@ -639,10 +646,11 @@ CONTACT_NAME: 8903 Pak Budi
 CS_PHONE: 6281299990001
 MESSAGES (TEXT ONLY):
 [09:30] Customer: Pagi kak
-[09:31] CS: Pagi, butuh produk apa?
+[09:31] CS: Pagi, butuh produk apa? Total Rp 659.000 no rek 12345678
 TXT;
 
-        // AI tries to sneak in ID 8900 (phone segment), 8902 (chat #3), and 8903 (CONTACT_NAME only)
+        // AI returns phone segment 8900 (#4), older ID 8901 (#5), and CONTACT_NAME-only 8903 (#6) ->
+        // sanitizer + latest-wins logic must upgrade #5 to 9900222 and drop #4 & #6
         $rogueAiJson = json_encode([
             'cs_phone' => '6281299990001',
             'items' => [
@@ -650,7 +658,7 @@ TXT;
                 ['lead_code' => '8901', 'customer_phone' => '6285722220002', 'cs_phone' => '6281299990001'],
                 ['lead_code' => null, 'customer_phone' => '6289633330003', 'cs_phone' => '6281299990001'],
                 ['lead_code' => '8900', 'customer_phone' => '6285111318618', 'cs_phone' => '6281299990001'],
-                ['lead_code' => '8902', 'customer_phone' => '6287744440005', 'cs_phone' => '6281299990001'],
+                ['lead_code' => '8901', 'customer_phone' => '6287744440005', 'cs_phone' => '6281299990001'],
                 ['lead_code' => '8903', 'customer_phone' => '6287855550006', 'cs_phone' => '6281299990001'],
             ],
         ]);
@@ -673,12 +681,12 @@ TXT;
             ])
             ->assertOk()
             ->assertJsonPath('total_chats_in_txt', 6)
-            ->assertJsonPath('matched_id_count', 2)
-            ->assertJsonPath('unmatched_count', 4);
+            ->assertJsonPath('matched_id_count', 3)
+            ->assertJsonPath('unmatched_count', 3);
 
         $exportId = $aiRes->json('export_id');
 
-        // Also test local mode directly produces identical strict 2 matched / 4 ignored results
+        // Local parser also extracts 3 matched (#1=8900, #2=8901, #5=latest 9900222) and ignores 3 (#3,#4,#6)
         $this->actingAs($csViona)
             ->postJson('/cs-activity/wa/analyze', [
                 'team_id' => $team->id,
@@ -690,11 +698,20 @@ TXT;
             ])
             ->assertOk()
             ->assertJsonPath('total_chats_in_txt', 6)
-            ->assertJsonPath('matched_id_count', 2)
-            ->assertJsonPath('unmatched_count', 4);
+            ->assertJsonPath('matched_id_count', 3)
+            ->assertJsonPath('unmatched_count', 3);
 
-        // Ignored chats (no ID, phone numbers, chat #3+, CONTACT_NAME-only) must NOT be in cs_wa_chat_leads
-        foreach (['6289633330003', '6285111318618', '6287744440005', '6287855550006'] as $ignoredPhone) {
+        // Chat #5 has 3 IDs on the same day (8901, 8902, 9900222) -> only latest 9900222 is saved
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-02',
+            'customer_phone' => '6287744440005',
+            'lead_code' => '9900222',
+        ]);
+
+        // Ignored chats (#3 resi/postal, #4 phone/bank, #6 CONTACT_NAME-only) must NOT be in cs_wa_chat_leads
+        foreach (['6289633330003', '6285111318618', '6287855550006'] as $ignoredPhone) {
             $this->assertDatabaseMissing('cs_wa_chat_leads', [
                 'team_id' => $team->id,
                 'cs_user_id' => $csViona->id,
@@ -707,31 +724,66 @@ TXT;
             ? trim((string) file_get_contents($res->getFile()->getPathname()))
             : trim((string) $res->streamedContent());
 
-        // Chat #1 and Chat #2 valid IDs ARE saved and output in .txt
+        // .txt contains only 1 latest ID per customer per day
         $downloadRes = $this->actingAs($csViona)
             ->get("/cs-activity/wa/exports/{$exportId}/download-txt")
             ->assertOk();
         $this->assertSame(
-            "8900,6281311110001,6281299990001\n8901,6285722220002,6281299990001",
+            "8900,6281311110001,6281299990001\n8901,6285722220002,6281299990001\n9900222,6287744440005,6281299990001",
             $readDownload($downloadRes)
         );
 
-        // When zero chats pass all 3 rules, .txt output must be strictly empty (never '-, phone, cs_phone')
+        // Separate blocks for the SAME customer on the SAME day also collapse to the latest block's ID
+        $multiBlockSameDay = <<<TXT
+# CS_PHONE: 6281299990001
+=== CHAT #1 ===
+CHAT_DATE: 2026-12-03
+CUSTOMER_PHONE: 6281377771111
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[09:00] Customer: 8001 chat pagi
+
+=== CHAT #2 ===
+CHAT_DATE: 2026-12-03
+CUSTOMER_PHONE: 6281377771111
+CS_PHONE: 6281299990001
+MESSAGES (TEXT ONLY):
+[15:45] Customer: 8009 chat sore terbaru
+TXT;
+
+        $dedupRes = $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'export_date' => '2026-12-03',
+                'source_type' => 'txt_paste',
+                'raw_text' => $multiBlockSameDay,
+                'mode' => 'local',
+            ])
+            ->assertOk()
+            ->assertJsonPath('matched_id_count', 1);
+
+        $dedupDownload = $this->actingAs($csViona)
+            ->get("/cs-activity/wa/exports/{$dedupRes->json('export_id')}/download-txt")
+            ->assertOk();
+        $this->assertSame('8009,6281377771111,6281299990001', $readDownload($dedupDownload));
+
+        // When zero chats have any valid ID, .txt output must be strictly empty (never '-, phone, cs_phone')
         $zeroTxt = <<<TXT
 # CS_PHONE: 6281299990001
 === CHAT #1 ===
 CUSTOMER_PHONE: 6285111318618
 CS_PHONE: 6281299990001
 MESSAGES (TEXT ONLY):
-[09:00] Customer: Halo
-[09:01] CS: Iya kak
-[09:02] Customer: 8999 di chat ke-3 saja
+[09:00] Customer: Halo kak, ongkir Rp 25.000
+[09:01] CS: Iya kak, ini rekening BCA 88123456
+[09:02] Customer: Kode pos 40123 no hp 0812-3456-7890
 TXT;
         $zeroRes = $this->actingAs($csViona)
             ->postJson('/cs-activity/wa/analyze', [
                 'team_id' => $team->id,
                 'cs_user_id' => $csViona->id,
-                'export_date' => '2026-12-03',
+                'export_date' => '2026-12-04',
                 'source_type' => 'txt_paste',
                 'raw_text' => $zeroTxt,
                 'mode' => 'local',
@@ -820,12 +872,12 @@ TXT;
         $this->assertStringContainsString('2026-12-01', (string) $emptyRes->json('error'));
         $this->assertStringContainsString('2026-12-02 s/d 2026-12-03', (string) $emptyRes->json('error'));
 
-        // 2. Non-empty bridge archive without numeric IDs in messages 1-2 falls back to sanitized raw text (.txt non-empty)
+        // 2. Non-empty bridge archive downloads as sanitized raw text (.txt non-empty) distinct from analyzed ID CSV-lines
         $fallbackRes = $this->actingAs($csViona)
             ->get("/cs-activity/wa/preview-txt?team_id={$team->id}&cs_user_id={$csViona->id}&start_date=2026-12-01&end_date=2026-12-02&download=1&mode=local")
             ->assertOk();
 
-        $this->assertSame('raw-fallback', $fallbackRes->headers->get('X-Omsetin-Export-Mode'));
+        $this->assertSame('raw-text', $fallbackRes->headers->get('X-Omsetin-Export-Mode'));
         $body = $fallbackRes->getContent();
         $this->assertStringContainsString('CUSTOMER_PHONE: 6281377778888', $body);
         $this->assertStringContainsString('Halo kak mau tanya harga produknya dong', $body);
@@ -934,11 +986,15 @@ TXT;
             ->get("/cs-activity/wa/preview-txt?team_id={$team->id}&cs_user_id={$csViona->id}&start_date=2026-12-01&end_date=2026-12-03&download=1&mode=local")
             ->assertOk();
 
-        $this->assertSame('matched-ids', $previewRes->headers->get('X-Omsetin-Export-Mode'));
-        $this->assertSame(
-            "8900,6281311110001,6281299990001\n8901,6285722220002,6281299990001",
-            $previewRes->getContent()
-        );
+        $this->assertSame('raw-text', $previewRes->headers->get('X-Omsetin-Export-Mode'));
+        $this->assertStringContainsString('8900 Tanya harga dong', $previewRes->getContent());
+        $this->assertStringContainsString('8901 Mau order kak', $previewRes->getContent());
+
+        // Non-download preview still returns analyzed ID,customer,cs JSON payload
+        $this->actingAs($csViona)
+            ->getJson("/cs-activity/wa/preview-txt?team_id={$team->id}&cs_user_id={$csViona->id}&start_date=2026-12-01&end_date=2026-12-03&mode=local")
+            ->assertOk()
+            ->assertJsonPath('txt_content', "8900,6281311110001,6281299990001\n8901,6285722220002,6281299990001");
 
         $this->actingAs($csViona)
             ->postJson('/cs-activity/wa/analyze', [
@@ -1106,6 +1162,107 @@ TXT;
             ->assertJsonPath('total_chats_in_txt', 7)
             ->assertJsonPath('matched_id_count', 4)
             ->assertJsonPath('unmatched_count', 3);
+    }
+
+    public function test_per_cs_phone_isolation_prevents_overwriting_and_filters_txt_downloads(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+
+        $txtPhoneA = <<<TXT
+# CS_PHONE: 6281111111111
+=== CHAT #1 ===
+CUSTOMER_PHONE: 6281399998888
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[09:00] Customer: 8001 Mau order dari nomor WA 1
+TXT;
+
+        $txtPhoneB = <<<TXT
+# CS_PHONE: 6282222222222
+=== CHAT #1 ===
+CUSTOMER_PHONE: 6281399998888
+CS_PHONE: 6282222222222
+MESSAGES (TEXT ONLY):
+[10:00] Customer: 9002 Mau order dari nomor WA 2
+TXT;
+
+        $resA = $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'export_date' => '2026-12-03',
+                'source_type' => 'txt_paste',
+                'cs_phone' => '6281111111111',
+                'raw_text' => $txtPhoneA,
+                'mode' => 'local',
+            ])
+            ->assertOk()
+            ->assertJsonPath('cs_phone', '6281111111111')
+            ->assertJsonPath('database_file', 'phone-6281111111111.sqlite');
+
+        $resB = $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'export_date' => '2026-12-03',
+                'source_type' => 'txt_paste',
+                'cs_phone' => '6282222222222',
+                'raw_text' => $txtPhoneB,
+                'mode' => 'local',
+            ])
+            ->assertOk()
+            ->assertJsonPath('cs_phone', '6282222222222')
+            ->assertJsonPath('database_file', 'phone-6282222222222.sqlite');
+
+        $expA = CsWaChatExport::withoutGlobalScopes()->findOrFail($resA->json('export_id'));
+        $expB = CsWaChatExport::withoutGlobalScopes()->findOrFail($resB->json('export_id'));
+        $this->assertStringContainsString('/phone-6281111111111/', $expA->txt_storage_path);
+        $this->assertStringContainsString('/phone-6282222222222/', $expB->txt_storage_path);
+
+        // Same customer phone on the same date under two different CS WA numbers stays isolated (no overwrite)
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'cs_user_id' => $csViona->id,
+            'cs_phone' => '6281111111111',
+            'customer_phone' => '6281399998888',
+            'lead_code' => '8001',
+        ]);
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'cs_user_id' => $csViona->id,
+            'cs_phone' => '6282222222222',
+            'customer_phone' => '6281399998888',
+            'lead_code' => '9002',
+        ]);
+
+        // Filtered .txt download for Phone A vs Phone B returns distinct content & distinct filenames
+        $dlPhoneA = $this->actingAs($csViona)
+            ->get('/cs-activity/wa/leads/export?start_date=2026-12-03&end_date=2026-12-03&wa_cs_phone=6281111111111&format=txt')
+            ->assertOk();
+        $this->assertStringContainsString('phone-6281111111111', (string) $dlPhoneA->headers->get('content-disposition'));
+        $this->assertSame('8001,6281399998888,6281111111111', trim((string) file_get_contents($dlPhoneA->getFile()->getPathname())));
+
+        $dlPhoneB = $this->actingAs($csViona)
+            ->get('/cs-activity/wa/leads/export?start_date=2026-12-03&end_date=2026-12-03&wa_cs_phone=6282222222222&format=txt')
+            ->assertOk();
+        $this->assertStringContainsString('phone-6282222222222', (string) $dlPhoneB->headers->get('content-disposition'));
+        $this->assertSame('9002,6281399998888,6282222222222', trim((string) file_get_contents($dlPhoneB->getFile()->getPathname())));
+
+        // Inertia workspace props include both phones and filter by wa_cs_phone cleanly
+        $this->actingAs($csViona)
+            ->get('/cs-activity?start_date=2026-12-03&end_date=2026-12-03&tab=whatsapp&wa_cs_phone=6282222222222')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('waFilters.cs_phone', '6282222222222')
+                ->has('waCsPhones', 2)
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->has('waLeads.data', 1)
+                    ->where('waLeads.data.0.lead_code', '9002')
+                    ->where('waLeads.data.0.cs_phone', '6282222222222')
+                )
+            );
     }
 }
 

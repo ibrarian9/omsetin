@@ -40,6 +40,8 @@ const props = defineProps<{
     };
     waSearch: string;
     waIdStatus: string;
+    waCsPhone: string;
+    waCsPhones?: Array<{ cs_phone: string; cs_name: string | null; label: string }>;
     syncCountMode: 'matched_only' | 'all_chats';
     syncingReport: boolean;
     captureEndDate: string;
@@ -52,6 +54,7 @@ const props = defineProps<{
 const emit = defineEmits<{
     (e: 'update:waSearch', val: string): void;
     (e: 'update:waIdStatus', val: string): void;
+    (e: 'update:waCsPhone', val: string): void;
     (e: 'update:syncCountMode', val: 'matched_only' | 'all_chats'): void;
     (e: 'filter'): void;
     (e: 'sync'): void;
@@ -66,6 +69,7 @@ function buildSpreadsheetUrl(format: 'xlsx' | 'csv' | 'txt'): string {
         start_date: props.filters.start_date,
         end_date: props.filters.end_date,
         cs_id: props.filters.cs_id,
+        wa_cs_phone: props.waCsPhone && props.waCsPhone !== 'all' ? props.waCsPhone : undefined,
         wa_id_status: props.waIdStatus,
         wa_search: props.waSearch.trim() || undefined,
         format,
@@ -129,7 +133,7 @@ function confirmDeleteLead() {
                             Hasil Koleksi ID Chat Valid ({{ waLeads?.total || 0 }} Baris)
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
-                            Hanya chat dengan ID di pesan ke-1 atau ke-2 yang tersimpan dalam format id,no_hp_customer,no_hp_cs.
+                            Setiap customer per hari menyimpan 1 ID paling terbaru (jika ada 2&ndash;3+ ID di hari sama) dalam format id,no_hp_customer,no_hp_cs.
                         </p>
                     </div>
 
@@ -149,8 +153,9 @@ function confirmDeleteLead() {
                             v-if="waLeads?.data?.length"
                             :href="buildSpreadsheetUrl('txt')"
                             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition"
+                            title="Unduh hasil olahan ID dalam format id,no_hp_customer,no_hp_cs"
                         >
-                            <FileText class="w-3.5 h-3.5" /> Download .txt
+                            <FileText class="w-3.5 h-3.5" /> Download Hasil ID (.txt)
                         </a>
                         <button
                             v-else
@@ -158,7 +163,7 @@ function confirmDeleteLead() {
                             @click="notifyWarning('Belum ada ID chat tersimpan di periode ini. Jalankan Ambil & Analisis ID Chat terlebih dahulu.', 'Data Masih Kosong')"
                             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600/50 text-white text-xs font-bold shadow-xs cursor-not-allowed"
                         >
-                            <FileText class="w-3.5 h-3.5" /> Download .txt
+                            <FileText class="w-3.5 h-3.5" /> Download Hasil ID (.txt)
                         </button>
 
                         <a
@@ -191,11 +196,23 @@ function confirmDeleteLead() {
                         </div>
 
                         <select
+                            :value="waCsPhone"
+                            @change="emit('update:waCsPhone', ($event.target as HTMLSelectElement).value); emit('filter')"
+                            class="text-xs rounded-xl border-slate-300 py-1.5 px-3 font-semibold text-slate-700 bg-white"
+                            title="Filter & export khusus untuk satu Nomor WA CS"
+                        >
+                            <option value="all">Semua Nomor WA CS</option>
+                            <option v-for="p in (waCsPhones || [])" :key="p.cs_phone" :value="p.cs_phone">
+                                {{ p.label }}
+                            </option>
+                        </select>
+
+                        <select
                             :value="waIdStatus"
                             @change="emit('update:waIdStatus', ($event.target as HTMLSelectElement).value); emit('filter')"
                             class="text-xs rounded-xl border-slate-300 py-1.5 px-3 font-semibold text-slate-700 bg-white"
                         >
-                            <option value="all">Semua Chat Ber-ID (Chat 1–2)</option>
+                            <option value="all">Semua Chat Ber-ID (Terbaru)</option>
                             <option value="with_id">Hanya Chat Ber-ID</option>
                             <option value="without_id">Arsip Tanpa ID (Legacy)</option>
                         </select>
@@ -338,7 +355,7 @@ function confirmDeleteLead() {
                     <div>
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
                             <FileText class="w-4 h-4 text-slate-700" />
-                            Riwayat File Export .txt (ID, No HP Customer, No HP WA)
+                            Riwayat File Export Hasil Olahan .txt (ID, No HP Customer, No HP WA)
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Unduh kembali file .txt berisi ID, No HP Customer, dan No HP WA CS kapan saja.
@@ -386,7 +403,7 @@ function confirmDeleteLead() {
                                         :href="exp.download_txt_url"
                                         class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border-2 border-indigo-300 text-indigo-700 hover:bg-indigo-50 text-[11px] font-bold shadow-2xs"
                                     >
-                                        <Download class="w-3 h-3" /> Unduh .txt
+                                        <Download class="w-3 h-3" /> Unduh Hasil (.txt)
                                     </a>
                                     <span v-else class="text-[11px] text-slate-400">-</span>
                                 </td>

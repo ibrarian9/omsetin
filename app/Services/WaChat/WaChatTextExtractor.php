@@ -6,11 +6,11 @@ use App\Models\Customer;
 
 /**
  * Deterministic parser & validator for text-only exported WhatsApp chat transcripts.
- * Strictly scans chat #1 and chat #2 for 4-10 digit lead IDs while stripping phones, prices, and media lines.
+ * Scans Customer messages in a day chronologically in reverse so 2, 3+ IDs in the same day yield the 1 latest valid ID.
  */
 class WaChatTextExtractor
 {
-    public const MAX_CHAT_MESSAGES_FOR_ID = 2;
+    public const MAX_AI_MESSAGES_PER_BLOCK = 25;
     public const MIN_LEAD_CODE_DIGITS = 4;
     public const MAX_LEAD_CODE_DIGITS = 10;
 
@@ -73,10 +73,10 @@ class WaChatTextExtractor
             }
             $totalBlocks += 1;
 
-            if ($parsed['_scrubbed_top_two'] !== '') {
+            if (!empty($parsed['_scrubbed_top_two'])) {
                 $parsedChunks[] = [
                     'index' => $idx + 1,
-                    'compact_text' => $this->compactBlockForAi($block),
+                    'compact_text' => $this->compactBlockForAi($block, $blockCsPhone ?? $csPhone),
                     'baseline' => $parsed,
                 ];
             }
@@ -138,11 +138,12 @@ class WaChatTextExtractor
         return [trim($textOnly)];
     }
 
-    public function compactBlockForAi(string $block): string
+    public function compactBlockForAi(string $block, ?string $csPhone = null): string
     {
         $lines = preg_split('/\R/u', trim($block)) ?: [];
         $headerLines = [];
-        $messageLines = [];
+        $customerLines = [];
+        $fallbackLines = [];
         $inMessages = false;
 
         foreach ($lines as $line) {
@@ -162,12 +163,18 @@ class WaChatTextExtractor
             if (!$inMessages && preg_match('/^CONTACT_NAME:/i', $t)) {
                 continue;
             }
-            $messageLines[] = mb_substr($t, 0, 220);
+            $snippet = mb_substr($t, 0, 220);
+            $fallbackLines[] = $snippet;
+            $parsedLine = $this->parseWaMessageLine($t, $csPhone);
+            if (!$parsedLine['is_cs']) {
+                $customerLines[] = $snippet;
+            }
         }
 
-        $firstTwoMessages = array_slice($messageLines, 0, self::MAX_CHAT_MESSAGES_FOR_ID);
+        $selectedMessages = !empty($customerLines) ? $customerLines : $fallbackLines;
+        $tailMessages = array_slice($selectedMessages, -self::MAX_AI_MESSAGES_PER_BLOCK);
 
-        return implode("\n", array_merge($headerLines, $firstTwoMessages));
+        return implode("\n", array_merge($headerLines, $tailMessages));
     }
 
     /**
@@ -206,7 +213,8 @@ class WaChatTextExtractor
         }
 
         $firstTime = null;
-        $messageOnlyLines = [];
+        $allMessageEntries = [];
+        $customerMessageEntries = [];
         $inMessagesSection = false;
         $hasMessagesLabel = preg_match('/^MESSAGES\s*(?:\(TEXT ONLY\))?\s*:/im', $block) === 1;
 
@@ -222,33 +230,40 @@ class WaChatTextExtractor
                 continue;
             }
 
-            if ($firstTime === null && preg_match('/\[(?:\d{1,2}\/\d{1,2}\/\d{2,4},\s*)?(\d{1,2}[:.]\d{2})/', $line, $tm)) {
-                $firstTime = str_replace('.', ':', $tm[1]);
-            } elseif ($firstTime === null && preg_match('/^\d{1,2}\/\d{1,2}\/\d{2,4},\s*(\d{1,2}[:.]\d{2})\s*-/', $line, $tm)) {
-                $firstTime = str_replace('.', ':', $tm[1]);
+            $parsedLine = $this->parseWaMessageLine($line, $blockCsPhone);
+            if ($parsedLine['text'] === '') {
+                continue;
             }
 
-            $payloadText = $this->stripWaTimestampAndSender($line);
-            if ($payloadText !== '') {
-                $messageOnlyLines[] = $payloadText;
+            if ($firstTime === null && $parsedLine['time'] !== null) {
+                $firstTime = $parsedLine['time'];
+            }
+
+            $allMessageEntries[] = $parsedLine;
+            if (!$parsedLine['is_cs']) {
+                $customerMessageEntries[] = $parsedLine;
             }
         }
 
-        $firstTwoMessages = array_slice($messageOnlyLines, 0, self::MAX_CHAT_MESSAGES_FOR_ID);
-        $scrubbedTopTwo = trim(implode("\n", array_map(
-            fn (string $l) => $this->stripPhoneNumbersFromText($l),
-            $firstTwoMessages
-        )));
+        $candidateEntries = !empty($customerMessageEntries) ? $customerMessageEntries : $allMessageEntries;
+        $scrubbedCustomerText = trim(implode("\n", array_filter(array_map(
+            fn (array $entry) => $this->stripPricesAndUnitsFromText($this->stripPhoneNumbersFromText($entry['text'])),
+            $candidateEntries
+        ), fn (string $s) => $s !== '')));
 
-        $leadCode = $this->extractLeadCodeFromFirstTwoChats($firstTwoMessages);
+        $matched = $this->extractLatestLeadCodeFromMessages($candidateEntries);
+        $leadCode = $matched['lead_code'];
+        $matchedTime = $matched['time'] ?? $firstTime;
 
         if (!$customerPhone && !$leadCode) {
             return null;
         }
 
-        $topSnippetSource = !empty($firstTwoMessages)
-            ? implode(' | ', $firstTwoMessages)
-            : ($contactName ?: implode(' | ', array_slice($cleanLines, 0, 2)));
+        $topSnippetSource = $matched['text'] !== null
+            ? $matched['text']
+            : (!empty($candidateEntries)
+                ? implode(' | ', array_map(fn (array $e) => $e['text'], array_slice($candidateEntries, -2)))
+                : ($contactName ?: implode(' | ', array_slice($cleanLines, 0, 2))));
 
         return [
             'lead_code' => $leadCode,
@@ -258,10 +273,10 @@ class WaChatTextExtractor
             'customer_name' => $contactName !== '' ? mb_substr($contactName, 0, 120) : null,
             'cs_phone' => $blockCsPhone,
             'chat_date' => $blockChatDate,
-            'first_message_time' => $firstTime,
+            'first_message_time' => $matchedTime,
             'top_snippet' => mb_substr(trim($topSnippetSource), 0, 280),
             'extraction_source' => 'local',
-            '_scrubbed_top_two' => $scrubbedTopTwo,
+            '_scrubbed_top_two' => $scrubbedCustomerText,
         ];
     }
 
@@ -348,6 +363,43 @@ class WaChatTextExtractor
         return ['raw' => null, 'normalized' => null, 'name' => $candidateName];
     }
 
+    /**
+     * @return array{text: string, time: ?string, is_cs: bool}
+     */
+    protected function parseWaMessageLine(string $line, ?string $csPhone): array
+    {
+        $time = null;
+        $isCs = false;
+        $sender = '';
+
+        if (preg_match('/^\[(?:\d{1,2}\/\d{1,2}\/\d{2,4},\s*)?(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?\]\s*([^:]{1,40}):\s*/u', $line, $m)) {
+            $time = str_replace('.', ':', $m[1]);
+            $sender = trim($m[2]);
+        } elseif (preg_match('/^(?:\[)?\d{1,2}\/\d{1,2}\/\d{2,4},\s*(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?(?:\])?\s*(?:-\s*)?([^:]{1,60}):\s*/u', $line, $m)) {
+            $time = str_replace('.', ':', $m[1]);
+            $sender = trim($m[2]);
+        } elseif (preg_match('/^\[(?:\d{1,2}\/\d{1,2}\/\d{2,4},\s*)?(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?\]/u', $line, $m)) {
+            $time = str_replace('.', ':', $m[1]);
+        }
+
+        if ($sender !== '') {
+            if (preg_match('/^(?:CS|Admin|Saya|Anda|You)$/iu', $sender)) {
+                $isCs = true;
+            } else {
+                $senderPhone = $this->normalizePhoneOrNull($sender);
+                if ($senderPhone !== null && $csPhone !== null && $senderPhone === $csPhone) {
+                    $isCs = true;
+                }
+            }
+        }
+
+        return [
+            'text' => $this->stripWaTimestampAndSender($line),
+            'time' => $time,
+            'is_cs' => $isCs,
+        ];
+    }
+
     protected function stripWaTimestampAndSender(string $line): string
     {
         $stripped = preg_replace('/^\[\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\]\s*(?:[^:]{1,40}):\s*/u', '', $line) ?? $line;
@@ -372,12 +424,14 @@ class WaChatTextExtractor
     }
 
     /**
-     * Strip prices, currency values, and measurement/time tokens before numeric ID scans.
+     * Strip prices, currency values, bank/resi/postal/NIK/address numbers, and units before numeric ID scans.
      */
     public function stripPricesAndUnitsFromText(string $text): string
     {
         $cleaned = preg_replace('/\b(?:Rp|IDR)\.?\s*[0-9.,]+|\b\d{1,3}(?:\.\d{3})+\b/iu', ' ', $text) ?? $text;
-        $cleaned = preg_replace('/\b(?:harga|harganya|nominal|total|ongkir|dp|transfer|tf|bayar|diskon|cashback|senilai|sebesar)\b[\s:.\-]*[0-9.,]+/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b(?:harga|harganya|nominal|total|ongkir|dp|transfer|tf|bayar|diskon|cashback|senilai|sebesar|cod)\b[\s:.\-]*[0-9.,]+/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b(?:kode\s*pos|postal|rt|rw|rekening|no\.?\s*rek(?:ening)?|norek|bank|bca|bri|bni|mandiri|bsi|cimb|danamon|permata|ovo|dana|gopay|shopeepay|qris|nik|ktp|npwp|no\.?\s*resi|resi|awb)\b(?:\s+(?:bca|bri|bni|mandiri|bsi|cimb|danamon|permata|jne|j&t|jnt|sicepat|anteraja|tiki|pos|ninja))?[\s:.\-]*[A-Z]{0,4}\d[A-Z0-9\-]{1,20}/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\b/u', ' ', $cleaned) ?? $cleaned;
         $cleaned = preg_replace('/\b[0-9.,]+\s*(?:rb|ribu|jt|juta|rupiah|gr|gram|kg|ml|liter|pcs|box|botol|sachet|kapsul|tablet|wib|wita|wit)\b/iu', ' ', $cleaned) ?? $cleaned;
         $cleaned = preg_replace('/\b(?:jam|pukul)\s*[0-9.:]{3,5}\b/iu', ' ', $cleaned) ?? $cleaned;
 
@@ -385,20 +439,26 @@ class WaChatTextExtractor
     }
 
     /**
-     * Search ONLY first chat & second chat lines for 4-10 digit IDs like "8900", "9900110", "#9900110", "[9900110]", "ID: 9900110".
+     * Scan Customer messages of the day from newest to oldest so if 2, 3+ IDs appear in 1 day, the 1 latest valid ID is returned.
      *
-     * @param array<int, string> $firstTwoMessages
+     * @param array<int, array{text: string, time: ?string, is_cs: bool}> $entries
+     * @return array{lead_code: ?string, time: ?string, text: ?string}
      */
-    protected function extractLeadCodeFromFirstTwoChats(array $firstTwoMessages): ?string
+    protected function extractLatestLeadCodeFromMessages(array $entries): array
     {
-        foreach (array_slice($firstTwoMessages, 0, self::MAX_CHAT_MESSAGES_FOR_ID) as $rawLine) {
-            $trimmedRaw = trim((string) $rawLine);
-            if ($trimmedRaw === '' || preg_match('/\b(?:kode\s*pos|postal|rt\s*\d|rw\s*\d|ongkir|total\s*:?\s*rp)\b/iu', $trimmedRaw)) {
+        foreach (array_reverse($entries) as $entry) {
+            $trimmedRaw = trim((string) ($entry['text'] ?? ''));
+            if ($trimmedRaw === '') {
                 continue;
             }
 
-            $line = $this->stripPhoneNumbersFromText($trimmedRaw);
-            if ($line === '') {
+            $withoutPhones = $this->stripPhoneNumbersFromText($trimmedRaw);
+            if ($withoutPhones === '') {
+                continue;
+            }
+
+            $withoutSensitive = $this->stripPricesAndUnitsFromText($withoutPhones);
+            if ($withoutSensitive === '') {
                 continue;
             }
 
@@ -408,27 +468,36 @@ class WaChatTextExtractor
                 '/[\[\(]([0-9]{4,10})[\]\)]/u',
             ];
             foreach ($explicitPatterns as $pattern) {
-                if (preg_match($pattern, $line, $m)) {
-                    $code = strtoupper($m[1]);
-                    if ($this->isValidLeadCodeCandidate($code)) {
-                        return $code;
+                if (preg_match_all($pattern, $withoutSensitive, $matches) && !empty($matches[1])) {
+                    foreach (array_reverse($matches[1]) as $candidate) {
+                        $code = strtoupper($candidate);
+                        if ($this->isValidLeadCodeCandidate($code)) {
+                            return [
+                                'lead_code' => $code,
+                                'time' => $entry['time'] ?? null,
+                                'text' => $trimmedRaw,
+                            ];
+                        }
                     }
                 }
             }
 
-            $withoutPrices = $this->stripPricesAndUnitsFromText($line);
-            if ($withoutPrices === '') {
-                continue;
-            }
-
             foreach (['/^([0-9]{4,10})(?=\s|[-|_,.:;]|$)/u', '/\b([1-9][0-9]{3,9})\b/'] as $fallbackPattern) {
-                if (preg_match($fallbackPattern, $withoutPrices, $m) && $this->isValidLeadCodeCandidate($m[1])) {
-                    return $m[1];
+                if (preg_match_all($fallbackPattern, $withoutSensitive, $matches) && !empty($matches[1])) {
+                    foreach (array_reverse($matches[1]) as $candidate) {
+                        if ($this->isValidLeadCodeCandidate($candidate)) {
+                            return [
+                                'lead_code' => $candidate,
+                                'time' => $entry['time'] ?? null,
+                                'text' => $trimmedRaw,
+                            ];
+                        }
+                    }
                 }
             }
         }
 
-        return null;
+        return ['lead_code' => null, 'time' => null, 'text' => null];
     }
 
     public function isValidLeadCodeCandidate(string $code): bool
@@ -452,7 +521,7 @@ class WaChatTextExtractor
     }
 
     /**
-     * Deduplicate extracted items within a single export by chat_date + customer_phone.
+     * Deduplicate extracted items within a single export by chat_date + customer_phone + cs_phone, keeping the LATEST ID.
      *
      * @param array<int, array<string, mixed>> $items
      * @return array<int, array<string, mixed>>
@@ -480,12 +549,16 @@ class WaChatTextExtractor
                 continue;
             }
 
-            $dedupKey = !empty($item['chat_date']) ? "{$item['chat_date']}|{$phone}" : $phone;
+            $phoneScope = $item['cs_phone'] ?: '-';
+            $dedupKey = !empty($item['chat_date']) ? "{$item['chat_date']}|{$phone}|{$phoneScope}" : "{$phone}|{$phoneScope}";
             if (!isset($byKey[$dedupKey])) {
                 $byKey[$dedupKey] = $item;
                 continue;
             }
-            if (empty($byKey[$dedupKey]['lead_code']) && !empty($item['lead_code'])) {
+
+            $prevTime = trim((string) ($byKey[$dedupKey]['first_message_time'] ?? ''));
+            $nextTime = trim((string) ($item['first_message_time'] ?? ''));
+            if ($prevTime === '' || $nextTime === '' || $nextTime >= $prevTime) {
                 $byKey[$dedupKey] = $item;
             }
         }

@@ -37,14 +37,22 @@ export const SECRET = process.env.WA_BRIDGE_SECRET || 'omsetin-local-wa-bridge-s
 export const TIMEZONE = process.env.WA_BRIDGE_TIMEZONE || 'Asia/Jakarta';
 export const RETENTION_DAYS = Math.max(1, Number(process.env.WA_BRIDGE_RETENTION_DAYS || 365));
 export const SYNC_FULL_HISTORY = process.env.WA_BRIDGE_SYNC_FULL_HISTORY !== 'false';
-export const BRIDGE_VERSION = 5;
+export const BRIDGE_VERSION = 6;
 
-export const SESSIONS_ROOT = path.join(ROOT_DIR, 'storage', 'app', 'wa-sessions');
-export const MESSAGES_ROOT = path.join(ROOT_DIR, 'storage', 'app', 'wa-messages');
+export const SESSIONS_ROOT = process.env.WA_BRIDGE_SESSIONS_DIR
+    ? path.resolve(process.env.WA_BRIDGE_SESSIONS_DIR)
+    : path.join(ROOT_DIR, 'storage', 'app', 'wa-sessions');
+export const MESSAGES_ROOT = process.env.WA_BRIDGE_MESSAGES_DIR
+    ? path.resolve(process.env.WA_BRIDGE_MESSAGES_DIR)
+    : path.join(ROOT_DIR, 'storage', 'app', 'wa-messages');
+export const DATABASES_ROOT = process.env.WA_BRIDGE_DATABASES_DIR
+    ? path.resolve(process.env.WA_BRIDGE_DATABASES_DIR)
+    : path.join(ROOT_DIR, 'storage', 'app', 'wa-databases');
 export const BRIDGE_LOG_FILE = path.join(ROOT_DIR, 'storage', 'logs', 'wa-bridge.log');
 
 fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
 fs.mkdirSync(MESSAGES_ROOT, { recursive: true });
+fs.mkdirSync(DATABASES_ROOT, { recursive: true });
 fs.mkdirSync(path.dirname(BRIDGE_LOG_FILE), { recursive: true });
 
 /**

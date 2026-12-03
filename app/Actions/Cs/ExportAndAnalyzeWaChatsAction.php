@@ -52,6 +52,7 @@ class ExportAndAnalyzeWaChatsAction
         $rawText = '';
         $originalFilename = null;
         $bridgeCsPhone = null;
+        $databaseFile = null;
 
         if ($sourceType === 'wa_bridge') {
             $bridgeRes = $this->bridge->exportTextChats($session->session_key, $startDate, $csUser->name, $endDate);
@@ -63,6 +64,7 @@ class ExportAndAnalyzeWaChatsAction
 
             $rawText = (string) ($bridgeRes['txt_content'] ?? '');
             $bridgeCsPhone = $this->normalizeOptionalPhone($bridgeRes['cs_phone'] ?? null);
+            $databaseFile = !empty($bridgeRes['database_file']) ? (string) $bridgeRes['database_file'] : null;
             $originalFilename = $startDate === $endDate
                 ? "wa-text-{$session->session_key}-{$endDate}.txt"
                 : "wa-text-{$session->session_key}-{$startDate}-sd-{$endDate}.txt";
@@ -141,7 +143,8 @@ class ExportAndAnalyzeWaChatsAction
         $unmatchedCount = max(0, $totalChatsInTxt - $matchedCount);
 
         $formattedTxt = $this->txtFormatter->format($items, true, $finalCsPhone);
-        $storagePath = "wa-exports/{$team->id}/{$exportDate}/cs-{$csUser->id}-" . now()->format('His') . '-' . Str::lower(Str::random(6)) . '.txt';
+        $phoneFolder = $finalCsPhone ? "phone-{$finalCsPhone}" : "cs-{$csUser->id}";
+        $storagePath = "wa-exports/{$team->id}/{$phoneFolder}/{$exportDate}/cs-{$csUser->id}-" . now()->format('His') . '-' . Str::lower(Str::random(6)) . '.txt';
         Storage::disk('local')->put($storagePath, $formattedTxt);
 
         $export = DB::transaction(function () use (
@@ -166,11 +169,21 @@ class ExportAndAnalyzeWaChatsAction
                 $session->update(['cs_phone' => $finalCsPhone]);
             }
 
-            // Purge any legacy un-IDed rows for this CS/range so re-export leaves strictly valid IDs in chat 1-2
-            CsWaChatLead::withoutGlobalScopes()
+            // Purge any legacy un-IDed rows for this CS & phone slot so switching numbers never overwrites another phone's data
+            $purgeQuery = CsWaChatLead::withoutGlobalScopes()
                 ->where('team_id', $team->id)
                 ->where('cs_user_id', $csUser->id)
-                ->whereBetween('export_date', [$startDate, $endDate])
+                ->whereBetween('export_date', [$startDate, $endDate]);
+
+            if ($finalCsPhone !== null) {
+                $purgeQuery->where(function ($q) use ($finalCsPhone): void {
+                    $q->where('cs_phone', $finalCsPhone)->orWhereNull('cs_phone');
+                });
+            } else {
+                $purgeQuery->whereNull('cs_phone');
+            }
+
+            $purgeQuery
                 ->where(function ($q): void {
                     $q->where('has_lead_code', false)
                         ->orWhereNull('lead_code')
@@ -227,6 +240,7 @@ class ExportAndAnalyzeWaChatsAction
                             'team_id' => $team->id,
                             'cs_user_id' => $csUser->id,
                             'export_date' => $leadDate,
+                            'cs_phone' => $rowCsPhone,
                             'customer_phone' => $customerPhone,
                         ],
                         $attributes
@@ -247,7 +261,7 @@ class ExportAndAnalyzeWaChatsAction
         $this->activityLogger->log(
             'cs_wa_export',
             'cs_wa_chats_analyzed',
-            "Mengekspor & menganalisis {$export->total_chats_in_txt} chat teks WA CS {$csUser->name} ({$dateRangeLabel}): {$matchedCount} ber-ID valid (chat 1-2), {$unmatchedCount} diabaikan",
+            "Mengekspor & menganalisis {$export->total_chats_in_txt} chat teks WA CS {$csUser->name} ({$dateRangeLabel}): {$matchedCount} ber-ID terbaru valid, {$unmatchedCount} diabaikan",
             [
                 'team_id' => $team->id,
                 'subject' => $export,
@@ -267,8 +281,10 @@ class ExportAndAnalyzeWaChatsAction
         return [
             'ok' => true,
             'export_id' => $export->id,
+            'cs_user_id' => $csUser->id,
             'export_date' => $exportDate,
             'cs_phone' => $finalCsPhone,
+            'database_file' => $databaseFile ?? ($finalCsPhone ? "phone-{$finalCsPhone}.sqlite" : null),
             'source_type' => $sourceType,
             'analysis_source' => $export->analysis_source,
             'used_fallback' => (bool) ($analysis['used_fallback'] ?? false),

@@ -36,7 +36,7 @@ defineProps<{
         </div>
 
         <div class="rounded-2xl border border-slate-300/90 border-t-4 border-t-indigo-600 bg-white p-4 cursor-default select-none">
-            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">ID Valid (Chat 1&ndash;2)</div>
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">ID Valid (Terbaru/Hari)</div>
             <div class="text-2xl font-black font-mono text-indigo-700 mt-1">
                 {{ (waSummary?.withIdCount || 0).toLocaleString('id-ID') }}
             </div>
@@ -51,7 +51,7 @@ defineProps<{
                 {{ (waSummary?.withoutIdCount || 0).toLocaleString('id-ID') }}
             </div>
             <div class="text-[11px] text-slate-500 mt-1">
-                Tanpa ID / Nomor HP / chat ke-3+
+                Tanpa ID / Nomor HP / bukan ID valid
             </div>
         </div>
     </div>

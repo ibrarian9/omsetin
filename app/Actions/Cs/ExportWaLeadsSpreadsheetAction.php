@@ -16,7 +16,7 @@ class ExportWaLeadsSpreadsheetAction
         protected FormatWaLeadsTxtAction $txtFormatter
     ) {}
 
-    public function download(Builder $baseQuery, string $format, string $startDate, string $endDate): BinaryFileResponse
+    public function download(Builder $baseQuery, string $format, string $startDate, string $endDate, ?string $scopeSlug = null): BinaryFileResponse
     {
         $normalizedFormat = strtolower($format);
         $tempDir = storage_path('app/private/tmp');
@@ -24,8 +24,11 @@ class ExportWaLeadsSpreadsheetAction
             mkdir($tempDir, 0775, true);
         }
 
+        $safeScope = $scopeSlug ? preg_replace('/[^a-zA-Z0-9_.\-]+/', '-', trim($scopeSlug)) : '';
+        $scopeSegment = ($safeScope !== '' && $safeScope !== '-') ? "_{$safeScope}" : '';
+
         if ($normalizedFormat === 'txt') {
-            $filename = "rekap-id-chat-wa-cs_{$startDate}_sd_{$endDate}.txt";
+            $filename = "rekap-id-chat-wa-cs{$scopeSegment}_{$startDate}_sd_{$endDate}.txt";
             $tempPath = $tempDir . '/wa-leads-' . Str::random(12) . '.txt';
             $handle = fopen($tempPath, 'wb');
 
@@ -69,7 +72,7 @@ class ExportWaLeadsSpreadsheetAction
 
         $isCsv = $normalizedFormat === 'csv';
         $ext = $isCsv ? 'csv' : 'xlsx';
-        $filename = "rekap-id-chat-wa-cs_{$startDate}_sd_{$endDate}.{$ext}";
+        $filename = "rekap-id-chat-wa-cs{$scopeSegment}_{$startDate}_sd_{$endDate}.{$ext}";
         $tempPath = $tempDir . '/wa-leads-' . Str::random(12) . ".{$ext}";
 
         $writer = $isCsv ? new CsvWriter() : new XlsxWriter();

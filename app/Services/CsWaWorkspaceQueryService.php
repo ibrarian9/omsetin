@@ -82,6 +82,81 @@ class CsWaWorkspaceQueryService
     }
 
     /**
+     * Narrow lead/export queries to a specific CS WhatsApp phone number when selected.
+     */
+    protected function applyCsPhoneFilter(Builder $query, ?string $csPhoneFilter): Builder
+    {
+        $trimmed = trim((string) $csPhoneFilter);
+        if ($trimmed !== '' && $trimmed !== 'all') {
+            $query->where('cs_phone', $trimmed);
+        }
+
+        return $query;
+    }
+
+    /**
+     * Collect distinct known WA Business CS phone numbers within the actor's team/CS scope.
+     *
+     * @return array<int, array{cs_phone: string, cs_name: string|null, label: string}>
+     */
+    public function getAvailableCsPhones(User $actor, ?int $teamId, string $csFilter = 'all'): array
+    {
+        $byPhone = [];
+
+        $registerPhone = static function (?string $phone, ?string $name) use (&$byPhone): void {
+            $cleanPhone = trim((string) $phone);
+            if ($cleanPhone === '' || $cleanPhone === '-') {
+                return;
+            }
+            $cleanName = $name !== null && trim($name) !== '' ? trim($name) : null;
+            if (!isset($byPhone[$cleanPhone])) {
+                $byPhone[$cleanPhone] = [
+                    'cs_phone' => $cleanPhone,
+                    'cs_name' => $cleanName,
+                    'label' => $cleanName ? "{$cleanPhone} ({$cleanName})" : $cleanPhone,
+                ];
+            } elseif ($byPhone[$cleanPhone]['cs_name'] === null && $cleanName !== null) {
+                $byPhone[$cleanPhone]['cs_name'] = $cleanName;
+                $byPhone[$cleanPhone]['label'] = "{$cleanPhone} ({$cleanName})";
+            }
+        };
+
+        $sessions = $this->applyScope(
+            CsWhatsappSession::query()->with(['cs:id,name'])->whereNotNull('cs_phone')->where('cs_phone', '!=', ''),
+            $actor,
+            $teamId,
+            $csFilter
+        )->get(['cs_user_id', 'cs_phone']);
+        foreach ($sessions as $s) {
+            $registerPhone($s->cs_phone, $s->cs?->name);
+        }
+
+        $exports = $this->applyScope(
+            CsWaChatExport::withoutGlobalScopes()->with(['cs:id,name'])->whereNotNull('cs_phone')->where('cs_phone', '!=', ''),
+            $actor,
+            $teamId,
+            $csFilter
+        )->orderByDesc('id')->limit(100)->get(['cs_user_id', 'cs_phone']);
+        foreach ($exports as $exp) {
+            $registerPhone($exp->cs_phone, $exp->cs?->name);
+        }
+
+        $leads = $this->applyScope(
+            CsWaChatLead::withoutGlobalScopes()->with(['cs:id,name'])->whereNotNull('cs_phone')->where('cs_phone', '!=', ''),
+            $actor,
+            $teamId,
+            $csFilter
+        )->select(['cs_user_id', 'cs_phone'])->distinct()->limit(100)->get();
+        foreach ($leads as $lead) {
+            $registerPhone($lead->cs_phone, $lead->cs?->name);
+        }
+
+        ksort($byPhone);
+
+        return array_values($byPhone);
+    }
+
+    /**
      * Build base scoped query without SELECT columns so both paginated list & summary aggregates share identical filters.
      */
     protected function buildLeadsBaseQuery(
@@ -91,7 +166,8 @@ class CsWaWorkspaceQueryService
         string $startDate,
         string $endDate,
         string $idStatus = 'all',
-        string $search = ''
+        string $search = '',
+        string $csPhoneFilter = 'all'
     ): Builder {
         $query = $this->applyScope(
             CsWaChatLead::withoutGlobalScopes()->whereBetween('export_date', [$startDate, $endDate]),
@@ -99,6 +175,8 @@ class CsWaWorkspaceQueryService
             $teamId,
             $csFilter
         );
+
+        $this->applyCsPhoneFilter($query, $csPhoneFilter);
 
         if ($idStatus === 'with_id') {
             $query->where('has_lead_code', true);
@@ -130,9 +208,10 @@ class CsWaWorkspaceQueryService
         string $startDate,
         string $endDate,
         string $idStatus = 'all',
-        string $search = ''
+        string $search = '',
+        string $csPhoneFilter = 'all'
     ): Builder {
-        return $this->buildLeadsBaseQuery($actor, $teamId, $csFilter, $startDate, $endDate, $idStatus, $search)
+        return $this->buildLeadsBaseQuery($actor, $teamId, $csFilter, $startDate, $endDate, $idStatus, $search, $csPhoneFilter)
             ->select([
                 'id',
                 'export_id',
@@ -162,27 +241,32 @@ class CsWaWorkspaceQueryService
         ?int $teamId,
         string $csFilter,
         string $startDate,
-        string $endDate
+        string $endDate,
+        string $csPhoneFilter = 'all'
     ): array {
-        $agg = $this->buildLeadsBaseQuery($actor, $teamId, $csFilter, $startDate, $endDate)
+        $agg = $this->buildLeadsBaseQuery($actor, $teamId, $csFilter, $startDate, $endDate, 'all', '', $csPhoneFilter)
             ->selectRaw('COUNT(*) as total_leads, SUM(CASE WHEN has_lead_code = 1 THEN 1 ELSE 0 END) as with_id_count, SUM(CASE WHEN has_lead_code = 0 THEN 1 ELSE 0 END) as without_id_count, COUNT(DISTINCT lead_code) as unique_id_count')
             ->toBase()
             ->first();
 
-        // Count ignored chats (no ID, phone number, or ID outside chat 1-2) from the latest export per CS/date slot
-        $recentExportsForPeriod = $this->applyScope(
+        // Count ignored chats (no valid ID found in Customer messages) from the latest export per CS/phone/date slot
+        $recentExportsQuery = $this->applyScope(
             CsWaChatExport::withoutGlobalScopes()->whereBetween('export_date', [$startDate, $endDate]),
             $actor,
             $teamId,
             $csFilter
-        )
+        );
+        $this->applyCsPhoneFilter($recentExportsQuery, $csPhoneFilter);
+
+        $recentExportsForPeriod = $recentExportsQuery
             ->orderByDesc('id')
-            ->get(['team_id', 'cs_user_id', 'export_date', 'unmatched_count']);
+            ->get(['team_id', 'cs_user_id', 'cs_phone', 'export_date', 'unmatched_count']);
 
         $ignoredBySlot = [];
         foreach ($recentExportsForPeriod as $exp) {
             $dateStr = $exp->export_date?->toDateString() ?? (string) $exp->export_date;
-            $slotKey = "{$exp->team_id}:{$exp->cs_user_id}:{$dateStr}";
+            $phoneSlot = $exp->cs_phone ?: '-';
+            $slotKey = "{$exp->team_id}:{$exp->cs_user_id}:{$phoneSlot}:{$dateStr}";
             if (!isset($ignoredBySlot[$slotKey])) {
                 $ignoredBySlot[$slotKey] = (int) $exp->unmatched_count;
             }
@@ -206,7 +290,8 @@ class CsWaWorkspaceQueryService
         string $csFilter,
         string $startDate,
         string $endDate,
-        int $limit = 12
+        int $limit = 12,
+        string $csPhoneFilter = 'all'
     ): array {
         $query = $this->applyScope(
             CsWaChatExport::withoutGlobalScopes()
@@ -235,6 +320,8 @@ class CsWaWorkspaceQueryService
             $teamId,
             $csFilter
         );
+
+        $this->applyCsPhoneFilter($query, $csPhoneFilter);
 
         return $query->get()->map(fn (CsWaChatExport $e) => [
             'id' => $e->id,

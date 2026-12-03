@@ -22,6 +22,7 @@ defineProps<{
         status: string;
         cs_phone: string | null;
         cs_wa_name: string | null;
+        database_file?: string | null;
         qr_data_url: string | null;
         message_count_today: number;
         last_error: string | null;
@@ -120,6 +121,9 @@ const emit = defineEmits<{
                         </div>
                         <div class="text-xs font-mono text-emerald-700 font-bold mt-0.5">
                             {{ liveSession.cs_phone || '-' }}
+                        </div>
+                        <div v-if="liveSession.database_file" class="mt-1 inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-mono font-semibold text-emerald-800">
+                            DB Nomor Ini: {{ liveSession.database_file }}
                         </div>
                         <div class="text-[11px] text-slate-500 mt-1">
                             <strong>{{ liveSession.message_count_today }}</strong> pesan terekam hari ini

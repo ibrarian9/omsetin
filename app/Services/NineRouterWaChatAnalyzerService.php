@@ -10,7 +10,7 @@ use Throwable;
 
 /**
  * Coordinates 9Router AI analysis (with deterministic fallback) for WhatsApp Business text logs
- * using WaChatTextExtractor for strict sanitization, phone/price scrubbing, and chat 1-2 ID extraction.
+ * using WaChatTextExtractor for sanitization, phone/price scrubbing, and latest-ID extraction.
  */
 class NineRouterWaChatAnalyzerService
 {
@@ -233,7 +233,7 @@ class NineRouterWaChatAnalyzerService
                     ],
                     [
                         'role' => 'user',
-                        'content' => "Ekstrak daftar ID chat (4-10 digit di bagian atas tiap chat, contoh 8900 / 9900110), nomor HP ID/customer, dan nomor HP CS dari log chat teks WA berikut:\n\n" . $batchText,
+                        'content' => "Ekstrak 1 ID chat paling TERBARU (4-10 digit pada pesan Customer di hari itu, contoh 8900 / 9900110), nomor HP customer, dan nomor HP CS dari log chat teks WA berikut:\n\n" . $batchText,
                     ],
                 ],
             ]);
@@ -299,12 +299,19 @@ class NineRouterWaChatAnalyzerService
                     : null;
 
                 if ($candidateCode !== null && isset($rowBaseline['_scrubbed_top_two'])) {
-                    $scrubbedTopTwo = $this->extractor->stripPricesAndUnitsFromText((string) $rowBaseline['_scrubbed_top_two']);
+                    $scrubbedCustomerText = (string) $rowBaseline['_scrubbed_top_two'];
                     if (
-                        $scrubbedTopTwo === ''
-                        || preg_match('/(?<![A-Z0-9])' . preg_quote($candidateCode, '/') . '(?![A-Z0-9])/i', $scrubbedTopTwo) !== 1
+                        $scrubbedCustomerText === ''
+                        || preg_match('/(?<![A-Z0-9])' . preg_quote($candidateCode, '/') . '(?![A-Z0-9])/i', $scrubbedCustomerText) !== 1
                     ) {
                         $candidateCode = null;
+                    } elseif (!empty($rowBaseline['lead_code']) && strtoupper((string) $rowBaseline['lead_code']) !== $candidateCode) {
+                        $baselineCode = strtoupper((string) $rowBaseline['lead_code']);
+                        $posCandidate = mb_strripos($scrubbedCustomerText, $candidateCode);
+                        $posBaseline = mb_strripos($scrubbedCustomerText, $baselineCode);
+                        if ($posBaseline !== false && ($posCandidate === false || $posBaseline > $posCandidate)) {
+                            $candidateCode = $baselineCode;
+                        }
                     }
                 }
 
@@ -364,15 +371,15 @@ Kamu adalah AI Chat Analyzer untuk sistem Omsetin (omsetin.my.id). Tugasmu menga
 {$csHint}
 
 ATURAN EKSTRAKSI KETAT:
-1. Setiap blok chat mewakili percakapan dengan 1 nomor customer (=== CHAT #N ===). Fokus HANYA pada isi MESSAGES (pesan chat #1 dan chat #2 saja).
-2. Ambil kode ID iklan/lead berukuran 4-10 digit seperti "8900", "8901", "9900110", "#9900110", "[9900110]", "ID: 9900110" ke field "lead_code" HANYA JIKA ID tersebut muncul di CHAT PERTAMA (pesan #1) atau CHAT KEDUA (pesan #2).
-3. ABAIKAN & JANGAN MASUKKAN ke array "items" jika sebuah chat:
-   - TIDAK memiliki kode ID 4-10 digit sama sekali (kode <4 digit atau >10 digit diabaikan);
-   - Angkanya berasal dari nomor HP ("0812...", "628...", "+62 851-1131-8618", potongan nomor HP), jam ("09:15"), tahun ("2026"), harga ("659000", "Rp 1.500.000"), atau kode pos;
-   - Kode ID hanya muncul di chat KE-3 atau setelahnya (pesan #3 ke atas), atau hanya ada di nama kontak / header nomor.
-4. JANGAN pernah mengambil nomor HP sebagai "lead_code".
-5. "customer_phone" adalah nomor HP customer pemilik chat (format angka 628xxx, JANGAN sama dengan nomor HP CS).
-6. "cs_phone" adalah nomor HP WhatsApp Business CS (format angka 628xxx).
+1. Setiap blok chat mewakili percakapan 1 customer pada tanggal tersebut (=== CHAT #N ===). Fokus HANYA pada pesan yang dikirim Customer.
+2. Ambil kode ID iklan/lead berukuran 4-10 digit seperti "8900", "8901", "9900110", "#9900110", "[9900110]", "ID: 9900110" ke field "lead_code".
+3. JIKA DALAM 1 HARI TERDAPAT 2, 3, ATAU LEBIH ID dari Customer pada chat tersebut, WAJIB pilih hanya 1 ID yang PALING TERBARU (yang muncul paling akhir/bawah pada hari itu).
+4. ABAIKAN & JANGAN MASUKKAN ke array "items" jika sebuah chat:
+   - TIDAK memiliki kode ID 4-10 digit sama sekali di isi pesan Customer (kode <4 digit atau >10 digit diabaikan);
+   - Angkanya berasal dari nomor HP ("0812...", "628...", "+62 851-1131-8618", potongan nomor HP), rekening/resi, jam ("09:15"), tahun ("2026"), harga ("659000", "Rp 1.500.000"), kode pos, atau hanya ada di nama kontak / header nomor.
+5. JANGAN pernah mengambil nomor HP sebagai "lead_code".
+6. "customer_phone" adalah nomor HP customer pemilik chat (format angka 628xxx, JANGAN sama dengan nomor HP CS).
+7. "cs_phone" adalah nomor HP WhatsApp Business CS (format angka 628xxx).
 
 Kembalikan HANYA JSON dengan skema persis berikut:
 {
