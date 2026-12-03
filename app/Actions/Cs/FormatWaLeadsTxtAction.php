@@ -7,7 +7,7 @@ use App\Models\CsWaChatLead;
 class FormatWaLeadsTxtAction
 {
     /**
-     * Format extracted WA chat leads strictly as: id, no_hp_customer, no_hp_wa_cs.
+     * Format extracted WA chat leads strictly as: id,no_hp_customer,no_hp_wa_cs.
      *
      * @param iterable<int, array<string, mixed>|CsWaChatLead> $rows
      */
@@ -40,11 +40,17 @@ class FormatWaLeadsTxtAction
 
     public function formatSingleLine(?string $leadCode, ?string $customerPhone, ?string $csPhone): string
     {
-        $id = ($leadCode !== null && trim($leadCode) !== '') ? trim($leadCode) : '-';
-        $cust = ($customerPhone !== null && trim($customerPhone) !== '') ? trim($customerPhone) : '-';
-        $cs = ($csPhone !== null && trim($csPhone) !== '') ? trim($csPhone) : '-';
+        $clean = static fn (?string $v): string => preg_replace('/\s+/', '', trim((string) $v)) ?? '';
 
-        return "{$id}, {$cust}, {$cs}";
+        $id = $clean($leadCode);
+        $cust = $clean($customerPhone);
+        $cs = $clean($csPhone);
+
+        return ($id !== '' ? $id : '-')
+            . ','
+            . ($cust !== '' ? $cust : '-')
+            . ','
+            . ($cs !== '' ? $cs : '-');
     }
 }
 

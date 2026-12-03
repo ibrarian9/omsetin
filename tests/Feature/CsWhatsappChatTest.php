@@ -180,7 +180,7 @@ TXT;
         $export = CsWaChatExport::withoutGlobalScopes()->findOrFail($exportId);
         Storage::disk('local')->assertExists($export->txt_storage_path);
         $storedTxt = Storage::disk('local')->get($export->txt_storage_path);
-        $expectedTxt = "8900, 6281311110001, 6281299990001\n8901, 6285722220002, 6281299990001";
+        $expectedTxt = "8900,6281311110001,6281299990001\n8901,6285722220002,6281299990001";
         $this->assertSame($expectedTxt, $storedTxt);
         $this->assertStringNotContainsString('<Media omitted>', $storedTxt);
         $this->assertStringNotContainsString('Halo kak, saya mau pesan paket DVN 1 box', $storedTxt);
@@ -486,7 +486,7 @@ TXT;
         $this->assertStringContainsString('.txt', (string) $txtExportRes->headers->get('content-disposition'));
         $txtFileContents = trim((string) file_get_contents($txtExportRes->getFile()->getPathname()));
         $this->assertSame(
-            "8900, 6281310000001, 6281288887777\n8901, 6281310000002, 6281288887777",
+            "8900,6281310000001,6281288887777\n8901,6281310000002,6281288887777",
             $txtFileContents
         );
     }
@@ -712,7 +712,7 @@ TXT;
             ->get("/cs-activity/wa/exports/{$exportId}/download-txt")
             ->assertOk();
         $this->assertSame(
-            "8900, 6281311110001, 6281299990001\n8901, 6285722220002, 6281299990001",
+            "8900,6281311110001,6281299990001\n8901,6285722220002,6281299990001",
             $readDownload($downloadRes)
         );
 
@@ -936,7 +936,7 @@ TXT;
 
         $this->assertSame('matched-ids', $previewRes->headers->get('X-Omsetin-Export-Mode'));
         $this->assertSame(
-            "8900, 6281311110001, 6281299990001\n8901, 6285722220002, 6281299990001",
+            "8900,6281311110001,6281299990001\n8901,6285722220002,6281299990001",
             $previewRes->getContent()
         );
 

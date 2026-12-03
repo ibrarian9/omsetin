@@ -1102,7 +1102,7 @@ const sessionStatusMeta = computed(() => {
                             Langkah 2: Ambil Chat &amp; Kumpulkan ID (Chat 1&ndash;2)
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
-                            Menyaring ID valid ke format <code class="font-mono">id, no_hp_customer, no_hp_cs</code>.
+                            Menyaring ID valid ke format <code class="font-mono">id,no_hp_customer,no_hp_cs</code>.
                         </p>
                     </div>
                 </div>
@@ -1348,7 +1348,7 @@ const sessionStatusMeta = computed(() => {
                                 Hasil Koleksi ID Chat Valid ({{ waLeads?.total || 0 }} Baris)
                             </h3>
                             <p class="text-xs text-slate-500 mt-0.5">
-                                Hanya chat dengan ID di pesan ke-1 atau ke-2 yang tersimpan dalam format id, no_hp_customer, no_hp_cs.
+                                Hanya chat dengan ID di pesan ke-1 atau ke-2 yang tersimpan dalam format id,no_hp_customer,no_hp_cs.
                             </p>
                         </div>
 
