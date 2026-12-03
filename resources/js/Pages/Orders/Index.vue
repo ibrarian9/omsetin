@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, Link, Deferred, router, useForm, usePage } from '@inertiajs/vue3';
+import { Head, Link, Deferred, router, usePage } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
 import {
     Plus, ShoppingBag, TrendingUp, DollarSign,
     Truck, Wallet, Banknote, BarChart3, PieChart, ChevronDown, ChevronRight, Calendar,
-    CheckCircle2, List, X, Lock, AlertTriangle,
-    Eye, MapPin, Phone, Package, Trash2, RefreshCw, ExternalLink
+    CheckCircle2, List, Lock, Trash2, RefreshCw
 } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox } from '@/utils/number';
-import { INDONESIA_PROVINCES, formatWhatsAppUrl } from '@/utils/regions';
 import {
     formatFullCurrency,
     chartLegendOptions,
@@ -25,10 +23,10 @@ import OrdersDataTable from '@/Components/OrdersDataTable.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
-import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
-import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
-import { shippingStatusMeta } from '@/utils/badges';
-import { useEscapeKey } from '@/composables/useEscapeKey';
+import ConfirmModal from '@/Components/ConfirmModal.vue';
+import OrderEditModal from '@/Components/Orders/OrderEditModal.vue';
+import OrderDetailModal from '@/Components/Orders/OrderDetailModal.vue';
+import OrderTransferModal from '@/Components/Orders/OrderTransferModal.vue';
 import { useServerTableSort } from '@/composables/useServerTableSort';
 import { useDebouncedCallback } from '@/composables/useDebounce';
 
@@ -120,27 +118,6 @@ const isAutoSelfFilteredRole = computed(() =>
 // Edit & Delete Order modals (Finance Tim, Ketua Tim, Akuntansi, Owner)
 const showEditModal = ref(false);
 const editingOrder = ref<any>(null);
-const editForm = useForm({
-    order_date: '',
-    customer_name: '',
-    customer_phone: '',
-    customer_address: '',
-    customer_province: '',
-    customer_city: '',
-    customer_subdistrict: '',
-    cs_user_id: '' as string | number,
-    advertiser_user_id: '' as string | number,
-    closing_type: 'O',
-    lead_source_code: '',
-    product_bundle_id: '' as string | number,
-    courier_id: '' as string | number,
-    tracking_number: '',
-    payment_method_id: '' as string | number,
-    shipping_cost: 0,
-    promo_other_cost: 0,
-    shipping_status: 'dalam_proses',
-    shipping_notes: '',
-});
 
 const showDeleteModal = ref(false);
 const deletingOrder = ref<any>(null);
@@ -149,38 +126,7 @@ const deletingBusy = ref(false);
 function openEditModal(order: any) {
     if (!canManageOrders.value) return;
     editingOrder.value = order;
-    editForm.clearErrors();
-    editForm.order_date = typeof order.order_date === 'string' ? order.order_date.split('T')[0] : '';
-    editForm.customer_name = order.customer?.name || '';
-    editForm.customer_phone = order.customer?.phone_normalized || '';
-    editForm.customer_address = order.customer?.address_detail || '';
-    editForm.customer_province = order.customer?.province || '';
-    editForm.customer_city = order.customer?.city || '';
-    editForm.customer_subdistrict = order.customer?.subdistrict || '';
-    editForm.cs_user_id = order.cs_user_id || '';
-    editForm.advertiser_user_id = order.advertiser_user_id || '';
-    editForm.closing_type = order.closing_type || 'O';
-    editForm.lead_source_code = order.lead_source_code || '';
-    editForm.product_bundle_id = order.product_bundle_id || order.items?.[0]?.product_bundle_id || props.bundles?.[0]?.id || '';
-    editForm.courier_id = order.courier_id || props.couriers?.[0]?.id || '';
-    editForm.tracking_number = order.tracking_number || '';
-    editForm.payment_method_id = order.payment_method_id || props.paymentMethods?.[0]?.id || '';
-    editForm.shipping_cost = Number(order.shipping_cost || 0);
-    editForm.promo_other_cost = Number(order.promo_other_cost || 0);
-    editForm.shipping_status = order.shipping_status || 'dalam_proses';
-    editForm.shipping_notes = order.shipping_notes || '';
     showEditModal.value = true;
-}
-
-function submitEditOrder() {
-    if (!editingOrder.value) return;
-    editForm.patch(route('orders.update', editingOrder.value.id), {
-        preserveScroll: true,
-        onSuccess: () => {
-            showEditModal.value = false;
-            editingOrder.value = null;
-        },
-    });
 }
 
 function openDeleteModal(order: any) {
@@ -213,9 +159,9 @@ function openDetailModal(order: any) {
     showDetailModal.value = true;
 }
 
-function editOrderFromDetail() {
-    if (!detailOrder.value || !canManageOrders.value) return;
-    const target = detailOrder.value;
+function editOrderFromDetail(order?: any) {
+    const target = order || detailOrder.value;
+    if (!target || !canManageOrders.value) return;
     showDetailModal.value = false;
     openEditModal(target);
 }
@@ -266,39 +212,15 @@ const selectedTransferableJdOrders = computed<any[]>(() =>
 );
 
 const showTransferModal = ref(false);
-const transferTargetLabel = ref('');
-const transferTargetAmount = ref(0);
-const transferForm = useForm({
-    order_ids: [] as number[],
-    transfer_reference: '',
-    notes: '',
-});
+const transferTargetOrders = ref<any[]>([]);
+const transferBusy = ref(false);
 
 function openTransferModalForOrders(targetOrders: any[]) {
     const eligible = targetOrders.filter(canMarkOrderPayoutRow);
     if (eligible.length === 0) return;
 
-    transferForm.clearErrors();
-    transferForm.order_ids = eligible.map((o) => Number(o.id));
-    transferForm.transfer_reference = '';
-    transferForm.notes = '';
-
-    const advNames = Array.from(new Set(eligible.map((o) => o.advertiser?.name || 'JD')));
-    transferTargetLabel.value = `${eligible.length} paket (${advNames.join(', ')})`;
-    transferTargetAmount.value = eligible.reduce((sum, o) => sum + Number(o.gross_profit || 0), 0);
+    transferTargetOrders.value = eligible;
     showTransferModal.value = true;
-}
-
-function submitMarkTransferred() {
-    if (transferForm.order_ids.length === 0 || transferForm.processing) return;
-    transferForm.post(route('orders.mark-transferred'), {
-        preserveScroll: true,
-        onSuccess: () => {
-            showTransferModal.value = false;
-            selectedOrderIds.value = [];
-            transferForm.reset();
-        },
-    });
 }
 
 function clearSelection() {
@@ -340,20 +262,6 @@ function confirmBulkDelete() {
         },
     });
 }
-
-useEscapeKey(() => {
-    if (showTransferModal.value && !transferForm.processing) {
-        showTransferModal.value = false;
-    } else if (showBulkDeleteModal.value && !bulkBusy.value) {
-        showBulkDeleteModal.value = false;
-    } else if (showDeleteModal.value && !deletingBusy.value) {
-        showDeleteModal.value = false;
-    } else if (showEditModal.value && !editForm.processing) {
-        showEditModal.value = false;
-    } else if (showDetailModal.value) {
-        showDetailModal.value = false;
-    }
-});
 
 const currentTab = ref<'daily' | 'all'>(props.activeTab === 'daily' ? 'daily' : 'all');
 const search = ref(props.filters.search || '');
@@ -985,7 +893,7 @@ function handlePerPageChange(nextPerPage: number) {
                         v-if="selectedTransferableJdOrders.length > 0"
                         type="button"
                         @click="openTransferModalForOrders(selectedTransferableJdOrders)"
-                        :disabled="bulkBusy || transferForm.processing"
+                        :disabled="bulkBusy || transferBusy"
                         class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
                     >
                         <Banknote class="w-3.5 h-3.5 shrink-0" />
@@ -1206,506 +1114,51 @@ function handlePerPageChange(nextPerPage: number) {
             </div>
         </div>
 
-        <!-- Edit Order Modal (Finance Tim, Ketua Tim / Dealer, Akuntansi, Owner) -->
-        <div
-            v-if="showEditModal && editingOrder"
-            @click.self="!editForm.processing && (showEditModal = false)"
-            role="dialog"
-            aria-modal="true"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-        >
-            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
-                <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-                    <div>
-                        <h3 class="text-sm font-extrabold text-slate-900">
-                            Ubah Detail Order • {{ editingOrder.customer?.name }} (<span class="capitalize">{{ formatDayName(editingOrder.order_date) }}</span>, {{ formatDate(editingOrder.order_date) }})
-                        </h3>
-                        <p class="text-[11px] text-slate-500">Omset, tagihan HPP, biaya COD &amp; gross profit akan dihitung ulang otomatis.</p>
-                    </div>
-                    <button type="button" @click="showEditModal = false" class="p-1 text-slate-400 hover:text-slate-700 rounded-lg">
-                        <X class="w-4 h-4" />
-                    </button>
-                </div>
+        <OrderEditModal
+            :show="showEditModal"
+            :order="editingOrder"
+            :cs-list="csList"
+            :advertiser-list="advertiserList"
+            :bundles="bundles"
+            :couriers="couriers"
+            :payment-methods="paymentMethods"
+            @close="showEditModal = false"
+        />
 
-                <form @submit.prevent="submitEditOrder" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Tanggal Order *</label>
-                            <input type="date" v-model="editForm.order_date" class="w-full text-xs rounded-xl border-slate-300 py-2" required />
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Status Pengiriman *</label>
-                            <select v-model="editForm.shipping_status" class="w-full text-xs rounded-xl border-slate-300 py-2">
-                                <option value="dalam_proses">Dalam Proses</option>
-                                <option value="terkirim">Terkirim</option>
-                                <option value="proses_cair">Proses Cair</option>
-                                <option value="return">Return</option>
-                                <option value="bermasalah">Bermasalah</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Nama Customer *</label>
-                            <input type="text" v-model="editForm.customer_name" class="w-full text-xs rounded-xl border-slate-300 py-2" required />
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">No. HP / WhatsApp *</label>
-                            <input type="text" v-model="editForm.customer_phone" class="w-full text-xs rounded-xl border-slate-300 py-2 font-mono" required />
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Advertiser / Pengiklan</label>
-                            <select v-model="editForm.advertiser_user_id" class="w-full text-xs rounded-xl border-slate-300 py-2">
-                                <option value="">Umum / Tanpa Advertiser</option>
-                                <option v-for="adv in (advertiserList || [])" :key="adv.id" :value="adv.id">{{ adv.name }}</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">CS Closing *</label>
-                            <select v-model="editForm.cs_user_id" class="w-full text-xs rounded-xl border-slate-300 py-2" required>
-                                <option v-for="cs in csList" :key="cs.id" :value="cs.id">{{ cs.name }} ({{ cs.cs_code }})</option>
-                            </select>
-                        </div>
-                        <div class="sm:col-span-2">
-                            <label class="block font-bold text-slate-700 mb-1">Paket Produk *</label>
-                            <select v-model="editForm.product_bundle_id" class="w-full text-xs rounded-xl border-slate-300 py-2" required>
-                                <option v-for="b in (bundles || [])" :key="b.id" :value="b.id">
-                                    {{ b.name }} — {{ formatCurrency(b.selling_price) }} ({{ b.total_box }} Box)
-                                </option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Ekspedisi *</label>
-                            <select v-model="editForm.courier_id" class="w-full text-xs rounded-xl border-slate-300 py-2" required>
-                                <option v-for="c in couriers" :key="c.id" :value="c.id">{{ c.name }} ({{ c.code }})</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Pembayaran *</label>
-                            <select v-model="editForm.payment_method_id" class="w-full text-xs rounded-xl border-slate-300 py-2" required>
-                                <option v-for="pm in paymentMethods" :key="pm.id" :value="pm.id">{{ pm.name }}</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Ongkir (Rp) *</label>
-                            <input type="number" min="0" v-model.number="editForm.shipping_cost" class="w-full text-xs rounded-xl border-slate-300 py-2 font-mono" required />
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Promo / Biaya Lain (Rp)</label>
-                            <input type="number" min="0" v-model.number="editForm.promo_other_cost" class="w-full text-xs rounded-xl border-slate-300 py-2 font-mono" />
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">No. Resi / AWB</label>
-                            <input type="text" v-model="editForm.tracking_number" class="w-full text-xs rounded-xl border-slate-300 py-2 font-mono" />
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Tipe Closing *</label>
-                            <select v-model="editForm.closing_type" class="w-full text-xs rounded-xl border-slate-300 py-2">
-                                <option value="O">O — Order Baru</option>
-                                <option value="F">F — Follow Up</option>
-                                <option value="R">R — Repeat Order</option>
-                                <option value="F_DB">F-DB — FU Database</option>
-                                <option value="R_DB">R-DB — Repeat Database</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Provinsi</label>
-                            <input type="text" list="edit-order-province-options" v-model="editForm.customer_province" placeholder="Cth: Jawa Barat" class="w-full text-xs rounded-xl border-slate-300 py-2" />
-                            <datalist id="edit-order-province-options">
-                                <option v-for="prov in INDONESIA_PROVINCES" :key="prov" :value="prov" />
-                            </datalist>
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">Kota / Kabupaten</label>
-                            <input type="text" v-model="editForm.customer_city" placeholder="Cth: Bandung" class="w-full text-xs rounded-xl border-slate-300 py-2" />
-                        </div>
-                        <div class="sm:col-span-2">
-                            <label class="block font-bold text-slate-700 mb-1">Kecamatan</label>
-                            <input type="text" v-model="editForm.customer_subdistrict" placeholder="Cth: Coblong" class="w-full text-xs rounded-xl border-slate-300 py-2" />
-                        </div>
-                        <div class="sm:col-span-2">
-                            <label class="block font-bold text-slate-700 mb-1">Alamat Lengkap</label>
-                            <textarea v-model="editForm.customer_address" rows="2" class="w-full text-xs rounded-xl border-slate-300 py-2"></textarea>
-                        </div>
-                    </div>
+        <ConfirmModal
+            :show="showDeleteModal && !!deletingOrder"
+            :title="deletingOrder ? `Hapus Order ${deletingOrder.customer?.name} (${formatDayName(deletingOrder.order_date)}, ${formatDate(deletingOrder.order_date)})?` : 'Hapus Order?'"
+            :message="deletingOrder ? `Data order atas nama ${deletingOrder.customer?.name} senilai ${formatCurrency(deletingOrder.gross_revenue)} akan dihapus dari laporan harian & tercatat di Log Aktivitas.` : ''"
+            confirm-label="Ya, Hapus Order"
+            :busy="deletingBusy"
+            @confirm="confirmDeleteOrder"
+            @cancel="showDeleteModal = false"
+        />
 
-                    <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                        <button type="button" @click="showEditModal = false" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold">
-                            Batal
-                        </button>
-                        <button
-                            type="submit"
-                            :disabled="editForm.processing"
-                            class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
-                        >
-                            {{ editForm.processing ? 'Menyimpan...' : 'Simpan Perubahan' }}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+        <ConfirmModal
+            :show="showBulkDeleteModal && canManageOrders"
+            :title="`Hapus ${selectedOrderIds.length} Order Terpilih?`"
+            :message="`Seluruh ${selectedOrderIds.length} order yang Anda pilih akan dihapus dari daftar & rekap harian, pengajuan JD yang masih terbuka akan disesuaikan otomatis, dan aksi tercatat di Log Aktivitas.`"
+            :confirm-label="`Ya, Hapus ${selectedOrderIds.length} Order`"
+            :busy="bulkBusy"
+            @confirm="confirmBulkDelete"
+            @cancel="showBulkDeleteModal = false"
+        />
 
-        <!-- Delete Order Confirmation Modal -->
-        <div
-            v-if="showDeleteModal && deletingOrder"
-            @click.self="!deletingBusy && (showDeleteModal = false)"
-            role="dialog"
-            aria-modal="true"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-        >
-            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
-                <div class="flex items-start gap-3">
-                    <div class="p-2.5 rounded-xl bg-rose-100 text-rose-600 shrink-0">
-                        <AlertTriangle class="w-5 h-5" />
-                    </div>
-                    <div>
-                        <h3 class="text-sm font-extrabold text-slate-900">
-                            Hapus Order {{ deletingOrder.customer?.name }} (<span class="capitalize">{{ formatDayName(deletingOrder.order_date) }}</span>, {{ formatDate(deletingOrder.order_date) }})?
-                        </h3>
-                        <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-                            Data order atas nama <strong>{{ deletingOrder.customer?.name }}</strong> senilai <strong>{{ formatCurrency(deletingOrder.gross_revenue) }}</strong> akan dihapus dari laporan harian &amp; tercatat di Log Aktivitas.
-                        </p>
-                    </div>
-                </div>
-                <div class="flex justify-end gap-2 pt-2">
-                    <button type="button" @click="showDeleteModal = false" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600">
-                        Batal
-                    </button>
-                    <button
-                        type="button"
-                        @click="confirmDeleteOrder"
-                        :disabled="deletingBusy"
-                        class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
-                    >
-                        {{ deletingBusy ? 'Menghapus...' : 'Ya, Hapus Order' }}
-                    </button>
-                </div>
-            </div>
-        </div>
+        <OrderDetailModal
+            :show="showDetailModal"
+            :order="detailOrder"
+            :can-manage-orders="canManageOrders"
+            @close="showDetailModal = false"
+            @edit="editOrderFromDetail"
+        />
 
-        <!-- Bulk Delete Confirmation Modal -->
-        <div
-            v-if="showBulkDeleteModal && canManageOrders"
-            @click.self="!bulkBusy && (showBulkDeleteModal = false)"
-            role="dialog"
-            aria-modal="true"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-        >
-            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
-                <div class="flex items-start gap-3">
-                    <div class="p-2.5 rounded-xl bg-rose-100 text-rose-600 shrink-0">
-                        <AlertTriangle class="w-5 h-5" />
-                    </div>
-                    <div>
-                        <h3 class="text-sm font-extrabold text-slate-900">Hapus {{ selectedOrderIds.length }} Order Terpilih?</h3>
-                        <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-                            Seluruh <strong>{{ selectedOrderIds.length }} order</strong> yang Anda pilih akan dihapus dari daftar &amp; rekap harian, pengajuan JD yang masih terbuka akan disesuaikan otomatis, dan aksi tercatat di Log Aktivitas.
-                        </p>
-                    </div>
-                </div>
-                <div class="flex justify-end gap-2 pt-2">
-                    <button type="button" @click="showBulkDeleteModal = false" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600">
-                        Batal
-                    </button>
-                    <button
-                        type="button"
-                        @click="confirmBulkDelete"
-                        :disabled="bulkBusy"
-                        class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
-                    >
-                        {{ bulkBusy ? 'Menghapus...' : `Ya, Hapus ${selectedOrderIds.length} Order` }}
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Detail Order Modal (Full Shipping Address, Items & Financials) -->
-        <div
-            v-if="showDetailModal && detailOrder"
-            @click.self="showDetailModal = false"
-            role="dialog"
-            aria-modal="true"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
-        >
-            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden my-6">
-                <div class="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-3">
-                    <div class="flex items-center gap-2.5">
-                        <div class="p-2 rounded-xl bg-indigo-100 text-indigo-700 shrink-0">
-                            <Eye class="w-4 h-4" />
-                        </div>
-                        <div>
-                            <h3 class="text-sm font-extrabold text-slate-900">Detail Order • {{ detailOrder.customer?.name }}</h3>
-                            <p class="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-1.5">
-                                <span>{{ formatDate(detailOrder.order_date) }} (<span class="capitalize">{{ formatDayName(detailOrder.order_date) }}</span>)</span>
-                                <span
-                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ring-1 ring-inset"
-                                    :class="shippingStatusMeta(detailOrder.shipping_status).badgeClass"
-                                >
-                                    <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(detailOrder.shipping_status).dotClass"></span>
-                                    <span>{{ shippingStatusMeta(detailOrder.shipping_status).label }}</span>
-                                </span>
-                                <PaymentMethodBadge
-                                    :code="detailOrder.payment_method?.code"
-                                    :name="detailOrder.payment_method?.name"
-                                    size="xs"
-                                />
-                            </p>
-                        </div>
-                    </div>
-                    <div class="flex items-center gap-2">
-                        <Link
-                            :href="route('orders.show', detailOrder.id)"
-                            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 transition"
-                        >
-                            <span>Halaman Penuh</span>
-                            <ExternalLink class="w-3 h-3" />
-                        </Link>
-                        <button type="button" @click="showDetailModal = false" class="p-1 text-slate-400 hover:text-slate-700 cursor-pointer">
-                            <X class="w-4 h-4" />
-                        </button>
-                    </div>
-                </div>
-
-                <div class="p-5 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
-                    <!-- Pelanggan & Alamat Lengkap -->
-                    <div class="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-2.5">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div class="flex items-center gap-1.5 font-extrabold text-sky-900">
-                                <MapPin class="w-4 h-4 text-sky-600 shrink-0" />
-                                <span>Data Pelanggan &amp; Alamat Lengkap Pengiriman</span>
-                            </div>
-                            <a
-                                v-if="formatWhatsAppUrl(detailOrder.customer?.phone_normalized)"
-                                :href="formatWhatsAppUrl(detailOrder.customer?.phone_normalized) || '#'"
-                                target="_blank"
-                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition"
-                            >
-                                <Phone class="w-3 h-3" />
-                                <span>Chat WA ({{ detailOrder.customer?.phone_normalized }})</span>
-                            </a>
-                        </div>
-
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                            <div>
-                                <div class="text-[11px] text-slate-500">Nama Pelanggan</div>
-                                <div class="font-bold text-slate-900">{{ detailOrder.customer?.name || '-' }}</div>
-                            </div>
-                            <div>
-                                <div class="text-[11px] text-slate-500">No. HP / WhatsApp</div>
-                                <div class="font-mono font-semibold text-slate-800">{{ detailOrder.customer?.phone_normalized || '-' }}</div>
-                            </div>
-                        </div>
-
-                        <div class="pt-1 border-t border-sky-200/70">
-                            <div class="text-[11px] text-slate-500">Alamat Lengkap</div>
-                            <div class="font-medium text-slate-900 mt-0.5 leading-relaxed">
-                                {{ detailOrder.customer?.address_detail || 'Belum ada detail jalan/rumah.' }}
-                            </div>
-                        </div>
-
-                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-                            <div>
-                                <div class="text-[10px] uppercase text-slate-500">Kecamatan</div>
-                                <div class="font-semibold text-slate-800">{{ detailOrder.customer?.subdistrict || '-' }}</div>
-                            </div>
-                            <div>
-                                <div class="text-[10px] uppercase text-slate-500">Kota / Kab</div>
-                                <div class="font-semibold text-slate-800">{{ detailOrder.customer?.city || '-' }}</div>
-                            </div>
-                            <div>
-                                <div class="text-[10px] uppercase text-slate-500">Provinsi</div>
-                                <div class="font-semibold text-slate-800">{{ detailOrder.customer?.province || '-' }}</div>
-                            </div>
-                            <div>
-                                <div class="text-[10px] uppercase text-slate-500">Kode Pos</div>
-                                <div class="font-mono font-semibold text-slate-800">{{ detailOrder.customer?.postal_code || '-' }}</div>
-                            </div>
-                        </div>
-
-                        <div v-if="detailOrder.shipping_notes" class="pt-1.5 border-t border-sky-200/70">
-                            <div class="text-[11px] text-slate-500">Catatan Pengiriman</div>
-                            <div class="text-slate-700 italic">{{ detailOrder.shipping_notes }}</div>
-                        </div>
-                    </div>
-
-                    <!-- Paket, Tim & Ekspedisi -->
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div class="rounded-xl border border-slate-200 p-3.5 space-y-2">
-                            <div class="flex items-center gap-1.5 font-bold text-slate-900">
-                                <Package class="w-4 h-4 text-indigo-600 shrink-0" />
-                                <span>Produk &amp; Ekspedisi</span>
-                            </div>
-                            <div v-if="detailOrder.items && detailOrder.items.length > 0" class="space-y-1.5">
-                                <div v-for="item in detailOrder.items" :key="item.id" class="flex items-center justify-between gap-2 text-slate-700">
-                                    <span class="flex items-center gap-1.5 min-w-0">
-                                        <ProductBrandBadges :label="item.bundle?.name || item.item_label || 'Paket Order'" display="full" size="xs" />
-                                        <span class="text-[11px] font-bold text-slate-500 shrink-0">({{ formatBox(item.quantity_box) }} Box)</span>
-                                    </span>
-                                    <span class="font-mono font-semibold shrink-0">{{ formatCurrency(item.subtotal_revenue) }}</span>
-                                </div>
-                            </div>
-                            <div v-else class="text-slate-600">Total Qty: <strong>{{ formatBox(detailOrder.total_box) }} Box</strong></div>
-
-                            <div class="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
-                                <div class="flex items-center justify-between gap-2">
-                                    <span class="text-slate-500">Ekspedisi &amp; Bayar:</span>
-                                    <span class="inline-flex items-center gap-1.5">
-                                        <span class="inline-flex items-center uppercase font-bold text-[10px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
-                                            {{ detailOrder.courier?.code || '-' }}
-                                        </span>
-                                        <PaymentMethodBadge
-                                            :code="detailOrder.payment_method?.code"
-                                            :name="detailOrder.payment_method?.name"
-                                            size="xs"
-                                        />
-                                    </span>
-                                </div>
-                                <div class="flex justify-between">
-                                    <span class="text-slate-500">Nomor Resi:</span>
-                                    <a
-                                        v-if="detailOrder.tracking_number"
-                                        :href="detailOrder.tracking_url"
-                                        target="_blank"
-                                        class="font-mono font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1"
-                                    >
-                                        <span>{{ detailOrder.tracking_number }}</span>
-                                        <ExternalLink class="w-3 h-3" />
-                                    </a>
-                                    <span v-else class="text-slate-400 italic">Belum ada resi</span>
-                                </div>
-                                <div class="flex justify-between">
-                                    <span class="text-slate-500">CS &amp; Pengiklan:</span>
-                                    <span class="font-semibold text-slate-800">
-                                        {{ detailOrder.cs?.name || '-' }}
-                                        <template v-if="detailOrder.advertiser">
-                                            / {{ detailOrder.advertiser_is_jd ? 'JD' : 'Adv' }}: {{ detailOrder.advertiser.name }}
-                                        </template>
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="rounded-xl border border-slate-200 p-3.5 space-y-1.5">
-                            <div class="font-bold text-slate-900 mb-1">Rincian Keuangan</div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-500">Omset Bruto:</span>
-                                <span class="font-mono font-bold text-slate-900">{{ formatCurrency(detailOrder.gross_revenue) }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-500">Tagihan Dealer (COGS):</span>
-                                <span class="font-mono text-slate-700">{{ formatCurrency(detailOrder.cogs_total) }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-500">Ongkos Kirim:</span>
-                                <span class="font-mono text-slate-700">{{ formatCurrency(detailOrder.shipping_cost) }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-500">Fee Pembayaran (COD 3,33%):</span>
-                                <span class="font-mono text-amber-700">{{ formatCurrency(detailOrder.payment_fee_amount) }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-500">Biaya Promo / Lain:</span>
-                                <span class="font-mono text-slate-700">{{ formatCurrency(detailOrder.promo_other_cost) }}</span>
-                            </div>
-                            <div class="pt-2 border-t border-slate-100 flex justify-between font-extrabold text-sm">
-                                <span class="text-slate-900">Gross Profit:</span>
-                                <span class="font-mono" :class="detailOrder.gross_profit >= 0 ? 'text-emerald-600' : 'text-rose-600'">
-                                    {{ formatCurrency(detailOrder.gross_profit) }}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Checklist CRM -->
-                    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-wrap items-center justify-between gap-2">
-                        <div class="flex flex-wrap items-center gap-1.5">
-                            <span class="font-bold text-slate-700 mr-1">Checklist CRM:</span>
-                            <span class="px-2 py-0.5 rounded font-bold" :class="detailOrder.checklist?.crm_order_at ? 'bg-blue-600 text-white' : 'bg-white text-slate-400 border border-slate-200'">O</span>
-                            <span class="px-2 py-0.5 rounded font-bold" :class="detailOrder.checklist?.crm_repeat_at ? 'bg-emerald-600 text-white' : 'bg-white text-slate-400 border border-slate-200'">R</span>
-                            <span class="px-2 py-0.5 rounded font-bold" :class="detailOrder.checklist?.crm_fu_at ? 'bg-amber-500 text-white' : 'bg-white text-slate-400 border border-slate-200'">F</span>
-                            <span class="px-2 py-0.5 rounded font-bold" :class="detailOrder.checklist?.crm_fu_db_at ? 'bg-purple-600 text-white' : 'bg-white text-slate-400 border border-slate-200'">F-DB</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="px-5 py-3.5 border-t border-slate-100 bg-slate-50 flex justify-end gap-2">
-                    <button
-                        v-if="canManageOrders"
-                        type="button"
-                        @click="editOrderFromDetail"
-                        class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
-                    >
-                        Ubah Order
-                    </button>
-                    <button
-                        type="button"
-                        @click="showDetailModal = false"
-                        class="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                    >
-                        Tutup
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Modal: Catat Pencairan Dana JD (Tandai Cair / Sudah TF) -->
-        <div
-            v-if="showTransferModal"
-            @click.self="!transferForm.processing && (showTransferModal = false)"
-            role="dialog"
-            aria-modal="true"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-        >
-            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
-                <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-emerald-50">
-                    <h3 class="text-sm font-bold text-emerald-900">Catat Pencairan Dana JD (Tandai Cair)</h3>
-                    <button type="button" @click="showTransferModal = false" class="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer">
-                        <X class="w-4 h-4" />
-                    </button>
-                </div>
-
-                <form @submit.prevent="submitMarkTransferred" class="p-5 space-y-4 text-xs">
-                    <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-900 space-y-1">
-                        <div>Target: <strong>{{ transferTargetLabel }}</strong></div>
-                        <div>Nominal Profit: <strong class="font-mono text-sm">{{ formatCurrency(transferTargetAmount) }}</strong></div>
-                    </div>
-
-                    <div v-if="transferForm.errors.order_ids" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
-                        {{ transferForm.errors.order_ids }}
-                    </div>
-
-                    <div>
-                        <label class="block font-bold text-slate-700 mb-1">Nomor Referensi / Bukti Transfer (Opsional)</label>
-                        <input
-                            type="text"
-                            v-model="transferForm.transfer_reference"
-                            placeholder="cth: TRF-BCA-2611-001"
-                            class="w-full text-xs rounded-xl border-slate-300 py-2 px-3 font-mono"
-                        />
-                    </div>
-
-                    <div>
-                        <label class="block font-bold text-slate-700 mb-1">Catatan (Opsional)</label>
-                        <input
-                            type="text"
-                            v-model="transferForm.notes"
-                            placeholder="cth: Konfirmasi pencairan via WhatsApp"
-                            class="w-full text-xs rounded-xl border-slate-300 py-2 px-3"
-                        />
-                    </div>
-
-                    <div class="flex justify-end gap-2 pt-2">
-                        <button type="button" @click="showTransferModal = false" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold cursor-pointer">
-                            Batal
-                        </button>
-                        <button
-                            type="submit"
-                            :disabled="transferForm.processing"
-                            class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs cursor-pointer disabled:opacity-50"
-                        >
-                            {{ transferForm.processing ? 'Menyimpan...' : 'Simpan Tandai Cair' }}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+        <OrderTransferModal
+            :show="showTransferModal"
+            :target-orders="transferTargetOrders"
+            @close="showTransferModal = false"
+            @success="selectedOrderIds = []"
+            @processing-change="transferBusy = $event"
+        />
     </AuthenticatedLayout>
 </template>

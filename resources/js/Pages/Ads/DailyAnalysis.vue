@@ -1,25 +1,25 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, Deferred, useForm, router, usePage } from '@inertiajs/vue3';
-import { ref, computed, watch } from 'vue';
-import axios from 'axios';
-import { 
-    Plus, Layers, Calendar, CheckCircle2, Clock, Trash2, X, Loader2, 
-    Wallet, DollarSign, TrendingUp, MessageSquare, AlertCircle, BarChart3, Users,
-    Eye, Package, ShoppingBag, Percent, ChevronDown, ChevronRight, Lock,
-    Sparkles, Zap, ClipboardPaste, AlertTriangle
+import { Head, Deferred, router, usePage } from '@inertiajs/vue3';
+import { ref, computed } from 'vue';
+import {
+    Plus, Layers, CheckCircle2, Clock, Trash2,
+    Wallet, DollarSign, TrendingUp, MessageSquare, BarChart3, Users,
+    Eye, ShoppingBag, Percent, ChevronDown, ChevronRight, Lock,
+    Sparkles,
 } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
-import { formatBox } from '@/utils/number';
+import { formatBox, formatCurrency } from '@/utils/number';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
-import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
-import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
-import { adPlatformMeta, shippingStatusMeta } from '@/utils/badges';
-import { useEscapeKey } from '@/composables/useEscapeKey';
+import DailyAnalysisDetailModal from '@/Components/Ads/DailyAnalysisDetailModal.vue';
+import DailyAnalysisMetricModal from '@/Components/Ads/DailyAnalysisMetricModal.vue';
+import DailyAnalysisBatchModal from '@/Components/Ads/DailyAnalysisBatchModal.vue';
+import DailyAnalysisAiModal from '@/Components/Ads/DailyAnalysisAiModal.vue';
+import { adPlatformMeta } from '@/utils/badges';
 import { useClientPagination } from '@/composables/useClientPagination';
 import {
     formatFullCurrency,
@@ -107,132 +107,23 @@ const selectableAdvertisers = computed(() => {
 });
 
 const showModal = ref(false);
+const editingMetricPayload = ref<{
+    team_id: any;
+    advertiser_user_id: any;
+    metric_date: string;
+    ad_platform_id: any;
+    spend_before_tax: number;
+    tax_percent: number;
+    total_chats: number;
+} | null>(null);
 const showBatchModal = ref(false);
-const batchSubmitting = ref(false);
 const showDetailModal = ref(false);
 const detailPayload = ref<any>(null);
-
-// Bulk AI & Paste Chat Spend Modal state
 const showAiModal = ref(false);
-const aiRawText = ref('');
-const aiParsing = ref(false);
-const aiSaving = ref(false);
-const aiTeamId = ref<any>(props.filters.team_id || (props.teams[0]?.id || ''));
-const aiDefaultAdvId = ref<any>(lockAdvToSelf.value ? currentUserId.value : (props.filters.advertiser_id || ''));
-const aiDefaultPlatformId = ref<any>(props.platforms[0]?.id || '');
-const aiDefaultTaxPercent = ref<number>(1);
-const aiSelectedModel = ref<string>(props.aiConfig?.default_model || 'ag/gemini-2.5-flash');
-const aiEntries = ref<any[]>([]);
-const aiParseStatus = ref<{
-    ok: boolean;
-    source: string;
-    used_fallback: boolean;
-    model_used: string;
-    ai_error?: string | null;
-} | null>(null);
-
-const sampleSpendChat = `Report iklan dan chat Aziz 
-
-Tanggal : 1November 2026
-Total spend iklan  :  1.477.480
-Total chat : 15
-
-Tanggal : 2 November 2026
-Total spend iklan  :  2.341.189
-Total chat : 21`;
 
 function openAiModal() {
     if (!canInputAds.value) return;
-    aiTeamId.value = selectedTeamId.value || props.teams[0]?.id || '';
-    aiDefaultAdvId.value = lockAdvToSelf.value ? currentUserId.value : (selectedAdvertiserId.value || '');
-    aiDefaultPlatformId.value = props.platforms[0]?.id || '';
-    aiParseStatus.value = null;
     showAiModal.value = true;
-}
-
-function loadSampleSpendChat() {
-    aiRawText.value = sampleSpendChat;
-}
-
-async function runAiSpendParse(mode: 'local' | 'ai') {
-    if (!aiRawText.value.trim() || aiParsing.value) return;
-    aiParsing.value = true;
-    aiParseStatus.value = null;
-    try {
-        const res = await axios.post(route('ads.daily-analysis.parse'), {
-            raw_text: aiRawText.value,
-            mode,
-            model: aiSelectedModel.value,
-            team_id: aiTeamId.value || undefined,
-            default_advertiser_user_id: aiDefaultAdvId.value || undefined,
-            default_ad_platform_id: aiDefaultPlatformId.value || undefined,
-            default_tax_percent: aiDefaultTaxPercent.value,
-        });
-        aiEntries.value = res.data?.entries || [];
-        aiParseStatus.value = {
-            ok: Boolean(res.data?.ok),
-            source: res.data?.source || mode,
-            used_fallback: Boolean(res.data?.used_fallback),
-            model_used: res.data?.model_used || aiSelectedModel.value,
-            ai_error: res.data?.ai_error || null,
-        };
-    } catch (err: any) {
-        aiParseStatus.value = {
-            ok: false,
-            source: 'error',
-            used_fallback: false,
-            model_used: aiSelectedModel.value,
-            ai_error: err?.response?.data?.message || err?.message || 'Gagal membaca teks spend iklan.',
-        };
-    } finally {
-        aiParsing.value = false;
-    }
-}
-
-function removeAiEntry(idx: number) {
-    aiEntries.value.splice(idx, 1);
-}
-
-const aiEntriesSummary = computed(() => {
-    let totalBeforeTax = 0;
-    let totalSpend = 0;
-    let totalChats = 0;
-    let conflictCount = 0;
-    for (const r of aiEntries.value) {
-        const before = Number(r.spend_before_tax || 0);
-        const tax = before * (Number(r.tax_percent || 0) / 100);
-        totalBeforeTax += before;
-        totalSpend += before + tax;
-        totalChats += Number(r.total_chats || 0);
-        if (r.already_exists) conflictCount++;
-    }
-    return {
-        totalBeforeTax: round(totalBeforeTax),
-        totalSpend: round(totalSpend),
-        totalChats,
-        avgCpl: totalChats > 0 ? round(totalSpend / totalChats) : 0,
-        conflictCount,
-    };
-});
-
-function saveAiEntriesBatch() {
-    if (aiEntries.value.length === 0 || aiSaving.value) return;
-    aiSaving.value = true;
-    router.post(
-        route('ads.daily-analysis.batch-store'),
-        { entries: aiEntries.value },
-        {
-            onSuccess: () => {
-                showAiModal.value = false;
-                aiEntries.value = [];
-                aiRawText.value = '';
-                aiParseStatus.value = null;
-            },
-            onFinish: () => {
-                aiSaving.value = false;
-            },
-        }
-    );
 }
 
 // Expand More state for CS table (default tidak expand; saat dibuka tampil 2 CS dan Expand More muncul jika > 2 CS)
@@ -277,65 +168,15 @@ const {
     to: paginatedEnd,
 } = useClientPagination(() => props.metrics || [], 20);
 
-// Pagination for Detail Modal orders table (limit 20 / 50 / 100)
-const modalOrdersList = computed<any[]>(() => detailPayload.value?.sales_detail?.orders || []);
-const {
-    pageSize: modalOrdersPerPage,
-    currentPage: modalOrdersPage,
-    totalPages: modalOrdersTotalPages,
-    paginatedItems: paginatedModalOrders,
-    from: modalOrdersStart,
-    to: modalOrdersEnd,
-} = useClientPagination(() => modalOrdersList.value, 20);
-
-interface BatchRow {
-    team_id: number;
-    advertiser_user_id: any;
-    metric_date: string;
-    ad_platform_id: any;
-    spend_before_tax: number;
-    tax_percent: number;
-    total_chats: number;
-}
-
-const batchRows = ref<BatchRow[]>([]);
 const startDate = ref(props.filters.start_date);
 const endDate = ref(props.filters.end_date);
 const selectedTeamId = ref(props.filters.team_id || (props.teams[0]?.id || ''));
 const selectedAdvertiserId = ref(props.filters.advertiser_id || '');
 
-const form = useForm({
-    team_id: props.filters.team_id || (props.teams[0]?.id || ''),
-    advertiser_user_id: (props.advertisers?.[0]?.id || '') as any,
-    metric_date: new Date().toISOString().split('T')[0],
-    ad_platform_id: props.platforms[0]?.id || '',
-    spend_before_tax: 0,
-    tax_percent: 1,
-    total_chats: 0,
-});
-
 function formatHandlingMode(mode?: string): string {
     if (mode === 'self_cs') return 'Adv + Balas Chat Sendiri';
     if (mode === 'dedicated_cs') return 'Pakai CS Sendiri';
     return 'Pakai CS Tim';
-}
-
-const previewTax = computed(() => round(Number(form.spend_before_tax) * (Number(form.tax_percent) / 100)));
-const previewTotalSpend = computed(() => round(Number(form.spend_before_tax) + previewTax.value));
-const previewCpl = computed(() => Number(form.total_chats) > 0 ? round(previewTotalSpend.value / Number(form.total_chats)) : 0);
-
-function round(val: number): number {
-    return Math.round(val * 100) / 100;
-}
-
-function formatCurrency(val: number): string {
-    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
-}
-
-function getSnapshot(date: any) {
-    if (!date || !props.snapshots) return null;
-    const dateStr = typeof date === 'string' ? date.split('T')[0] : '';
-    return props.snapshots[dateStr] || props.snapshots[date] || null;
 }
 
 function resolveDefaultAdvertiserId(): any {
@@ -347,125 +188,7 @@ function resolveDefaultAdvertiserId(): any {
 
 function openBatchModal() {
     if (!canInputAds.value) return;
-    const defaultTeam = selectedTeamId.value || props.teams[0]?.id;
-    const defaultAdv = resolveDefaultAdvertiserId() || null;
-    const defaultPlatform = props.platforms[0]?.id || null;
-    const today = new Date();
-
-    if (batchRows.value.length === 0 || lockAdvToSelf.value) {
-        batchRows.value = [];
-        for (let i = 0; i < 3; i++) {
-            const d = new Date(today);
-            d.setDate(d.getDate() - i);
-            batchRows.value.push({
-                team_id: defaultTeam,
-                advertiser_user_id: defaultAdv,
-                metric_date: d.toISOString().split('T')[0],
-                ad_platform_id: defaultPlatform,
-                spend_before_tax: 0,
-                tax_percent: 1,
-                total_chats: 0,
-            });
-        }
-    }
     showBatchModal.value = true;
-}
-
-function addBatchRow() {
-    const defaultTeam = selectedTeamId.value || props.teams[0]?.id;
-    const defaultAdv = resolveDefaultAdvertiserId() || null;
-    const defaultPlatform = props.platforms[0]?.id || null;
-    const lastDate = batchRows.value.length > 0 
-        ? new Date(batchRows.value[batchRows.value.length - 1].metric_date)
-        : new Date();
-    lastDate.setDate(lastDate.getDate() - 1);
-
-    batchRows.value.push({
-        team_id: defaultTeam,
-        advertiser_user_id: defaultAdv,
-        metric_date: lastDate.toISOString().split('T')[0],
-        ad_platform_id: defaultPlatform,
-        spend_before_tax: 0,
-        tax_percent: 1,
-        total_chats: 0,
-    });
-}
-
-function removeBatchRow(index: number) {
-    batchRows.value.splice(index, 1);
-}
-
-function generateLastDays(days: number) {
-    const defaultTeam = selectedTeamId.value || props.teams[0]?.id;
-    const defaultAdv = resolveDefaultAdvertiserId() || null;
-    const defaultPlatform = props.platforms[0]?.id || null;
-    batchRows.value = [];
-    const today = new Date();
-    for (let i = 0; i < days; i++) {
-        const d = new Date(today);
-        d.setDate(d.getDate() - i);
-        batchRows.value.push({
-            team_id: defaultTeam,
-            advertiser_user_id: defaultAdv,
-            metric_date: d.toISOString().split('T')[0],
-            ad_platform_id: defaultPlatform,
-            spend_before_tax: 0,
-            tax_percent: 1,
-            total_chats: 0,
-        });
-    }
-}
-
-function setAllRowTeam(teamId: number) {
-    for (const r of batchRows.value) {
-        r.team_id = teamId;
-    }
-}
-
-function calcRowTax(row: BatchRow) {
-    return round(Number(row.spend_before_tax || 0) * (Number(row.tax_percent || 0) / 100));
-}
-
-function calcRowTotal(row: BatchRow) {
-    return round(Number(row.spend_before_tax || 0) + calcRowTax(row));
-}
-
-function calcRowCpl(row: BatchRow) {
-    const total = calcRowTotal(row);
-    const chats = Number(row.total_chats || 0);
-    return chats > 0 ? round(total / chats) : 0;
-}
-
-const batchSummary = computed(() => {
-    let totalBeforeTax = 0;
-    let totalSpend = 0;
-    let totalChats = 0;
-    for (const r of batchRows.value) {
-        totalBeforeTax += Number(r.spend_before_tax || 0);
-        totalSpend += calcRowTotal(r);
-        totalChats += Number(r.total_chats || 0);
-    }
-    return {
-        totalBeforeTax,
-        totalSpend,
-        totalChats,
-        avgCpl: totalChats > 0 ? round(totalSpend / totalChats) : 0,
-    };
-});
-
-function submitBatch() {
-    if (batchRows.value.length === 0) return;
-    batchSubmitting.value = true;
-    router.post(route('ads.daily-analysis.batch-store'), {
-        entries: batchRows.value,
-    }, {
-        onSuccess: () => {
-            showBatchModal.value = false;
-        },
-        onFinish: () => {
-            batchSubmitting.value = false;
-        },
-    });
 }
 
 function applyFilter() {
@@ -484,20 +207,26 @@ function applyFilter() {
 function openCreateModal(dateStr?: string, metric?: any) {
     if (metric) {
         if (!canEditAds.value) return;
-        form.team_id = metric.team_id;
-        form.advertiser_user_id = metric.advertiser_user_id || '';
-        form.metric_date = typeof metric.metric_date === 'string' ? metric.metric_date.split('T')[0] : metric.metric_date;
-        form.ad_platform_id = metric.ad_platform_id || props.platforms[0]?.id;
-        form.spend_before_tax = metric.spend_before_tax;
-        form.tax_percent = metric.tax_percent ?? 1;
-        form.total_chats = metric.total_chats;
+        editingMetricPayload.value = {
+            team_id: metric.team_id,
+            advertiser_user_id: metric.advertiser_user_id || '',
+            metric_date: typeof metric.metric_date === 'string' ? metric.metric_date.split('T')[0] : metric.metric_date,
+            ad_platform_id: metric.ad_platform_id || props.platforms[0]?.id,
+            spend_before_tax: metric.spend_before_tax,
+            tax_percent: metric.tax_percent ?? 1,
+            total_chats: metric.total_chats,
+        };
     } else {
         if (!canInputAds.value) return;
-        form.reset();
-        form.team_id = selectedTeamId.value || props.teams[0]?.id;
-        form.advertiser_user_id = resolveDefaultAdvertiserId();
-        form.tax_percent = 1;
-        form.metric_date = dateStr || new Date().toISOString().split('T')[0];
+        editingMetricPayload.value = {
+            team_id: selectedTeamId.value || props.teams[0]?.id,
+            advertiser_user_id: resolveDefaultAdvertiserId(),
+            metric_date: dateStr || new Date().toISOString().split('T')[0],
+            ad_platform_id: props.platforms[0]?.id || '',
+            spend_before_tax: 0,
+            tax_percent: 1,
+            total_chats: 0,
+        };
     }
     showModal.value = true;
 }
@@ -523,26 +252,6 @@ function confirmDeleteMetric() {
         },
         onFinish: () => {
             deletingMetricBusy.value = false;
-        },
-    });
-}
-
-useEscapeKey(() => {
-    if (showDetailModal.value) {
-        showDetailModal.value = false;
-    } else if (showAiModal.value && !aiParsing.value && !aiSaving.value) {
-        showAiModal.value = false;
-    } else if (showBatchModal.value && !batchSubmitting.value) {
-        showBatchModal.value = false;
-    } else if (showModal.value && !form.processing) {
-        showModal.value = false;
-    }
-});
-
-function submitMetric() {
-    form.post(route('ads.daily-analysis.store'), {
-        onSuccess: () => {
-            showModal.value = false;
         },
     });
 }
@@ -576,7 +285,6 @@ function openDetailModal(item: any, mode: 'daily' | 'advertiser') {
             sales_detail: item.sales_detail || { summary: {}, product_breakdown: [], orders: [] },
         };
     }
-    modalOrdersPage.value = 1;
     showDetailModal.value = true;
 }
 
@@ -1248,753 +956,44 @@ const trendChartConfig = computed(() => {
             </div>
         </div>
 
-        <!-- Detail Penjualan, Untung & Margin Produk Modal -->
-        <div
-            v-if="showDetailModal && detailPayload"
-            @click.self="showDetailModal = false"
-            role="dialog"
-            aria-modal="true"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-        >
-            <div class="bg-white w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl shadow-2xl overflow-hidden animate-fadeIn">
-                <!-- Header -->
-                <div class="p-5 border-b border-slate-100 flex items-start justify-between gap-4 bg-slate-50/80">
-                    <div>
-                        <div class="flex items-center gap-2">
-                            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 uppercase tracking-wide">
-                                <Package class="w-3 h-3" />
-                                <span>Detail Penjualan & Margin Produk</span>
-                            </span>
-                            <span class="text-xs font-bold text-slate-500">ROAS {{ detailPayload.sales_detail?.summary?.roas || 0 }}x</span>
-                        </div>
-                        <h3 class="text-lg font-extrabold text-slate-900 mt-1">{{ detailPayload.title }}</h3>
-                        <p class="text-xs text-slate-500">{{ detailPayload.subtitle }}</p>
-                    </div>
-                    <button @click="showDetailModal = false" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">
-                        <X class="w-5 h-5" />
-                    </button>
-                </div>
+        <DailyAnalysisDetailModal
+            :show="showDetailModal"
+            :detail-payload="detailPayload"
+            @close="showDetailModal = false"
+        />
 
-                <!-- Scrollable Body -->
-                <div class="flex-1 overflow-auto p-5 space-y-6">
-                    <!-- 6 Financial Breakdown Cards -->
-                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                        <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
-                            <div class="text-[10px] font-bold text-slate-400 uppercase">Omset Penjualan</div>
-                            <div class="text-sm font-extrabold text-slate-900 font-mono mt-1">
-                                {{ formatCurrency(detailPayload.sales_detail?.summary?.gross_revenue || 0) }}
-                            </div>
-                            <div class="text-[10px] text-slate-500 mt-0.5">
-                                {{ detailPayload.sales_detail?.summary?.total_orders || 0 }} Order ({{ formatBox(detailPayload.sales_detail?.summary?.total_box) }} Box)
-                            </div>
-                        </div>
+        <DailyAnalysisMetricModal
+            :show="showModal"
+            :teams="teams"
+            :selectable-advertisers="selectableAdvertisers"
+            :platforms="platforms"
+            :lock-adv-to-self="lockAdvToSelf"
+            :initial-payload="editingMetricPayload"
+            @close="showModal = false"
+        />
 
-                        <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
-                            <div class="text-[10px] font-bold text-slate-400 uppercase">HPP Produk</div>
-                            <div class="text-sm font-extrabold text-slate-700 font-mono mt-1">
-                                {{ formatCurrency(detailPayload.sales_detail?.summary?.cogs_total || 0) }}
-                            </div>
-                            <div class="text-[10px] text-slate-400 mt-0.5">Modal barang terjual</div>
-                        </div>
+        <DailyAnalysisBatchModal
+            :show="showBatchModal"
+            :teams="teams"
+            :selectable-advertisers="selectableAdvertisers"
+            :platforms="platforms"
+            :lock-adv-to-self="lockAdvToSelf"
+            :default-team-id="selectedTeamId"
+            :default-advertiser-id="resolveDefaultAdvertiserId()"
+            @close="showBatchModal = false"
+        />
 
-                        <div class="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200">
-                            <div class="text-[10px] font-bold text-emerald-700 uppercase">Margin Produk</div>
-                            <div class="text-sm font-extrabold text-emerald-700 font-mono mt-1">
-                                {{ detailPayload.sales_detail?.summary?.product_margin_percent || 0 }}%
-                            </div>
-                            <div class="text-[10px] text-emerald-600 font-mono mt-0.5">
-                                {{ formatCurrency(detailPayload.sales_detail?.summary?.product_margin_rp || 0) }}
-                            </div>
-                        </div>
-
-                        <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
-                            <div class="text-[10px] font-bold text-slate-400 uppercase">Ongkir & COD/Promo</div>
-                            <div class="text-sm font-extrabold text-amber-700 font-mono mt-1">
-                                {{ formatCurrency(detailPayload.sales_detail?.summary?.other_costs_total || 0) }}
-                            </div>
-                            <div class="text-[10px] text-slate-400 mt-0.5">
-                                Retur: {{ detailPayload.sales_detail?.summary?.return_orders || 0 }} paket
-                            </div>
-                        </div>
-
-                        <div class="bg-violet-50/70 p-3 rounded-xl border border-violet-200">
-                            <div class="text-[10px] font-bold text-violet-700 uppercase">Total Iklan (+PPN)</div>
-                            <div class="text-sm font-extrabold text-violet-800 font-mono mt-1">
-                                {{ formatCurrency(detailPayload.total_spend_with_tax) }}
-                            </div>
-                            <div class="text-[10px] text-violet-600 mt-0.5">
-                                Spend: {{ formatCurrency(detailPayload.spend_before_tax) }} • PPN: {{ formatCurrency(detailPayload.tax_amount) }}
-                            </div>
-                            <div class="text-[10px] text-violet-600">
-                                {{ detailPayload.total_chats }} Chat • CPL {{ formatCurrency(detailPayload.cpl) }}
-                            </div>
-                        </div>
-
-                        <div class="p-3 rounded-xl border" :class="(detailPayload.sales_detail?.summary?.net_profit || 0) >= 0 ? 'bg-emerald-50 border-emerald-300' : 'bg-rose-50 border-rose-300'">
-                            <div class="text-[10px] font-bold uppercase" :class="(detailPayload.sales_detail?.summary?.net_profit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'">Net Untung Bersih</div>
-                            <div class="text-sm font-black font-mono mt-1" :class="(detailPayload.sales_detail?.summary?.net_profit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'">
-                                {{ formatCurrency(detailPayload.sales_detail?.summary?.net_profit || 0) }}
-                            </div>
-                            <div class="text-[10px] font-semibold mt-0.5" :class="(detailPayload.sales_detail?.summary?.net_profit || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600'">
-                                Net Margin: {{ detailPayload.sales_detail?.summary?.net_margin_percent || 0 }}%
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Product / Bundle Breakdown Table -->
-                    <div class="rounded-xl border border-slate-200 overflow-hidden">
-                        <div class="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-                            <h4 class="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                                Rincian Penjualan & Margin per Produk / Paket
-                            </h4>
-                            <span class="text-[11px] text-slate-400">Berdasarkan paket terjual (di luar retur)</span>
-                        </div>
-                        <div class="overflow-x-auto">
-                            <table class="w-full text-left text-xs text-slate-600">
-                                <thead class="bg-slate-50/60 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-100">
-                                    <tr>
-                                        <th class="px-4 py-2.5">Nama Paket / Produk</th>
-                                        <th class="px-4 py-2.5 text-center">Terjual</th>
-                                        <th class="px-4 py-2.5 text-center">Total Box</th>
-                                        <th class="px-4 py-2.5 text-right">Omset Penjualan</th>
-                                        <th class="px-4 py-2.5 text-right">Total HPP</th>
-                                        <th class="px-4 py-2.5 text-right">Untung Produk (Rp)</th>
-                                        <th class="px-4 py-2.5 text-center">Margin Produk (%)</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-y divide-slate-100">
-                                    <tr v-for="prod in (detailPayload.sales_detail?.product_breakdown || [])" :key="prod.label" class="hover:bg-slate-50">
-                                        <td class="px-4 py-2.5">
-                                            <ProductBrandBadges :label="prod.label" display="full" size="xs" />
-                                        </td>
-                                        <td class="px-4 py-2.5 text-center font-semibold">{{ prod.orders_count }} Order</td>
-                                        <td class="px-4 py-2.5 text-center font-bold text-indigo-600">{{ formatBox(prod.box_qty) }} Box</td>
-                                        <td class="px-4 py-2.5 text-right font-mono font-semibold text-slate-900">{{ formatCurrency(prod.revenue) }}</td>
-                                        <td class="px-4 py-2.5 text-right font-mono text-slate-500">{{ formatCurrency(prod.cogs) }}</td>
-                                        <td class="px-4 py-2.5 text-right font-mono font-bold text-emerald-700">{{ formatCurrency(prod.margin_rp) }}</td>
-                                        <td class="px-4 py-2.5 text-center">
-                                            <span
-                                                class="px-2 py-0.5 rounded-full text-[11px] font-extrabold ring-1 ring-inset"
-                                                :class="prod.margin_percent >= 40 ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' : (prod.margin_percent >= 25 ? 'bg-sky-50 text-sky-700 ring-sky-600/20' : 'bg-amber-50 text-amber-700 ring-amber-600/20')"
-                                            >
-                                                {{ prod.margin_percent }}%
-                                            </span>
-                                        </td>
-                                    </tr>
-                                    <tr v-if="!detailPayload.sales_detail?.product_breakdown?.length">
-                                        <td colspan="7" class="px-4 py-6 text-center text-slate-400">
-                                            Belum ada penjualan produk tercatat untuk filter/entri ini.
-                                        </td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-
-                    <!-- Related Orders List -->
-                    <div class="rounded-xl border border-slate-200 overflow-hidden bg-white">
-                        <div class="bg-slate-50 px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                            <h4 class="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                                Daftar Transaksi Orderan ({{ modalOrdersList.length }} Order)
-                            </h4>
-                            <span class="text-xs text-slate-500">Menampilkan CS penangan &amp; profit bersih per order</span>
-                        </div>
-                        <div class="overflow-x-auto">
-                            <table class="w-full text-left text-[13px] text-slate-700">
-                                <thead class="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200">
-                                    <tr>
-                                        <th class="px-4 py-3">Hari &amp; Tanggal</th>
-                                        <th class="px-4 py-3">Customer &amp; CS</th>
-                                        <th class="px-4 py-3">Paket Produk</th>
-                                        <th class="px-4 py-3 text-right">Omset &amp; Margin</th>
-                                        <th class="px-4 py-3 text-right">HPP &amp; Ongkir/COD</th>
-                                        <th class="px-4 py-3 text-right">Profit Order</th>
-                                        <th class="px-4 py-3 text-center">Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-y divide-slate-100">
-                                    <tr
-                                        v-for="ord in paginatedModalOrders"
-                                        :key="ord.id"
-                                        class="odd:bg-white even:bg-slate-50/40 hover:bg-indigo-50/30 transition-colors"
-                                    >
-                                        <td class="px-4 py-3 whitespace-nowrap">
-                                            <div class="font-bold text-slate-900 capitalize">{{ formatDayName(ord.order_date) }}</div>
-                                            <div class="text-[11px] text-slate-500">{{ formatDate(ord.order_date) }}</div>
-                                        </td>
-                                        <td class="px-4 py-3">
-                                            <div class="font-semibold text-slate-800">{{ ord.customer_name }}</div>
-                                            <div class="text-[11px] text-indigo-600 font-semibold">CS: {{ ord.cs_name }}</div>
-                                        </td>
-                                        <td class="px-4 py-3">
-                                            <ProductBrandBadges :label="ord.item_label" display="full" size="xs" />
-                                            <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                                                <span>{{ formatBox(ord.total_box) }} Box</span>
-                                                <span class="inline-flex items-center uppercase text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
-                                                    {{ ord.courier_code || '-' }}
-                                                </span>
-                                                <PaymentMethodBadge :code="ord.payment_code" size="xs" />
-                                            </div>
-                                        </td>
-                                        <td class="px-4 py-3 text-right whitespace-nowrap">
-                                            <div class="font-mono text-slate-900 font-semibold">{{ formatCurrency(ord.gross_revenue) }}</div>
-                                            <div class="text-[11px] font-mono font-semibold text-slate-500">Margin {{ ord.order_margin_percent }}%</div>
-                                        </td>
-                                        <td class="px-4 py-3 text-right whitespace-nowrap">
-                                            <div class="font-mono text-slate-700">{{ formatCurrency(ord.cogs_total) }}</div>
-                                            <div v-if="ord.cogs_tier" class="text-[10px] font-bold" :class="ord.cogs_tier === 'entry_dealer' ? 'text-amber-700' : 'text-indigo-600'">
-                                                {{ ord.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer (JD)' }}
-                                            </div>
-                                            <div class="text-[11px] font-mono text-slate-500">Biaya: {{ formatCurrency(ord.other_costs) }}</div>
-                                        </td>
-                                        <td class="px-4 py-3 text-right font-mono font-bold whitespace-nowrap" :class="ord.gross_profit >= 0 ? 'text-emerald-600' : 'text-rose-600'">
-                                            {{ formatCurrency(ord.gross_profit) }}
-                                        </td>
-                                        <td class="px-4 py-3 text-center whitespace-nowrap">
-                                            <span
-                                                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ring-1 ring-inset"
-                                                :class="shippingStatusMeta(ord.shipping_status).badgeClass"
-                                            >
-                                                <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(ord.shipping_status).dotClass"></span>
-                                                <span>{{ shippingStatusMeta(ord.shipping_status).label }}</span>
-                                            </span>
-                                        </td>
-                                    </tr>
-                                    <tr v-if="!modalOrdersList.length">
-                                        <td colspan="7" class="px-4 py-8 text-center text-slate-400">
-                                            Belum ada transaksi order dari iklan ini.
-                                        </td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                        <TablePaginationBar
-                            v-if="modalOrdersList.length > 0"
-                            mode="client"
-                            :from="modalOrdersStart"
-                            :to="modalOrdersEnd"
-                            :total="modalOrdersList.length"
-                            :per-page="modalOrdersPerPage"
-                            :current-page="modalOrdersPage"
-                            :total-pages="modalOrdersTotalPages"
-                            item-label="order"
-                            @update:current-page="modalOrdersPage = $event"
-                            @update:per-page="modalOrdersPerPage = $event; modalOrdersPage = 1"
-                        />
-                    </div>
-                </div>
-
-                <!-- Footer -->
-                <div class="p-4 border-t border-slate-200 bg-slate-50 flex justify-end">
-                    <button @click="showDetailModal = false" class="px-5 py-2 text-xs font-bold text-white bg-slate-800 hover:bg-slate-900 rounded-xl transition cursor-pointer">
-                        Tutup Detail
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Input/Edit Modal -->
-        <div
-            v-if="showModal"
-            @click.self="!form.processing && (showModal = false)"
-            role="dialog"
-            aria-modal="true"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        >
-            <div class="bg-white w-full max-w-lg rounded-2xl p-6 shadow-2xl space-y-4">
-                <div class="flex justify-between items-center border-b pb-3">
-                    <h3 class="text-base font-bold text-slate-900">Input / Edit Iklan & Chat Harian</h3>
-                    <button @click="showModal = false" class="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition">
-                        <X class="w-5 h-5" />
-                    </button>
-                </div>
-
-                <form @submit.prevent="submitMetric" class="space-y-4">
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Tim *</label>
-                            <select v-model="form.team_id" class="w-full text-xs rounded-lg border-slate-300 py-2">
-                                <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">
-                                Advertiser *
-                                <span v-if="lockAdvToSelf" class="text-[10px] text-indigo-600 font-bold ml-1">(Akun Anda)</span>
-                            </label>
-                            <select
-                                v-model="form.advertiser_user_id"
-                                :disabled="lockAdvToSelf"
-                                class="w-full text-xs rounded-lg border-slate-300 py-2 disabled:bg-slate-100 disabled:text-slate-700"
-                            >
-                                <option v-if="!lockAdvToSelf" value="">Umum / Tim</option>
-                                <option v-for="adv in selectableAdvertisers" :key="adv.id" :value="adv.id">{{ adv.name }}</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Tanggal *</label>
-                            <input type="date" v-model="form.metric_date" class="w-full text-xs rounded-lg border-slate-300 py-2" required />
-                        </div>
-                    </div>
-
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Spend Harian • Rp *</label>
-                            <input type="number" v-model="form.spend_before_tax" min="0" class="w-full text-xs rounded-lg border-slate-300 py-2 font-mono" required />
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">PPN Iklan • % *</label>
-                            <input type="number" step="0.01" min="0" v-model="form.tax_percent" class="w-full text-xs rounded-lg border-slate-300 py-2 font-mono" required />
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Total Chat Leads Masuk *</label>
-                            <input type="number" min="0" v-model="form.total_chats" class="w-full text-xs rounded-lg border-slate-300 py-2 font-mono" required />
-                        </div>
-                    </div>
-
-                    <!-- Live Calculation Preview -->
-                    <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs space-y-1">
-                        <div class="flex justify-between text-slate-600">
-                            <span>PPN Iklan • {{ form.tax_percent }}%:</span>
-                            <span class="font-semibold">{{ formatCurrency(previewTax) }}</span>
-                        </div>
-                        <div class="flex justify-between text-slate-900 font-bold">
-                            <span>Total Spend Iklan + PPN:</span>
-                            <span>{{ formatCurrency(previewTotalSpend) }}</span>
-                        </div>
-                        <div class="flex justify-between text-slate-600">
-                            <span>Biaya per Chat (CPL):</span>
-                            <span class="font-semibold">{{ formatCurrency(previewCpl) }}</span>
-                        </div>
-                    </div>
-
-                    <div class="flex justify-end gap-2 pt-2">
-                        <button type="button" @click="showModal = false" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg">
-                            Batal
-                        </button>
-                        <button type="submit" :disabled="form.processing" class="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow">
-                            Simpan Data
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
-        <!-- Batch Input Modal -->
-        <div
-            v-if="showBatchModal"
-            @click.self="!batchSubmitting && (showBatchModal = false)"
-            role="dialog"
-            aria-modal="true"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-        >
-            <div class="bg-white w-full max-w-6xl max-h-[90vh] flex flex-col rounded-2xl shadow-2xl overflow-hidden animate-fadeIn">
-                <!-- Header -->
-                <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-50/70">
-                    <div>
-                        <div class="flex items-center gap-2">
-                            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 ring-1 ring-inset ring-emerald-600/20 uppercase tracking-wide">
-                                <Layers class="w-3 h-3 text-emerald-600" />
-                                <span>Batch Mode</span>
-                            </span>
-                            <h3 class="text-base font-bold text-slate-900">Input Batch Spend Iklan & Metrik Chat</h3>
-                        </div>
-                        <p class="text-xs text-slate-500 mt-0.5">
-                            Input cepat banyak tanggal sekaligus untuk analisa performa harian & sinkronisasi snapshot finansial
-                        </p>
-                    </div>
-
-                    <div class="flex items-center gap-2">
-                        <button
-                            @click="generateLastDays(7)"
-                            type="button"
-                            class="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg shadow-xs transition flex items-center gap-1.5"
-                        >
-                            <Calendar class="w-3.5 h-3.5 text-slate-500" />
-                            <span>7 Hari Terakhir</span>
-                        </button>
-                        <button
-                            @click="generateLastDays(14)"
-                            type="button"
-                            class="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg shadow-xs transition flex items-center gap-1.5"
-                        >
-                            <Calendar class="w-3.5 h-3.5 text-slate-500" />
-                            <span>14 Hari Terakhir</span>
-                        </button>
-                        <button
-                            @click="addBatchRow"
-                            type="button"
-                            class="px-3 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-lg transition flex items-center gap-1.5"
-                        >
-                            <Plus class="w-3.5 h-3.5 text-indigo-600" />
-                            <span>Tambah Baris</span>
-                        </button>
-                        <button @click="showBatchModal = false" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition ml-2">
-                            <X class="w-5 h-5" />
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Table Content -->
-                <div class="flex-1 overflow-auto p-4">
-                    <table class="w-full text-left text-xs text-slate-600 border-collapse">
-                        <thead class="bg-slate-100 text-[11px] font-semibold uppercase text-slate-600 sticky top-0 z-10 shadow-sm">
-                            <tr>
-                                <th class="p-2 text-center w-10">#</th>
-                                <th class="p-2 min-w-[140px]">Advertiser</th>
-                                <th class="p-2 min-w-[130px]">Tanggal</th>
-                                <th class="p-2 min-w-[120px]">Platform</th>
-                                <th class="p-2 min-w-[150px] text-right">Spend Harian • Rp</th>
-                                <th class="p-2 w-24 text-center">PPN (%)</th>
-                                <th class="p-2 min-w-[130px] text-right">Total (+PPN)</th>
-                                <th class="p-2 w-24 text-center">Chat Leads</th>
-                                <th class="p-2 min-w-[100px] text-right">Biaya/Chat</th>
-                                <th class="p-2 text-center w-12">Aksi</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            <tr v-for="(row, idx) in batchRows" :key="idx" class="hover:bg-slate-50 transition">
-                                <td class="p-2 text-center text-slate-400 font-mono">{{ idx + 1 }}</td>
-                                <td class="p-2">
-                                    <select
-                                        v-model="row.advertiser_user_id"
-                                        :disabled="lockAdvToSelf"
-                                        class="w-full text-xs rounded-lg border-slate-300 py-1 px-2 disabled:bg-slate-100 disabled:text-slate-700"
-                                    >
-                                        <option v-if="!lockAdvToSelf" :value="null">Umum / Tim</option>
-                                        <option v-for="adv in selectableAdvertisers" :key="adv.id" :value="adv.id">{{ adv.name }}</option>
-                                    </select>
-                                </td>
-                                <td class="p-2">
-                                    <input type="date" v-model="row.metric_date" class="w-full text-xs rounded-lg border-slate-300 py-1 px-2" required />
-                                </td>
-                                <td class="p-2">
-                                    <select v-model="row.ad_platform_id" class="w-full text-xs rounded-lg border-slate-300 py-1 px-2">
-                                        <option :value="null">Default / Meta</option>
-                                        <option v-for="p in platforms" :key="p.id" :value="p.id">{{ p.name }}</option>
-                                    </select>
-                                </td>
-                                <td class="p-2">
-                                    <input type="number" v-model.number="row.spend_before_tax" step="1000" min="0" class="w-full text-xs text-right rounded-lg border-slate-300 py-1 px-2 font-mono" />
-                                </td>
-                                <td class="p-2">
-                                    <input type="number" v-model.number="row.tax_percent" step="0.1" min="0" class="w-full text-xs text-center rounded-lg border-slate-300 py-1 px-1 font-mono" />
-                                </td>
-                                <td class="p-2 text-right font-bold text-slate-900 font-mono">
-                                    {{ formatCurrency(calcRowTotal(row)) }}
-                                </td>
-                                <td class="p-2">
-                                    <input type="number" v-model.number="row.total_chats" min="0" class="w-full text-xs text-center rounded-lg border-slate-300 py-1 px-1 font-mono font-bold text-indigo-600" />
-                                </td>
-                                <td class="p-2 text-right font-semibold text-slate-700 font-mono">
-                                    {{ formatCurrency(calcRowCpl(row)) }}
-                                </td>
-                                <td class="p-2 text-center">
-                                    <button
-                                        @click="removeBatchRow(idx)"
-                                        type="button"
-                                        title="Hapus baris"
-                                        class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition inline-flex items-center justify-center"
-                                    >
-                                        <Trash2 class="w-3.5 h-3.5" />
-                                    </button>
-                                </td>
-                            </tr>
-                            <tr v-if="batchRows.length === 0">
-                                <td colspan="10" class="text-center py-8 text-slate-400">
-                                    Tidak ada baris. Klik tombol Tambah Baris atau 7 Hari Terakhir di atas.
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <!-- Footer Summary & Actions -->
-                <div class="p-4 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                    <div class="flex flex-wrap items-center gap-4 text-xs">
-                        <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm">
-                            <span class="text-slate-400 mr-1.5">Total Baris:</span>
-                            <span class="font-bold text-slate-800">{{ batchRows.length }} Hari</span>
-                        </div>
-                        <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm">
-                            <span class="text-slate-400 mr-1.5">Total Spend Harian:</span>
-                            <span class="font-bold text-slate-800 font-mono">{{ formatCurrency(batchSummary.totalBeforeTax) }}</span>
-                        </div>
-                        <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm">
-                            <span class="text-slate-400 mr-1.5">Total (+PPN):</span>
-                            <span class="font-bold text-emerald-700 font-mono">{{ formatCurrency(batchSummary.totalSpend) }}</span>
-                        </div>
-                        <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm">
-                            <span class="text-slate-400 mr-1.5">Total Leads Chat:</span>
-                            <span class="font-bold text-indigo-700 font-mono">{{ batchSummary.totalChats }}</span>
-                        </div>
-                        <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm">
-                            <span class="text-slate-400 mr-1.5">Rata-rata CPL:</span>
-                            <span class="font-bold text-slate-800 font-mono">{{ formatCurrency(batchSummary.avgCpl) }}</span>
-                        </div>
-                    </div>
-
-                    <div class="flex items-center gap-2 self-end sm:self-auto">
-                        <button
-                            type="button"
-                            @click="showBatchModal = false"
-                            class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl transition"
-                        >
-                            Tutup
-                        </button>
-                        <button
-                            type="button"
-                            @click="submitBatch"
-                            :disabled="batchSubmitting || batchRows.length === 0"
-                            class="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow transition flex items-center gap-2"
-                        >
-                            <Loader2 v-if="batchSubmitting" class="w-4 h-4 animate-spin" />
-                            <span>Simpan Semua ({{ batchRows.length }} Data)</span>
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Bulk Paste Chat WA & AI Spend Iklan Modal -->
-        <div
-            v-if="showAiModal"
-            @click.self="!aiParsing && !aiSaving && (showAiModal = false)"
-            role="dialog"
-            aria-modal="true"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-sm p-4"
-        >
-            <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden">
-                <!-- Header -->
-                <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 gap-3">
-                    <div>
-                        <h3 class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                            <Sparkles class="w-4 h-4 text-indigo-600" />
-                            <span>Input Spend Iklan Massal (Paste Chat WA &amp; AI)</span>
-                        </h3>
-                        <p class="text-[11px] text-slate-500 mt-0.5">
-                            Tempel laporan chat WA multi-hari sekaligus (contoh: Report iklan dan chat Aziz), klik Ekstrak Otomatis atau Analisa AI, lalu simpan batch.
-                        </p>
-                    </div>
-                    <button @click="showAiModal = false" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition cursor-pointer">
-                        <X class="w-5 h-5" />
-                    </button>
-                </div>
-
-                <!-- Scrollable Content -->
-                <div class="flex-1 overflow-auto p-5 space-y-5">
-                    <!-- Controls + Textarea -->
-                    <div class="bg-slate-50/70 border border-slate-200 rounded-2xl p-4 space-y-3">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div class="flex flex-wrap items-center gap-2 text-xs">
-                                <select v-if="teams.length > 1" v-model="aiTeamId" class="text-xs rounded-xl border-slate-300 py-1.5 px-2.5 bg-white font-semibold">
-                                    <option v-for="t in teams" :key="t.id" :value="t.id">Tim: {{ t.name }}</option>
-                                </select>
-
-                                <select
-                                    v-model="aiDefaultAdvId"
-                                    :disabled="lockAdvToSelf"
-                                    class="text-xs rounded-xl border-slate-300 py-1.5 px-2.5 bg-white font-semibold disabled:bg-slate-100 disabled:text-slate-700"
-                                >
-                                    <option v-if="!lockAdvToSelf" value="">Adv Default: Deteksi Otomatis</option>
-                                    <option v-for="adv in selectableAdvertisers" :key="adv.id" :value="adv.id">
-                                        Adv: {{ adv.name }}
-                                    </option>
-                                </select>
-
-                                <select v-model="aiDefaultPlatformId" class="text-xs rounded-xl border-slate-300 py-1.5 px-2.5 bg-white font-semibold">
-                                    <option v-for="p in platforms" :key="p.id" :value="p.id">Platform: {{ p.name }}</option>
-                                </select>
-
-                                <div class="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-xl px-2.5 py-1">
-                                    <span class="text-[11px] text-slate-500 font-semibold">PPN Default:</span>
-                                    <input type="number" step="0.1" min="0" max="100" v-model.number="aiDefaultTaxPercent" class="w-12 text-xs text-center font-mono font-bold border-0 p-0 focus:ring-0" />
-                                    <span class="text-[11px] font-bold text-slate-600">%</span>
-                                </div>
-
-                                <select v-model="aiSelectedModel" class="text-xs rounded-xl border-slate-300 py-1.5 px-2.5 bg-white font-semibold max-w-[230px]">
-                                    <option v-for="m in (aiConfig?.curated_models || [])" :key="m.id" :value="m.id">
-                                        AI: {{ m.id }}
-                                    </option>
-                                </select>
-                            </div>
-
-                            <button
-                                type="button"
-                                @click="loadSampleSpendChat"
-                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
-                            >
-                                <ClipboardPaste class="w-3.5 h-3.5 text-indigo-600" />
-                                <span>Isi Contoh Chat</span>
-                            </button>
-                        </div>
-
-                        <textarea
-                            v-model="aiRawText"
-                            rows="6"
-                            placeholder="Tempel laporan spend iklan &amp; chat WA di sini (bisa banyak tanggal dan beberapa advertiser sekaligus)..."
-                            class="w-full text-xs font-mono rounded-xl border-slate-300 bg-white focus:border-indigo-500 focus:ring-indigo-500 p-3 leading-relaxed"
-                        ></textarea>
-
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-[11px] text-slate-500">
-                                <strong>Tips:</strong> Format rapi seperti <em>Report iklan dan chat Aziz</em> cukup pakai <strong>Ekstrak Otomatis</strong> (instan &amp; gratis). Format bebas/acak pakai <strong>Analisa dengan AI</strong>.
-                            </span>
-
-                            <div class="flex items-center gap-2">
-                                <button
-                                    type="button"
-                                    @click="runAiSpendParse('local')"
-                                    :disabled="aiParsing || !aiRawText.trim()"
-                                    class="px-4 py-2 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                                >
-                                    <Zap class="w-3.5 h-3.5" />
-                                    <span>Ekstrak Otomatis</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    @click="runAiSpendParse('ai')"
-                                    :disabled="aiParsing || !aiRawText.trim()"
-                                    class="px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                                >
-                                    <Loader2 v-if="aiParsing" class="w-4 h-4 animate-spin" />
-                                    <Sparkles v-else class="w-4 h-4" />
-                                    <span>{{ aiParsing ? 'Membaca Laporan...' : 'Analisa dengan AI' }}</span>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Parse Feedback Banner -->
-                    <div
-                        v-if="aiParseStatus"
-                        class="p-3 rounded-xl border text-xs font-medium flex items-center gap-2"
-                        :class="aiParseStatus.used_fallback || !aiParseStatus.ok
-                            ? 'bg-amber-50 border-amber-200 text-amber-800'
-                            : 'bg-emerald-50 border-emerald-200 text-emerald-800'"
-                    >
-                        <AlertTriangle v-if="aiParseStatus.used_fallback || !aiParseStatus.ok" class="w-4 h-4 text-amber-600 shrink-0" />
-                        <CheckCircle2 v-else class="w-4 h-4 text-emerald-600 shrink-0" />
-                        <div>
-                            <span v-if="aiParseStatus.used_fallback">
-                                Mode AI fallback ke Parser Lokal ({{ aiParseStatus.ai_error }}). Berhasil mengekstrak <strong>{{ aiEntries.length }}</strong> entri tanggal.
-                            </span>
-                            <span v-else-if="aiParseStatus.ok">
-                                Berhasil mengekstrak <strong>{{ aiEntries.length }}</strong> entri spend iklan menggunakan <strong>{{ aiParseStatus.model_used }}</strong>. Periksa &amp; edit jika perlu sebelum disimpan.
-                            </span>
-                            <span v-else>
-                                {{ aiParseStatus.ai_error }}
-                            </span>
-                        </div>
-                    </div>
-
-                    <!-- Editable Parsed Entries Preview Table -->
-                    <div v-if="aiEntries.length > 0" class="border border-slate-200 rounded-2xl overflow-hidden">
-                        <div class="overflow-x-auto">
-                            <table class="w-full text-left text-xs text-slate-600 border-collapse">
-                                <thead class="bg-slate-100 text-[11px] font-semibold uppercase text-slate-600">
-                                    <tr>
-                                        <th class="p-2.5 text-center w-10">#</th>
-                                        <th class="p-2.5 min-w-[150px]">Advertiser</th>
-                                        <th class="p-2.5 min-w-[135px]">Tanggal</th>
-                                        <th class="p-2.5 min-w-[130px]">Platform</th>
-                                        <th class="p-2.5 min-w-[140px] text-right">Spend (Sblm PPN)</th>
-                                        <th class="p-2.5 w-20 text-center">PPN %</th>
-                                        <th class="p-2.5 min-w-[130px] text-right">Total (+PPN)</th>
-                                        <th class="p-2.5 w-24 text-center">Total Chat</th>
-                                        <th class="p-2.5 min-w-[100px] text-right">CPL</th>
-                                        <th class="p-2.5 text-center w-12">Hapus</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-y divide-slate-100 bg-white">
-                                    <tr v-for="(row, idx) in aiEntries" :key="idx" class="hover:bg-slate-50">
-                                        <td class="p-2 text-center font-mono text-slate-400">{{ idx + 1 }}</td>
-                                        <td class="p-2">
-                                            <select
-                                                v-model="row.advertiser_user_id"
-                                                :disabled="lockAdvToSelf"
-                                                class="w-full text-xs rounded-lg border-slate-300 py-1 px-2 disabled:bg-slate-100"
-                                            >
-                                                <option v-if="!lockAdvToSelf" :value="null">Umum / Tim</option>
-                                                <option v-for="adv in selectableAdvertisers" :key="adv.id" :value="adv.id">{{ adv.name }}</option>
-                                            </select>
-                                            <div v-if="row.already_exists" class="text-[10px] font-bold text-amber-700 mt-0.5">
-                                                {{ lockAdvToSelf ? 'Tanggal sudah ada (terkunci Adv)' : 'Sudah ada -> akan update' }}
-                                            </div>
-                                        </td>
-                                        <td class="p-2">
-                                            <input type="date" v-model="row.metric_date" class="w-full text-xs rounded-lg border-slate-300 py-1 px-2" />
-                                        </td>
-                                        <td class="p-2">
-                                            <select v-model="row.ad_platform_id" class="w-full text-xs rounded-lg border-slate-300 py-1 px-2">
-                                                <option v-for="p in platforms" :key="p.id" :value="p.id">{{ p.name }}</option>
-                                            </select>
-                                        </td>
-                                        <td class="p-2">
-                                            <input type="number" min="0" step="1000" v-model.number="row.spend_before_tax" class="w-full text-xs text-right rounded-lg border-slate-300 py-1 px-2 font-mono font-bold" />
-                                        </td>
-                                        <td class="p-2">
-                                            <input type="number" min="0" step="0.1" v-model.number="row.tax_percent" class="w-full text-xs text-center rounded-lg border-slate-300 py-1 px-1 font-mono" />
-                                        </td>
-                                        <td class="p-2 text-right font-mono font-bold text-emerald-700">
-                                            {{ formatCurrency(calcRowTotal(row)) }}
-                                        </td>
-                                        <td class="p-2">
-                                            <input type="number" min="0" v-model.number="row.total_chats" class="w-full text-xs text-center rounded-lg border-slate-300 py-1 px-1 font-mono font-bold text-indigo-700" />
-                                        </td>
-                                        <td class="p-2 text-right font-mono font-semibold text-slate-700">
-                                            {{ formatCurrency(calcRowCpl(row)) }}
-                                        </td>
-                                        <td class="p-2 text-center">
-                                            <button type="button" @click="removeAiEntry(idx)" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer">
-                                                <Trash2 class="w-3.5 h-3.5" />
-                                            </button>
-                                        </td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Footer -->
-                <div class="p-4 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div class="flex flex-wrap items-center gap-3 text-xs">
-                        <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200">
-                            <span class="text-slate-400 mr-1">Total Baris:</span>
-                            <strong class="text-slate-800">{{ aiEntries.length }} Hari</strong>
-                        </div>
-                        <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200">
-                            <span class="text-slate-400 mr-1">Spend (+PPN):</span>
-                            <strong class="font-mono text-emerald-700">{{ formatCurrency(aiEntriesSummary.totalSpend) }}</strong>
-                        </div>
-                        <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200">
-                            <span class="text-slate-400 mr-1">Total Chat:</span>
-                            <strong class="font-mono text-indigo-700">{{ aiEntriesSummary.totalChats }}</strong>
-                        </div>
-                        <div class="bg-white px-3 py-1.5 rounded-lg border border-slate-200">
-                            <span class="text-slate-400 mr-1">Rata-rata CPL:</span>
-                            <strong class="font-mono text-slate-800">{{ formatCurrency(aiEntriesSummary.avgCpl) }}</strong>
-                        </div>
-                    </div>
-
-                    <div class="flex items-center gap-2 self-end sm:self-auto">
-                        <button type="button" @click="showAiModal = false" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl transition cursor-pointer">
-                            Tutup
-                        </button>
-                        <button
-                            type="button"
-                            @click="saveAiEntriesBatch"
-                            :disabled="aiSaving || aiEntries.length === 0"
-                            class="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow transition flex items-center gap-2 cursor-pointer"
-                        >
-                            <Loader2 v-if="aiSaving" class="w-4 h-4 animate-spin" />
-                            <span>Simpan Semua ke Spend Iklan ({{ aiEntries.length }} Data)</span>
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <DailyAnalysisAiModal
+            :show="showAiModal"
+            :teams="teams"
+            :selectable-advertisers="selectableAdvertisers"
+            :platforms="platforms"
+            :lock-adv-to-self="lockAdvToSelf"
+            :default-team-id="selectedTeamId"
+            :default-advertiser-id="resolveDefaultAdvertiserId()"
+            :ai-config="aiConfig"
+            @close="showAiModal = false"
+        />
 
         <ConfirmModal
             :show="showDeleteModal"
