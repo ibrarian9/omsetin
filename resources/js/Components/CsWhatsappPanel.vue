@@ -145,7 +145,7 @@ const liveSession = ref<{
     cs_wa_name: string | null;
     qr_data_url: string | null;
     message_count_today: number;
-    available_dates: Array<{ date: string; message_count: number }>;
+    available_dates: Array<{ date: string; message_count: number; chat_count?: number; chats?: number; messages?: number }>;
     last_connected_at: string | null;
     last_synced_at: string | null;
     last_error: string | null;
@@ -1145,6 +1145,8 @@ const sessionStatusMeta = computed(() => {
                             <MetaDateRangePicker
                                 v-model:start-date="captureStartDate"
                                 v-model:end-date="captureEndDate"
+                                :date-stats="liveSession.available_dates"
+                                :show-date-stats-badge="sourceType === 'wa_bridge' && liveSession.status === 'connected'"
                                 align="left"
                             />
                         </div>
@@ -1190,27 +1192,6 @@ const sessionStatusMeta = computed(() => {
                         <p>
                             Mengambil seluruh chat <strong>teks saja</strong> periode <strong>{{ captureRangeLabel }}</strong> lalu menyaring hanya chat yang memiliki ID di pesan ke-1 atau ke-2.
                         </p>
-
-                        <!-- Cached available dates chips -->
-                        <div v-if="liveSession.available_dates?.length" class="space-y-1.5">
-                            <div class="text-[11px] font-bold text-slate-700">
-                                Tombol Pilih Cepat Tanggal ({{ liveSession.available_dates.length }} hari tersedia):
-                            </div>
-                            <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                                <button
-                                    v-for="item in liveSession.available_dates"
-                                    :key="item.date"
-                                    type="button"
-                                    @click="captureStartDate = item.date; captureEndDate = item.date"
-                                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold border-2 shadow-2xs transition cursor-pointer"
-                                    :class="captureStartDate === item.date && captureEndDate === item.date
-                                        ? 'bg-indigo-600 text-white border-indigo-600'
-                                        : 'bg-white text-slate-700 border-slate-300 hover:bg-indigo-50'"
-                                >
-                                    {{ formatDate(item.date) }} ({{ item.message_count }})
-                                </button>
-                            </div>
-                        </div>
 
                         <div v-if="fetchHistoryNotice" class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900 font-medium">
                             {{ fetchHistoryNotice }}

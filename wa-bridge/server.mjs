@@ -1084,15 +1084,31 @@ class SessionManager {
         return this.buildStatusPayload(state);
     }
 
-    countMessagesForDate(state, dateStr) {
+    getDateStats(state, dateStr) {
         const filePath = path.join(state.msgDir, `${dateStr}.jsonl`);
-        if (!fs.existsSync(filePath)) return 0;
+        if (!fs.existsSync(filePath)) return { messageCount: 0, chatCount: 0 };
         try {
             const lines = fs.readFileSync(filePath, 'utf8').trim().split('\n').filter(Boolean);
-            return lines.length;
+            const chatSet = new Set();
+            for (const line of lines) {
+                try {
+                    const row = JSON.parse(line);
+                    if (row?.chat_jid) chatSet.add(row.chat_jid);
+                } catch {
+                    // ignore malformed line
+                }
+            }
+            return {
+                messageCount: lines.length,
+                chatCount: chatSet.size || (lines.length > 0 ? 1 : 0),
+            };
         } catch {
-            return 0;
+            return { messageCount: 0, chatCount: 0 };
         }
+    }
+
+    countMessagesForDate(state, dateStr) {
+        return this.getDateStats(state, dateStr).messageCount;
     }
 
     getAvailableDates(state, limit = 90) {
@@ -1104,9 +1120,11 @@ class SessionManager {
                 .slice(0, limit);
             return files.map((file) => {
                 const date = file.slice(0, 10);
+                const stats = this.getDateStats(state, date);
                 return {
                     date,
-                    message_count: this.countMessagesForDate(state, date),
+                    chat_count: stats.chatCount,
+                    message_count: stats.messageCount,
                 };
             }).filter((item) => item.message_count > 0);
         } catch {

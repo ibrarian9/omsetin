@@ -9,18 +9,39 @@ interface PresetOption {
     end: string;
 }
 
+interface DateStatsInput {
+    date: string;
+    chat_count?: number | null;
+    chats?: number | null;
+    message_count?: number | null;
+    messages?: number | null;
+}
+
+interface NormalizedDateStat {
+    date: string;
+    chatCount: number | null;
+    messageCount: number;
+    displayCount: number;
+    unit: 'chat' | 'pesan';
+    tooltip: string;
+}
+
 const props = withDefaults(defineProps<{
     startDate?: string;
     endDate?: string;
     allowClear?: boolean;
     emptyLabel?: string;
     align?: 'left' | 'right';
+    dateStats?: DateStatsInput[];
+    showDateStatsBadge?: boolean;
 }>(), {
     startDate: '',
     endDate: '',
     allowClear: false,
     emptyLabel: 'Semua Tanggal',
     align: 'right',
+    dateStats: undefined,
+    showDateStatsBadge: false,
 });
 
 const emit = defineEmits<{
@@ -30,7 +51,8 @@ const emit = defineEmits<{
 }>();
 
 const containerRef = ref<HTMLElement | null>(null);
-const effectiveAlign = ref<'left' | 'right'>(props.align);
+const popoverRef = ref<HTMLElement | null>(null);
+const popoverPosition = ref<{ top: number; left: number }>({ top: 0, left: 12 });
 const isOpen = ref(false);
 
 const draftStart = ref(props.startDate || '');
@@ -149,6 +171,99 @@ function formatRangeHuman(s: string, e: string): string {
 
 const triggerRangeText = computed(() => formatRangeHuman(props.startDate || '', props.endDate || ''));
 const draftRangeText = computed(() => formatRangeHuman(draftStart.value, draftEnd.value) || props.emptyLabel);
+
+const normalizedDateStats = computed<NormalizedDateStat[]>(() => {
+    const rawList = Array.isArray(props.dateStats) ? props.dateStats : [];
+    const byDate = new Map<string, NormalizedDateStat>();
+
+    for (const raw of rawList) {
+        if (!raw?.date) continue;
+        const rawChat = raw.chat_count ?? raw.chats;
+        const chatCount = rawChat !== undefined && rawChat !== null ? Math.max(0, Number(rawChat) || 0) : null;
+        const messageCount = Math.max(0, Number(raw.message_count ?? raw.messages ?? 0) || 0);
+        const displayCount = chatCount !== null && chatCount > 0 ? chatCount : messageCount;
+        const unit: 'chat' | 'pesan' = chatCount !== null && chatCount > 0 ? 'chat' : 'pesan';
+        if (displayCount <= 0) continue;
+
+        const tooltipParts: string[] = [formatShortDateId(raw.date)];
+        if (chatCount !== null && chatCount > 0) {
+            tooltipParts.push(`${chatCount} chat`);
+        }
+        if (messageCount > 0 && messageCount !== chatCount) {
+            tooltipParts.push(`${messageCount} pesan`);
+        } else if (chatCount === null) {
+            tooltipParts.push(`${messageCount} pesan`);
+        }
+
+        byDate.set(raw.date, {
+            date: raw.date,
+            chatCount,
+            messageCount,
+            displayCount,
+            unit,
+            tooltip: tooltipParts.join(' • '),
+        });
+    }
+
+    return Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
+});
+
+const dateStatsMap = computed<Record<string, NormalizedDateStat>>(() => {
+    const map: Record<string, NormalizedDateStat> = {};
+    for (const item of normalizedDateStats.value) {
+        map[item.date] = item;
+    }
+    return map;
+});
+
+const hasDateStatsMode = computed(() => props.showDateStatsBadge || normalizedDateStats.value.length > 0);
+
+function summarizeStatsForRange(start: string, end: string) {
+    let totalDisplay = 0;
+    let totalChats = 0;
+    let totalMessages = 0;
+    let hasChatBreakdown = false;
+
+    const s = start || end;
+    const e = end || start;
+    if (!s || !e) {
+        return { totalDisplay: 0, totalChats: 0, totalMessages: 0, label: '0 chat' };
+    }
+    const [boundStart, boundEnd] = s <= e ? [s, e] : [e, s];
+
+    for (const item of normalizedDateStats.value) {
+        if (item.date >= boundStart && item.date <= boundEnd) {
+            totalDisplay += item.displayCount;
+            totalMessages += item.messageCount;
+            if (item.chatCount !== null && item.chatCount > 0) {
+                totalChats += item.chatCount;
+                hasChatBreakdown = true;
+            }
+        }
+    }
+
+    const primaryCount = hasChatBreakdown ? totalChats : totalMessages;
+    const primaryUnit = hasChatBreakdown ? 'chat' : 'pesan';
+    const label = primaryCount > 0 ? `${primaryCount.toLocaleString('id-ID')} ${primaryUnit}` : '0 chat';
+
+    return {
+        totalDisplay,
+        totalChats,
+        totalMessages,
+        label,
+    };
+}
+
+const appliedRangeStats = computed(() => summarizeStatsForRange(props.startDate || '', props.endDate || ''));
+const draftRangeStats = computed(() => summarizeStatsForRange(previewBounds.value.start, previewBounds.value.end));
+
+function selectAvailableDate(ymd: string) {
+    draftStart.value = ymd;
+    draftEnd.value = ymd;
+    pickingPhase.value = 'start';
+    hoverYmd.value = '';
+    focusMonthsForDate(ymd);
+}
 
 const monthFormatter = new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' });
 const weekdayLabels = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
@@ -277,27 +392,46 @@ async function openPicker() {
     } else {
         focusMonthsForDate(toYmd(new Date()));
     }
+    updatePopoverPosition();
     isOpen.value = true;
     await nextTick();
-    updateAlignment();
+    updatePopoverPosition();
 }
 
-function updateAlignment() {
+function updatePopoverPosition() {
     const el = containerRef.value;
-    if (!el) {
-        effectiveAlign.value = props.align;
-        return;
+    if (!el) return;
+
+    const triggerRect = el.getBoundingClientRect();
+    const margin = 12;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = popoverRef.value?.offsetWidth || Math.min(vw - margin * 2, 720);
+    const height = popoverRef.value?.offsetHeight || 420;
+
+    let left = props.align === 'right'
+        ? triggerRect.right - width
+        : triggerRect.left;
+
+    const maxLeft = Math.max(margin, vw - width - margin);
+    left = Math.min(Math.max(margin, left), maxLeft);
+
+    const spaceBelow = vh - triggerRect.bottom - margin;
+    const spaceAbove = triggerRect.top - margin;
+    let top = triggerRect.bottom + 8;
+
+    if (spaceBelow < height && spaceAbove > spaceBelow) {
+        top = Math.max(margin, triggerRect.top - height - 8);
+    } else if (top + height > vh - margin) {
+        top = Math.max(margin, vh - height - margin);
     }
-    const rect = el.getBoundingClientRect();
-    const popoverWidth = Math.min(window.innerWidth - 24, 680);
-    if (props.align === 'right') {
-        effectiveAlign.value = rect.right < popoverWidth + 12 && window.innerWidth - rect.left >= popoverWidth + 12
-            ? 'left'
-            : 'right';
-    } else {
-        effectiveAlign.value = window.innerWidth - rect.left < popoverWidth + 12 && rect.right >= popoverWidth + 12
-            ? 'right'
-            : 'left';
+
+    popoverPosition.value = { top, left };
+}
+
+function handleViewportChange() {
+    if (isOpen.value) {
+        updatePopoverPosition();
     }
 }
 
@@ -354,9 +488,22 @@ watch(
     }
 );
 
+watch(
+    () => normalizedDateStats.value.length,
+    async () => {
+        if (isOpen.value) {
+            await nextTick();
+            updatePopoverPosition();
+        }
+    }
+);
+
 function handleClickOutside(event: MouseEvent) {
     if (!isOpen.value) return;
-    if (containerRef.value && !containerRef.value.contains(event.target as Node)) {
+    const target = event.target as Node;
+    const inTrigger = !!containerRef.value?.contains(target);
+    const inPopover = !!popoverRef.value?.contains(target);
+    if (!inTrigger && !inPopover) {
         cancelPicker();
     }
 }
@@ -370,11 +517,15 @@ function handleKeydown(event: KeyboardEvent) {
 onMounted(() => {
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeydown);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
 });
 
 onBeforeUnmount(() => {
     document.removeEventListener('mousedown', handleClickOutside);
     document.removeEventListener('keydown', handleKeydown);
+    window.removeEventListener('resize', handleViewportChange);
+    window.removeEventListener('scroll', handleViewportChange, true);
 });
 </script>
 
@@ -384,7 +535,7 @@ onBeforeUnmount(() => {
         <button
             type="button"
             @click="toggleOpen"
-            class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border bg-white hover:bg-slate-50 text-xs transition shadow-2xs cursor-pointer"
+            class="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl border bg-white hover:bg-slate-50 text-xs transition shadow-2xs cursor-pointer"
             :class="isOpen ? 'border-indigo-500 ring-2 ring-indigo-500/20 text-slate-900' : 'border-slate-300 text-slate-700'"
         >
             <CalendarDays class="w-4 h-4 text-indigo-600 shrink-0" />
@@ -392,60 +543,104 @@ onBeforeUnmount(() => {
             <span v-if="triggerRangeText" class="text-slate-500 font-medium whitespace-nowrap">
                 : {{ triggerRangeText }}
             </span>
+            <span
+                v-if="hasDateStatsMode"
+                class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap"
+                :class="(appliedRangeStats.totalChats > 0 || appliedRangeStats.totalMessages > 0)
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-slate-100 text-slate-500 border border-slate-200'"
+                :title="appliedRangeStats.totalMessages > 0 && appliedRangeStats.totalMessages !== appliedRangeStats.totalChats ? `${appliedRangeStats.totalChats} chat (${appliedRangeStats.totalMessages} pesan)` : appliedRangeStats.label"
+            >
+                {{ appliedRangeStats.label }}
+            </span>
             <ChevronDown
                 class="w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150"
                 :class="{ 'rotate-180 text-indigo-600': isOpen }"
             />
         </button>
 
-        <!-- Meta Ads Manager Popover Panel -->
-        <div
-            v-if="isOpen"
-            class="absolute z-50 mt-2 w-[min(calc(100vw-1.5rem),690px)] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
-            :class="effectiveAlign === 'right' ? 'right-0' : 'left-0'"
-        >
+        <!-- Meta Ads Manager Popover Panel (teleported to body so overflow-hidden cards never clip it) -->
+        <Teleport to="body">
+            <div
+                v-if="isOpen"
+                ref="popoverRef"
+                :style="{ top: `${popoverPosition.top}px`, left: `${popoverPosition.left}px`, zIndex: 9999 }"
+                class="fixed w-[min(calc(100vw-1.5rem),720px)] max-h-[calc(100vh-24px)] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            >
             <div class="flex flex-col md:flex-row">
                 <!-- Left Presets Sidebar (Meta Radio Style) -->
-                <div class="w-full md:w-44 border-b md:border-b-0 md:border-r border-slate-100 bg-slate-50/60 p-2.5 space-y-0.5">
-                    <div class="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Rentang Cepat
-                    </div>
-                    <button
-                        v-for="preset in presets"
-                        :key="preset.id"
-                        type="button"
-                        @click="selectPreset(preset)"
-                        class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition cursor-pointer"
-                        :class="draftPresetId === preset.id
-                            ? 'bg-indigo-50 text-indigo-700 font-bold'
-                            : 'text-slate-700 hover:bg-slate-100'"
-                    >
-                        <span
-                            class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 transition"
-                            :class="draftPresetId === preset.id ? 'border-indigo-600' : 'border-slate-300 bg-white'"
+                <div class="w-full md:w-48 border-b md:border-b-0 md:border-r border-slate-100 bg-slate-50/60 p-2.5 space-y-0.5 flex flex-col justify-between">
+                    <div class="space-y-0.5">
+                        <div class="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Rentang Cepat
+                        </div>
+                        <button
+                            v-for="preset in presets"
+                            :key="preset.id"
+                            type="button"
+                            @click="selectPreset(preset)"
+                            class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition cursor-pointer"
+                            :class="draftPresetId === preset.id
+                                ? 'bg-indigo-50 text-indigo-700 font-bold'
+                                : 'text-slate-700 hover:bg-slate-100'"
                         >
                             <span
-                                v-if="draftPresetId === preset.id"
-                                class="w-2 h-2 rounded-full bg-indigo-600"
-                            ></span>
-                        </span>
-                        <span class="truncate">{{ preset.label }}</span>
-                    </button>
+                                class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 transition"
+                                :class="draftPresetId === preset.id ? 'border-indigo-600' : 'border-slate-300 bg-white'"
+                            >
+                                <span
+                                    v-if="draftPresetId === preset.id"
+                                    class="w-2 h-2 rounded-full bg-indigo-600"
+                                ></span>
+                            </span>
+                            <span class="truncate">{{ preset.label }}</span>
+                        </button>
 
-                    <div
-                        class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left"
-                        :class="draftPresetId === 'custom' ? 'bg-indigo-50 text-indigo-700 font-bold' : 'text-slate-500'"
-                    >
-                        <span
-                            class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0"
-                            :class="draftPresetId === 'custom' ? 'border-indigo-600' : 'border-slate-300 bg-white'"
+                        <div
+                            class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left"
+                            :class="draftPresetId === 'custom' ? 'bg-indigo-50 text-indigo-700 font-bold' : 'text-slate-500'"
                         >
                             <span
-                                v-if="draftPresetId === 'custom'"
-                                class="w-2 h-2 rounded-full bg-indigo-600"
-                            ></span>
-                        </span>
-                        <span>Kustom</span>
+                                class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0"
+                                :class="draftPresetId === 'custom' ? 'border-indigo-600' : 'border-slate-300 bg-white'"
+                            >
+                                <span
+                                    v-if="draftPresetId === 'custom'"
+                                    class="w-2 h-2 rounded-full bg-indigo-600"
+                                ></span>
+                            </span>
+                            <span>Kustom</span>
+                        </div>
+                    </div>
+
+                    <!-- Available Chat Dates Inside Dropdown -->
+                    <div v-if="normalizedDateStats.length > 0" class="pt-2 mt-2 border-t border-slate-200/80">
+                        <div class="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Tanggal Ada Chat ({{ normalizedDateStats.length }})
+                        </div>
+                        <div class="max-h-28 md:max-h-40 overflow-y-auto space-y-0.5 pr-0.5">
+                            <button
+                                v-for="item in normalizedDateStats"
+                                :key="item.date"
+                                type="button"
+                                @click="selectAvailableDate(item.date)"
+                                :title="item.tooltip"
+                                class="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer"
+                                :class="draftStart === item.date && draftEnd === item.date
+                                    ? 'bg-indigo-600 text-white font-bold shadow-2xs'
+                                    : 'text-slate-700 hover:bg-indigo-50'"
+                            >
+                                <span class="truncate">{{ formatShortDateId(item.date) }}</span>
+                                <span
+                                    class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0"
+                                    :class="draftStart === item.date && draftEnd === item.date
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-emerald-100 text-emerald-800'"
+                                >
+                                    {{ item.displayCount }} {{ item.unit }}
+                                </span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -494,8 +689,10 @@ onBeforeUnmount(() => {
                                     type="button"
                                     @click="onDayClick(cell.ymd)"
                                     @mouseenter="onDayMouseEnter(cell.ymd)"
-                                    class="relative h-8 w-full flex items-center justify-center text-[11px] transition cursor-pointer"
+                                    :title="dateStatsMap[cell.ymd]?.tooltip"
+                                    class="relative w-full flex flex-col items-center justify-center text-[11px] transition cursor-pointer"
                                     :class="[
+                                        hasDateStatsMode ? 'h-10 leading-tight' : 'h-8',
                                         !cell.isCurrentMonth ? 'text-slate-300' : 'text-slate-700',
                                         isInRange(cell.ymd) ? 'bg-indigo-50 text-indigo-900 font-semibold rounded-none' : '',
                                         isRangeStart(cell.ymd) && isRangeEnd(cell.ymd)
@@ -510,7 +707,16 @@ onBeforeUnmount(() => {
                                             : '',
                                     ]"
                                 >
-                                    {{ cell.day }}
+                                    <span>{{ cell.day }}</span>
+                                    <span
+                                        v-if="hasDateStatsMode && dateStatsMap[cell.ymd]"
+                                        class="text-[9px] font-bold px-1 rounded-full leading-tight"
+                                        :class="(isRangeStart(cell.ymd) || isRangeEnd(cell.ymd))
+                                            ? 'bg-white/25 text-white'
+                                            : (cell.isCurrentMonth ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-400')"
+                                    >
+                                        {{ dateStatsMap[cell.ymd].displayCount }}
+                                    </span>
                                 </button>
                             </div>
                         </div>
@@ -535,8 +741,8 @@ onBeforeUnmount(() => {
                         </div>
 
                         <div class="flex items-center justify-between sm:justify-end gap-2">
-                            <span class="text-[10px] text-slate-400 hidden lg:inline">
-                                {{ draftRangeText }}
+                            <span class="text-[10px] text-slate-500 font-medium hidden lg:inline">
+                                {{ draftRangeText }}<template v-if="hasDateStatsMode"> &bull; <strong class="text-emerald-700">{{ draftRangeStats.label }}</strong></template>
                             </span>
                             <button
                                 v-if="allowClear && (draftStart || draftEnd)"
@@ -565,7 +771,8 @@ onBeforeUnmount(() => {
                     </div>
                 </div>
             </div>
-        </div>
+            </div>
+        </Teleport>
     </div>
 </template>
 

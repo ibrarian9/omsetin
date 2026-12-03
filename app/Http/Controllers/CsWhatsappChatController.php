@@ -163,7 +163,7 @@ class CsWhatsappChatController extends Controller
                 ? "Permintaan riwayat sudah dikirim untuk {$requestedChats} percakapan aktif. Tunggu beberapa detik lalu cek lagi, atau gunakan Upload .txt jika riwayat di server WA terbatas."
                 : ($trackedCount === 0
                     ? "WA baru terhubung & belum menerima sinkronisasi daftar chat dari HP. Tunggu 15–30 detik atau buka/kirim 1 chat di HP lalu klik Tarik Riwayat lagi."
-                    : "Belum ada pesan di periode {$rangeLabel}. Coba pilih tanggal pada Tombol Pilih Cepat Tanggal atau gunakan Upload .txt."));
+                    : "Belum ada pesan di periode {$rangeLabel}. Coba pilih tanggal yang tersedia pada dropdown Rentang Tanggal atau gunakan Upload .txt."));
 
         return response()->json([
             'ok' => (bool) ($bridgeRes['ok'] ?? true),
