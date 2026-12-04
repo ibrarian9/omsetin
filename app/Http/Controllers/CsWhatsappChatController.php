@@ -102,7 +102,10 @@ class CsWhatsappChatController extends Controller
                 'status' => $nextStatus,
                 'cs_phone' => $nextPhone,
                 'cs_wa_name' => $nextWaName,
-                'last_connected_at' => $nextStatus === 'connected' ? now() : $session->last_connected_at,
+                'last_connected_at' => $nextStatus === 'connected'
+                    ? ($this->parseBridgeTimestamp($bridgeRes['last_connected_at'] ?? null) ?? now())
+                    : $session->last_connected_at,
+                'last_synced_at' => $this->parseBridgeTimestamp($bridgeRes['last_synced_at'] ?? null) ?? $session->last_synced_at,
                 'last_error' => $bridgeRes['error'] ?? $bridgeRes['last_error'] ?? null,
             ]);
         } else {
@@ -174,10 +177,10 @@ class CsWhatsappChatController extends Controller
         $notice = $messagesOnTarget > 0
             ? "Berhasil menemukan {$messagesOnTarget} pesan teks{$chatSuffix} pada periode {$rangeLabel}."
             : ($requestedChats > 0
-                ? "Permintaan riwayat sudah dikirim untuk {$requestedChats} percakapan aktif. Tunggu beberapa detik lalu cek lagi, atau gunakan Upload .txt jika riwayat di server WA terbatas."
+                ? "Permintaan riwayat lama sudah dikirim untuk {$requestedChats} percakapan. Jika chat terbaru setelah terputus belum masuk, klik Scan QR Ulang pada Langkah 1 atau gunakan Upload .txt."
                 : ($trackedCount === 0
-                    ? "WA baru terhubung & belum menerima sinkronisasi daftar chat dari HP. Tunggu 15–30 detik atau buka/kirim 1 chat di HP lalu klik Tarik Riwayat lagi."
-                    : "Belum ada pesan di periode {$rangeLabel}. Coba pilih tanggal yang tersedia pada dropdown Rentang Tanggal atau gunakan Upload .txt."));
+                    ? "WA belum menerima sinkronisasi daftar chat dari HP. Klik Scan QR Ulang pada Langkah 1 atau buka 1 chat di HP lalu klik Tarik Riwayat lagi."
+                    : "Belum ada pesan di periode {$rangeLabel}. Klik Scan QR Ulang untuk menarik chat terbaru dari HP, pilih tanggal lain, atau gunakan Upload .txt."));
 
         return response()->json([
             'ok' => (bool) ($bridgeRes['ok'] ?? true),
@@ -217,8 +220,10 @@ class CsWhatsappChatController extends Controller
             'last_message_at' => $bridgePayload['last_message_at'] ?? null,
             'available_dates' => array_values((array) ($bridgePayload['available_dates'] ?? [])),
             'tracked_chats_count' => (int) ($bridgePayload['tracked_chats_count'] ?? 0),
+            'syncing_history' => (bool) ($bridgePayload['syncing_history'] ?? false),
             'last_connected_at' => $session->last_connected_at?->toIso8601String(),
             'last_synced_at' => $session->last_synced_at?->toIso8601String(),
+            'last_history_sync_at' => $this->parseBridgeTimestamp($bridgePayload['last_history_sync_at'] ?? null)?->toIso8601String(),
             'last_checked_at' => $bridgePayload['last_checked_at'] ?? null,
             'last_error' => $session->last_error,
         ];

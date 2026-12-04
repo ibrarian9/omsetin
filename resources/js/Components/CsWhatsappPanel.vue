@@ -151,8 +151,10 @@ const liveSession = ref<{
     message_count_today: number;
     last_message_time_today: string | null;
     available_dates: Array<{ date: string; message_count: number; chat_count?: number; chats?: number; messages?: number }>;
+    syncing_history: boolean;
     last_connected_at: string | null;
     last_synced_at: string | null;
+    last_history_sync_at: string | null;
     last_checked_at: string | null;
     last_error: string | null;
 }>({
@@ -165,8 +167,10 @@ const liveSession = ref<{
     message_count_today: 0,
     last_message_time_today: null,
     available_dates: [],
+    syncing_history: false,
     last_connected_at: dbSession.value?.last_connected_at || null,
     last_synced_at: dbSession.value?.last_synced_at || null,
+    last_history_sync_at: null,
     last_checked_at: null,
     last_error: dbSession.value?.last_error || null,
 });
@@ -189,9 +193,10 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 let pollMode: 'fast' | 'live' | null = null;
 let statusInFlight: Promise<void> | null = null;
 let lastAlertedSessionError: string | null = null;
+let postConnectFastPollUntilMs = 0;
 
 function describeStatusForNotice(status: string, csPhone: string | null, lastMsgTime: string | null = null): { text: string; tone: 'info' | 'success' | 'warn' } {
-    const timeSuffix = lastMsgTime ? ` Pesan terakhir hari ini pukul ${lastMsgTime}.` : '';
+    const timeSuffix = lastMsgTime ? ` Pesan terakhir terekam hari ini pukul ${lastMsgTime} WIB.` : '';
     switch (status) {
         case 'connected':
             return { text: (csPhone ? `WA Business terhubung (${csPhone}).` : 'WA Business sudah terhubung.') + timeSuffix, tone: 'success' };
@@ -215,8 +220,11 @@ function stopPolling() {
 }
 
 function startPollingIfNeeded() {
+    const inFastSyncWindow =
+        liveSession.value.status === 'connected' &&
+        (liveSession.value.syncing_history || Date.now() < postConnectFastPollUntilMs);
     const desiredMode =
-        liveSession.value.status === 'qr' || liveSession.value.status === 'connecting'
+        liveSession.value.status === 'qr' || liveSession.value.status === 'connecting' || inFastSyncWindow
             ? 'fast'
             : liveSession.value.status === 'connected'
               ? 'live'
@@ -233,7 +241,7 @@ function startPollingIfNeeded() {
 
     stopPolling();
     pollMode = desiredMode;
-    const intervalMs = desiredMode === 'fast' ? 2000 : 30000;
+    const intervalMs = desiredMode === 'fast' ? 2500 : 30000;
     pollTimer = setInterval(() => {
         refreshSessionStatus(true);
     }, intervalMs);
@@ -278,8 +286,10 @@ async function refreshSessionStatus(silent = false): Promise<void> {
                     message_count_today: Number(data.session.message_count_today || 0),
                     last_message_time_today: data.session.last_message_time_today || null,
                     available_dates: Array.isArray(data.session.available_dates) ? data.session.available_dates : [],
+                    syncing_history: Boolean(data.session.syncing_history),
                     last_connected_at: data.session.last_connected_at || null,
                     last_synced_at: data.session.last_synced_at || null,
+                    last_history_sync_at: data.session.last_history_sync_at || null,
                     last_checked_at: data.session.last_checked_at || null,
                     last_error: friendlySessionErr,
                 };
@@ -292,6 +302,7 @@ async function refreshSessionStatus(silent = false): Promise<void> {
                 }
 
                 if (prevStatus !== 'connected' && liveSession.value.status === 'connected') {
+                    postConnectFastPollUntilMs = Date.now() + 35000;
                     notifySuccess(liveSession.value.cs_phone ? `WA Business terhubung (${liveSession.value.cs_phone}).` : 'WA Business berhasil terhubung.', 'WA Terhubung');
                     router.reload({ only: ['waCsPhones', 'waSessions'] });
                 }
@@ -342,9 +353,13 @@ async function connectWhatsapp(forceQr = false) {
             liveSession.value = {
                 ...liveSession.value,
                 ...data.session,
+                syncing_history: Boolean(data.session.syncing_history),
                 last_error: data.session.last_error ? toFriendlyErrorMessage(data.session.last_error) : null,
                 available_dates: Array.isArray(data.session.available_dates) ? data.session.available_dates : liveSession.value.available_dates,
             };
+        }
+        if (forceQr || liveSession.value.status === 'connected') {
+            postConnectFastPollUntilMs = Date.now() + 35000;
         }
         startPollingIfNeeded();
         if (!data.reachable || !data.ok) {
@@ -384,11 +399,14 @@ async function disconnectWhatsapp() {
             message_count_today: 0,
             last_message_time_today: null,
             available_dates: [],
+            syncing_history: false,
             last_connected_at: null,
             last_synced_at: null,
+            last_history_sync_at: null,
             last_checked_at: null,
             last_error: null,
         };
+        postConnectFastPollUntilMs = 0;
         router.reload({ only: ['waCsPhones', 'waSessions'] });
         notifySuccess('Koneksi WA Business diputuskan.', 'WA Diputuskan');
     } catch (err: any) {
@@ -417,9 +435,12 @@ async function fetchOlderWaHistory() {
             liveSession.value = {
                 ...liveSession.value,
                 ...data.session,
+                syncing_history: Boolean(data.session.syncing_history),
                 available_dates: Array.isArray(data.session.available_dates) ? data.session.available_dates : liveSession.value.available_dates,
             };
         }
+        postConnectFastPollUntilMs = Date.now() + 15000;
+        startPollingIfNeeded();
         if (!data.ok && data.error) {
             const msg = toFriendlyErrorMessage(data.error, 'Gagal menarik riwayat chat WA.');
             analyzeError.value = msg;
@@ -441,6 +462,7 @@ watch(
     () => [selectedTeamId.value, selectedCsUserId.value],
     () => {
         stopPolling();
+        postConnectFastPollUntilMs = 0;
         lastAnalyzeResult.value = null;
         analyzeError.value = null;
         fetchHistoryNotice.value = null;

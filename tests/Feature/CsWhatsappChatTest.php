@@ -1955,10 +1955,12 @@ TXT;
                 'session_key' => $sessionKey,
                 'status' => 'connected',
                 'socket_open' => true,
+                'syncing_history' => true,
                 'cs_phone' => '6281111111111',
                 'cs_name' => 'Viona',
                 'last_connected_at' => '2026-12-03T18:05:00.000Z',
                 'last_synced_at' => '2026-12-04T09:15:30+07:00',
+                'last_history_sync_at' => '2026-12-04T09:15:45+07:00',
                 'message_count_today' => 3,
                 'last_message_time_today' => '09:15',
             ], 200),
@@ -1967,8 +1969,10 @@ TXT;
         $this->actingAs($csViona)
             ->getJson("/cs-activity/wa/status?team_id={$team->id}&cs_user_id={$csViona->id}")
             ->assertOk()
+            ->assertJsonPath('session.syncing_history', true)
             ->assertJsonPath('session.last_connected_at', '2026-12-04T01:05:00+07:00')
-            ->assertJsonPath('session.last_synced_at', '2026-12-04T09:15:30+07:00');
+            ->assertJsonPath('session.last_synced_at', '2026-12-04T09:15:30+07:00')
+            ->assertJsonPath('session.last_history_sync_at', '2026-12-04T09:15:45+07:00');
 
         // 2. Multi-day AI batch where SAME customer chats on two distinct dates preserves both dates + 24h WIB time normalization
         $multiDayRaw = <<<'TXT'

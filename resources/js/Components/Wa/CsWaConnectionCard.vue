@@ -8,6 +8,7 @@ import {
     RefreshCw,
     WifiOff,
 } from 'lucide-vue-next';
+import { formatDateTime } from '@/utils/date';
 
 defineProps<{
     teams: any[];
@@ -27,6 +28,10 @@ defineProps<{
         qr_data_url: string | null;
         message_count_today: number;
         last_message_time_today?: string | null;
+        syncing_history?: boolean;
+        last_connected_at?: string | null;
+        last_synced_at?: string | null;
+        last_history_sync_at?: string | null;
         last_checked_at?: string | null;
         last_error: string | null;
     };
@@ -131,9 +136,19 @@ const emit = defineEmits<{
                         <div class="text-[11px] text-slate-500 mt-1">
                             <strong>{{ liveSession.message_count_today }}</strong> pesan terekam hari ini
                             <template v-if="liveSession.last_message_time_today">
-                                &bull; Terakhir pukul
+                                &bull; Pesan terakhir terekam pukul
                                 <strong class="font-mono text-slate-800">{{ liveSession.last_message_time_today }} WIB</strong>
                             </template>
+                        </div>
+                        <div v-if="liveSession.last_connected_at" class="text-[10px] text-slate-500 mt-0.5">
+                            Tersambung: <span class="font-mono text-slate-700">{{ formatDateTime(liveSession.last_connected_at) }}</span>
+                        </div>
+                        <div
+                            v-if="liveSession.syncing_history"
+                            class="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[10px] font-semibold text-sky-800"
+                        >
+                            <Loader2 class="w-3 h-3 animate-spin" />
+                            Sedang menyinkronkan riwayat chat terbaru dari HP...
                         </div>
                         <div
                             v-if="liveSession.socket_open === false"
@@ -202,6 +217,19 @@ const emit = defineEmits<{
                     >
                         <RefreshCw class="w-3.5 h-3.5" :class="pollingBusy ? 'animate-spin' : ''" />
                         {{ pollingBusy ? 'Memeriksa...' : 'Cek Status' }}
+                    </button>
+
+                    <button
+                        v-if="liveSession.status === 'connected'"
+                        type="button"
+                        :disabled="connectBusy || disconnectBusy"
+                        @click="emit('connect', true)"
+                        title="Buat QR baru tanpa menghapus data chat yang sudah tersimpan untuk menarik ulang pesan terbaru dari HP"
+                        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-800 border-2 border-amber-300 hover:bg-amber-100 disabled:opacity-50 text-xs font-bold shadow-xs transition cursor-pointer"
+                    >
+                        <Loader2 v-if="connectBusy" class="w-3.5 h-3.5 animate-spin" />
+                        <QrCode v-else class="w-3.5 h-3.5" />
+                        Scan QR Ulang
                     </button>
 
                     <button

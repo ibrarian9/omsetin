@@ -90,6 +90,8 @@ export class SessionManager {
                 dbPath: null,
                 lastConnectedAt: null,
                 lastSyncedAt: null,
+                lastHistorySyncAt: null,
+                expectingHistorySyncUntilMs: 0,
                 lastCheckedAt: null,
                 lastError: null,
                 reconnectAttempts: 0,
@@ -450,7 +452,7 @@ export class SessionManager {
             return state.connectPromise;
         }
         if (this.isSocketHealthy(state) && !forceQr) {
-            return this.buildStatusPayload(state);
+            return this.refreshSession(sessionKey);
         }
 
         state.connectPromise = this._connectImpl(state, { forceQr }).finally(() => {
@@ -506,9 +508,13 @@ export class SessionManager {
         state.csName = '';
         state.lastConnectedAt = null;
         state.lastSyncedAt = null;
+        state.lastHistorySyncAt = null;
+        state.expectingHistorySyncUntilMs = 0;
         state.contacts.clear();
         state.oldestByChat.clear();
         state.latestActivityByChat.clear();
+        state.recentMessages.clear();
+        state.recentMessageTimestamps.clear();
         state.contactsBuffer.clear();
         state.oldestBuffer.clear();
     }
@@ -524,6 +530,12 @@ export class SessionManager {
 
         if (state.sock) {
             try {
+                if (forceQr && state.status === 'connected') {
+                    await Promise.race([
+                        state.sock.logout().catch(() => {}),
+                        new Promise((r) => setTimeout(r, 1500)),
+                    ]);
+                }
                 state.sock.ev.removeAllListeners();
                 state.sock.end(undefined);
             } catch {
@@ -644,6 +656,15 @@ export class SessionManager {
 
             if (events['messaging-history.set']) {
                 const hist = events['messaging-history.set'];
+                state.lastHistorySyncAt = formatIsoTz();
+                if (hist.progress === 100) {
+                    state.expectingHistorySyncUntilMs = 0;
+                } else {
+                    state.expectingHistorySyncUntilMs = Math.max(
+                        state.expectingHistorySyncUntilMs || 0,
+                        Date.now() + 15000
+                    );
+                }
                 if (Array.isArray(hist.chats)) {
                     for (const chat of hist.chats) {
                         const jid = chat?.id ? (jidNormalizedUser(chat.id) || chat.id) : '';
@@ -725,6 +746,7 @@ export class SessionManager {
             state.lastError = null;
             state.reconnectAttempts = 0;
             state.qrAutoRetries = 0;
+            state.expectingHistorySyncUntilMs = Date.now() + 45000;
             bridgeLog(state.sessionKey, 'QR ter-scan (pairing terdeteksi)');
         }
 
@@ -760,7 +782,12 @@ export class SessionManager {
 
             this.bindStateDatabase(state, resolvedCsPhone, resolvedCsName, true);
             state.lastConnectedAt = formatIsoTz();
-            state.lastSyncedAt = state.lastConnectedAt;
+            if (!state.lastSyncedAt) {
+                state.lastSyncedAt = state.lastConnectedAt;
+            }
+            if (!state.expectingHistorySyncUntilMs && !authState.creds?.accountSyncCounter) {
+                state.expectingHistorySyncUntilMs = Date.now() + 30000;
+            }
 
             await saveCreds().catch(() => {});
             this.persistMeta(state);
@@ -903,7 +930,10 @@ export class SessionManager {
         if (state.sock) {
             try {
                 if (logout && state.status === 'connected') {
-                    await state.sock.logout().catch(() => {});
+                    await Promise.race([
+                        state.sock.logout().catch(() => {}),
+                        new Promise((r) => setTimeout(r, 2000)),
+                    ]);
                 }
                 state.sock.ev.removeAllListeners();
                 state.sock.end(undefined);
@@ -1114,6 +1144,8 @@ export class SessionManager {
             database_file: state.dbFile || null,
             last_connected_at: state.lastConnectedAt,
             last_synced_at: state.lastSyncedAt,
+            last_history_sync_at: state.lastHistorySyncAt,
+            syncing_history: Boolean(this.isSocketHealthy(state) && state.expectingHistorySyncUntilMs > Date.now()),
             last_checked_at: state.lastCheckedAt,
             last_error: state.lastError,
             message_count_today: todayStats.messageCount,
@@ -1170,7 +1202,9 @@ export class SessionManager {
         const ingestMarkerBefore = state.lastIngestAtMs || 0;
         for (const entry of candidates) {
             try {
-                await state.sock.fetchMessageHistory(50, entry.info.key, entry.info.ts);
+                // Baileys sends oldestMsgTimestampMs (milliseconds); stored chat index timestamps are seconds
+                const anchorTsMs = entry.info.ts > 1e12 ? Math.trunc(entry.info.ts) : Math.trunc(entry.info.ts) * 1000;
+                await state.sock.fetchMessageHistory(50, entry.info.key, anchorTsMs);
                 requestedChats += 1;
                 await new Promise((r) => setTimeout(r, 35));
             } catch {

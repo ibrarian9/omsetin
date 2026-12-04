@@ -102,16 +102,22 @@ export function isIgnoredChatJid(jid) {
 
 export function unwrapTimestampSeconds(rawTs) {
     if (!rawTs) return Math.floor(Date.now() / 1000);
-    if (typeof rawTs === 'number') return rawTs > 1e12 ? Math.floor(rawTs / 1000) : rawTs;
-    if (typeof rawTs === 'bigint') return Number(rawTs);
-    if (typeof rawTs === 'object' && typeof rawTs.toNumber === 'function') {
-        return rawTs.toNumber();
+    let sec = 0;
+    if (typeof rawTs === 'number') {
+        sec = rawTs;
+    } else if (typeof rawTs === 'bigint') {
+        sec = Number(rawTs);
+    } else if (typeof rawTs === 'object' && typeof rawTs.toNumber === 'function') {
+        sec = rawTs.toNumber();
+    } else if (typeof rawTs === 'object' && typeof rawTs.low === 'number') {
+        sec = rawTs.low;
+    } else {
+        sec = Number(rawTs);
     }
-    if (typeof rawTs === 'object' && typeof rawTs.low === 'number') {
-        return rawTs.low;
+    if (!Number.isFinite(sec) || sec <= 0) {
+        return Math.floor(Date.now() / 1000);
     }
-    const parsed = Number(rawTs);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : Math.floor(Date.now() / 1000);
+    return sec > 1e12 ? Math.floor(sec / 1000) : Math.trunc(sec);
 }
 
 export function unwrapTextPayload(rawMessage) {
