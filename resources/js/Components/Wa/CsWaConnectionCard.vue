@@ -20,11 +20,14 @@ defineProps<{
     bridgeReachable: boolean;
     liveSession: {
         status: string;
+        socket_open?: boolean;
         cs_phone: string | null;
         cs_wa_name: string | null;
         database_file?: string | null;
         qr_data_url: string | null;
         message_count_today: number;
+        last_message_time_today?: string | null;
+        last_checked_at?: string | null;
         last_error: string | null;
     };
     connectBusy: boolean;
@@ -127,6 +130,16 @@ const emit = defineEmits<{
                         </div>
                         <div class="text-[11px] text-slate-500 mt-1">
                             <strong>{{ liveSession.message_count_today }}</strong> pesan terekam hari ini
+                            <template v-if="liveSession.last_message_time_today">
+                                &bull; Terakhir pukul
+                                <strong class="font-mono text-slate-800">{{ liveSession.last_message_time_today }}</strong>
+                            </template>
+                        </div>
+                        <div
+                            v-if="liveSession.socket_open === false"
+                            class="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800"
+                        >
+                            Koneksi sempat tertahan &mdash; klik Cek Status untuk menyambung ulang.
                         </div>
                     </div>
                 </template>
@@ -192,7 +205,7 @@ const emit = defineEmits<{
                     </button>
 
                     <button
-                        v-if="liveSession.status !== 'disconnected'"
+                        v-if="liveSession.status !== 'disconnected' || Boolean(liveSession.cs_phone)"
                         type="button"
                         :disabled="disconnectBusy"
                         @click="emit('disconnect')"

@@ -178,7 +178,6 @@ class CsReportController extends Controller
             'permissions' => $permissions,
             'waSessions' => fn () => $canAccessWa ? $waQuery->getSessionsForCsIds($csList->pluck('id')->all()) : [],
             'waCsPhones' => fn () => $canAccessWa ? $waQuery->getAvailableCsPhones($user, $teamId, $csFilter) : [],
-            'waLeadCodes' => fn () => $canAccessWa ? $waQuery->getAvailableLeadCodes($user, $teamId, $waLeadFilters) : [],
             'waSummary' => fn () => $canAccessWa
                 ? $waQuery->buildWaSummary($user, $teamId, $csFilter, $startDate, $endDate, $waLeadFilters['cs_phone'])
                 : ['totalLeads' => 0, 'withIdCount' => 0, 'withoutIdCount' => 0, 'uniqueIdCount' => 0],
@@ -187,7 +186,6 @@ class CsReportController extends Controller
                 'id_status' => $waLeadFilters['id_status'],
                 'search' => $waLeadFilters['search'],
                 'cs_phone' => $waLeadFilters['cs_phone'],
-                'lead_code' => $waLeadFilters['lead_code'],
                 'source' => $waLeadFilters['source'],
                 'date_from' => $waLeadFilters['date_from'],
                 'date_to' => $waLeadFilters['date_to'],

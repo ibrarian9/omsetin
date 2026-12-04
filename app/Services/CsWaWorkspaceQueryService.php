@@ -8,6 +8,7 @@ use App\Models\CsWhatsappSession;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
 
 class CsWaWorkspaceQueryService
@@ -57,27 +58,32 @@ class CsWaWorkspaceQueryService
     /**
      * Apply team & CS visibility scope consistently across lead and export queries.
      */
-    protected function applyScope(Builder $query, User $actor, ?int $teamId, string $csFilter): Builder
-    {
+    protected function applyScope(
+        Builder|QueryBuilder $query,
+        User $actor,
+        ?int $teamId,
+        string $csFilter,
+        string $tablePrefix = ''
+    ): Builder|QueryBuilder {
         $permissions = $actor->teamPermissionProfile($teamId);
 
         if ($teamId === -1) {
             $query->whereRaw('1 = 0');
         } elseif ($teamId !== null) {
-            $query->where('team_id', $teamId);
+            $query->where("{$tablePrefix}team_id", $teamId);
         } elseif (!$actor->canAccessAllTeams()) {
             $activeTeamIds = $actor->activeTeamIds();
             if (empty($activeTeamIds)) {
                 $query->whereRaw('1 = 0');
             } else {
-                $query->whereIn('team_id', $activeTeamIds);
+                $query->whereIn("{$tablePrefix}team_id", $activeTeamIds);
             }
         }
 
         if (!empty($permissions['lock_cs_to_self'])) {
-            $query->where('cs_user_id', $actor->id);
+            $query->where("{$tablePrefix}cs_user_id", $actor->id);
         } elseif ($csFilter !== 'all' && is_numeric($csFilter)) {
-            $query->where('cs_user_id', (int) $csFilter);
+            $query->where("{$tablePrefix}cs_user_id", (int) $csFilter);
         }
 
         return $query;
@@ -86,11 +92,14 @@ class CsWaWorkspaceQueryService
     /**
      * Narrow lead/export queries to a specific CS WhatsApp phone number when selected.
      */
-    protected function applyCsPhoneFilter(Builder $query, ?string $csPhoneFilter): Builder
-    {
+    protected function applyCsPhoneFilter(
+        Builder|QueryBuilder $query,
+        ?string $csPhoneFilter,
+        string $tablePrefix = ''
+    ): Builder|QueryBuilder {
         $trimmed = trim((string) $csPhoneFilter);
         if ($trimmed !== '' && $trimmed !== 'all') {
-            $query->where('cs_phone', $trimmed);
+            $query->where("{$tablePrefix}cs_phone", $trimmed);
         }
 
         return $query;
@@ -114,27 +123,6 @@ class CsWaWorkspaceQueryService
     }
 
     /**
-     * Parse single or comma-separated lead_code values into bounded clean tokens.
-     *
-     * @return array<int, string>
-     */
-    protected function parseLeadCodeTokens(?string $leadCodeFilter): array
-    {
-        $trimmed = trim((string) $leadCodeFilter);
-        if ($trimmed === '' || strtolower($trimmed) === 'all') {
-            return [];
-        }
-
-        $tokens = preg_split('/[\s,;]+/', $trimmed, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $clean = array_values(array_unique(array_filter(
-            array_map('trim', $tokens),
-            static fn (string $value): bool => $value !== '' && strtolower($value) !== 'all'
-        )));
-
-        return array_slice($clean, 0, 50);
-    }
-
-    /**
      * Resolve and sanitize all WA workspace/export filter query params consistently.
      *
      * @return array{
@@ -147,7 +135,6 @@ class CsWaWorkspaceQueryService
      *   cs_id: string,
      *   id_status: string,
      *   cs_phone: string,
-     *   lead_code: string,
      *   source: string,
      *   search: string,
      *   sort_by: string,
@@ -191,9 +178,6 @@ class CsWaWorkspaceQueryService
 
         $csPhone = trim((string) $request->query('wa_cs_phone', 'all')) ?: 'all';
 
-        $leadTokens = $this->parseLeadCodeTokens((string) $request->query('wa_lead_code', 'all'));
-        $leadCode = empty($leadTokens) ? 'all' : implode(',', $leadTokens);
-
         $rawSource = (string) $request->query('wa_source', 'all');
         $source = in_array($rawSource, ['all', 'ai', 'local'], true) ? $rawSource : 'all';
 
@@ -220,7 +204,6 @@ class CsWaWorkspaceQueryService
             'cs_id' => $csId,
             'id_status' => $idStatus,
             'cs_phone' => $csPhone,
-            'lead_code' => $leadCode,
             'source' => $source,
             'search' => $search,
             'sort_by' => $sortBy,
@@ -231,15 +214,24 @@ class CsWaWorkspaceQueryService
     }
 
     /**
-     * Collect distinct known WA Business CS phone numbers within the actor's team/CS scope.
+     * Collect distinct known WA Business CS phone numbers within the actor's team/CS scope
+     * along with connection state & record counts so stale disconnected numbers can be managed/purged.
      *
-     * @return array<int, array{cs_phone: string, cs_name: string|null, label: string}>
+     * @return array<int, array{
+     *   cs_phone: string,
+     *   cs_name: string|null,
+     *   label: string,
+     *   is_connected: bool,
+     *   session_status: string,
+     *   leads_count: int,
+     *   exports_count: int
+     * }>
      */
     public function getAvailableCsPhones(User $actor, ?int $teamId, string $csFilter = 'all'): array
     {
         $byPhone = [];
 
-        $registerPhone = static function (?string $phone, ?string $name) use (&$byPhone): void {
+        $registerPhone = static function (?string $phone, ?string $name, ?string $status = null) use (&$byPhone): void {
             $cleanPhone = trim((string) $phone);
             if ($cleanPhone === '' || $cleanPhone === '-') {
                 return;
@@ -250,10 +242,22 @@ class CsWaWorkspaceQueryService
                     'cs_phone' => $cleanPhone,
                     'cs_name' => $cleanName,
                     'label' => $cleanName ? "{$cleanPhone} ({$cleanName})" : $cleanPhone,
+                    'is_connected' => $status === 'connected',
+                    'session_status' => $status ?: 'disconnected',
+                    'leads_count' => 0,
+                    'exports_count' => 0,
                 ];
-            } elseif ($byPhone[$cleanPhone]['cs_name'] === null && $cleanName !== null) {
-                $byPhone[$cleanPhone]['cs_name'] = $cleanName;
-                $byPhone[$cleanPhone]['label'] = "{$cleanPhone} ({$cleanName})";
+            } else {
+                if ($byPhone[$cleanPhone]['cs_name'] === null && $cleanName !== null) {
+                    $byPhone[$cleanPhone]['cs_name'] = $cleanName;
+                    $byPhone[$cleanPhone]['label'] = "{$cleanPhone} ({$cleanName})";
+                }
+                if ($status === 'connected') {
+                    $byPhone[$cleanPhone]['is_connected'] = true;
+                    $byPhone[$cleanPhone]['session_status'] = 'connected';
+                } elseif ($status && $byPhone[$cleanPhone]['session_status'] === 'disconnected') {
+                    $byPhone[$cleanPhone]['session_status'] = $status;
+                }
             }
         };
 
@@ -262,9 +266,9 @@ class CsWaWorkspaceQueryService
             $actor,
             $teamId,
             $csFilter
-        )->get(['cs_user_id', 'cs_phone']);
+        )->get(['cs_user_id', 'cs_phone', 'status']);
         foreach ($sessions as $s) {
-            $registerPhone($s->cs_phone, $s->cs?->name);
+            $registerPhone($s->cs_phone, $s->cs?->name, (string) ($s->status ?? 'disconnected'));
         }
 
         $exports = $this->applyScope(
@@ -272,7 +276,7 @@ class CsWaWorkspaceQueryService
             $actor,
             $teamId,
             $csFilter
-        )->orderByDesc('id')->limit(100)->get(['cs_user_id', 'cs_phone']);
+        )->orderByDesc('id')->limit(200)->get(['cs_user_id', 'cs_phone']);
         foreach ($exports as $exp) {
             $registerPhone($exp->cs_phone, $exp->cs?->name);
         }
@@ -282,14 +286,182 @@ class CsWaWorkspaceQueryService
             $actor,
             $teamId,
             $csFilter
-        )->select(['cs_user_id', 'cs_phone'])->distinct()->limit(100)->get();
+        )->select(['cs_user_id', 'cs_phone'])->distinct()->limit(200)->get();
         foreach ($leads as $lead) {
             $registerPhone($lead->cs_phone, $lead->cs?->name);
+        }
+
+        if (!empty($byPhone)) {
+            $leadCounts = $this->applyScope(
+                CsWaChatLead::withoutGlobalScopes()->whereIn('cs_phone', array_keys($byPhone)),
+                $actor,
+                $teamId,
+                $csFilter
+            )
+                ->selectRaw('cs_phone, COUNT(*) as total')
+                ->groupBy('cs_phone')
+                ->pluck('total', 'cs_phone');
+
+            $exportCounts = $this->applyScope(
+                CsWaChatExport::withoutGlobalScopes()->whereIn('cs_phone', array_keys($byPhone)),
+                $actor,
+                $teamId,
+                $csFilter
+            )
+                ->selectRaw('cs_phone, COUNT(*) as total')
+                ->groupBy('cs_phone')
+                ->pluck('total', 'cs_phone');
+
+            foreach ($byPhone as $phoneKey => &$entry) {
+                $entry['leads_count'] = (int) ($leadCounts[$phoneKey] ?? 0);
+                $entry['exports_count'] = (int) ($exportCounts[$phoneKey] ?? 0);
+            }
+            unset($entry);
         }
 
         ksort($byPhone);
 
         return array_values($byPhone);
+    }
+
+    public function scopedLeadsForCsPhone(User $actor, ?int $teamId, string $csFilter, string $csPhone): Builder
+    {
+        return $this->applyScope(
+            CsWaChatLead::withoutGlobalScopes()->where('cs_phone', $csPhone),
+            $actor,
+            $teamId,
+            $csFilter
+        );
+    }
+
+    public function scopedExportsForCsPhone(User $actor, ?int $teamId, string $csFilter, string $csPhone): Builder
+    {
+        return $this->applyScope(
+            CsWaChatExport::withoutGlobalScopes()->where('cs_phone', $csPhone),
+            $actor,
+            $teamId,
+            $csFilter
+        );
+    }
+
+    public function scopedSessionsForCsPhone(User $actor, ?int $teamId, string $csFilter, string $csPhone): Builder
+    {
+        return $this->applyScope(
+            CsWhatsappSession::query()->where('cs_phone', $csPhone),
+            $actor,
+            $teamId,
+            $csFilter
+        );
+    }
+
+    /**
+     * Apply shared date/phone/status/source predicates so outer & dedup subqueries stay identical.
+     */
+    protected function applyLeadFilterPredicates(
+        Builder|QueryBuilder $query,
+        string $startDate,
+        string $endDate,
+        string $idStatus,
+        string $csPhoneFilter,
+        string $sourceFilter,
+        string $tablePrefix = ''
+    ): Builder|QueryBuilder {
+        $query->whereBetween("{$tablePrefix}export_date", [$startDate, $endDate]);
+        $this->applyCsPhoneFilter($query, $csPhoneFilter, $tablePrefix);
+
+        if ($idStatus === 'with_id') {
+            $query->where("{$tablePrefix}has_lead_code", true);
+        } elseif ($idStatus === 'without_id') {
+            $query->where("{$tablePrefix}has_lead_code", false);
+        }
+
+        if ($sourceFilter === 'ai') {
+            $query->where("{$tablePrefix}extraction_source", 'ai');
+        } elseif ($sourceFilter === 'local') {
+            $query->where("{$tablePrefix}extraction_source", '!=', 'ai');
+        }
+
+        return $query;
+    }
+
+    /**
+     * Block double/identical lead rows in table, summary & exports while keeping distinct WA CS phones isolated.
+     */
+    protected function applyDuplicateBlockingFilter(
+        Builder $query,
+        User $actor,
+        ?int $teamId,
+        string $csFilter,
+        string $startDate,
+        string $endDate,
+        string $idStatus,
+        string $csPhoneFilter,
+        string $sourceFilter
+    ): Builder {
+        return $query->whereNotExists(function (QueryBuilder $sub) use (
+            $actor,
+            $teamId,
+            $csFilter,
+            $startDate,
+            $endDate,
+            $idStatus,
+            $csPhoneFilter,
+            $sourceFilter
+        ): void {
+            $sub->from('cs_wa_chat_leads as dup_newer')
+                ->selectRaw('1');
+
+            $this->applyScope($sub, $actor, $teamId, $csFilter, 'dup_newer.');
+            $this->applyLeadFilterPredicates(
+                $sub,
+                $startDate,
+                $endDate,
+                $idStatus,
+                $csPhoneFilter,
+                $sourceFilter,
+                'dup_newer.'
+            );
+
+            $sub->whereRaw("COALESCE(dup_newer.cs_phone, '') = COALESCE(cs_wa_chat_leads.cs_phone, '')")
+                ->where(function (QueryBuilder $match): void {
+                    $match->where(function (QueryBuilder $withPhone): void {
+                        $withPhone->whereNotNull('cs_wa_chat_leads.customer_phone')
+                            ->where('cs_wa_chat_leads.customer_phone', '!=', '')
+                            ->whereColumn('dup_newer.customer_phone', 'cs_wa_chat_leads.customer_phone')
+                            ->where(function (QueryBuilder $sameKey): void {
+                                $sameKey->whereColumn('dup_newer.export_date', 'cs_wa_chat_leads.export_date')
+                                    ->orWhere(function (QueryBuilder $sameLead): void {
+                                        $sameLead->where('cs_wa_chat_leads.has_lead_code', true)
+                                            ->where('dup_newer.has_lead_code', true)
+                                            ->whereNotNull('cs_wa_chat_leads.lead_code')
+                                            ->where('cs_wa_chat_leads.lead_code', '!=', '')
+                                            ->whereColumn('dup_newer.lead_code', 'cs_wa_chat_leads.lead_code');
+                                    });
+                            });
+                    })->orWhere(function (QueryBuilder $withoutPhone): void {
+                        $withoutPhone->whereRaw("COALESCE(cs_wa_chat_leads.customer_phone, '') = ''")
+                            ->whereRaw("COALESCE(dup_newer.customer_phone, '') = ''")
+                            ->where('cs_wa_chat_leads.has_lead_code', true)
+                            ->where('dup_newer.has_lead_code', true)
+                            ->whereNotNull('cs_wa_chat_leads.lead_code')
+                            ->where('cs_wa_chat_leads.lead_code', '!=', '')
+                            ->whereColumn('dup_newer.lead_code', 'cs_wa_chat_leads.lead_code');
+                    });
+                })
+                ->where(function (QueryBuilder $newer): void {
+                    $newer->whereColumn('dup_newer.has_lead_code', '>', 'cs_wa_chat_leads.has_lead_code')
+                        ->orWhere(function (QueryBuilder $sameHasCode): void {
+                            $sameHasCode->whereColumn('dup_newer.has_lead_code', '=', 'cs_wa_chat_leads.has_lead_code')
+                                ->where(function (QueryBuilder $newerDateOrId): void {
+                                    $newerDateOrId->whereColumn('dup_newer.export_date', '>', 'cs_wa_chat_leads.export_date')
+                                        ->orWhere(function (QueryBuilder $sameDayNewer): void {
+                                            $sameDayNewer->whereColumn('dup_newer.export_date', '=', 'cs_wa_chat_leads.export_date')
+                                                ->whereColumn('dup_newer.id', '>', 'cs_wa_chat_leads.id');
+                                        });
+                                });
+                        });
+                });
+        });
     }
 
     /**
@@ -304,36 +476,28 @@ class CsWaWorkspaceQueryService
         string $idStatus = 'all',
         string $search = '',
         string $csPhoneFilter = 'all',
-        string $leadCodeFilter = 'all',
         string $sourceFilter = 'all'
     ): Builder {
+        /** @var Builder $query */
         $query = $this->applyScope(
-            CsWaChatLead::withoutGlobalScopes()->whereBetween('export_date', [$startDate, $endDate]),
+            CsWaChatLead::withoutGlobalScopes(),
             $actor,
             $teamId,
             $csFilter
         );
 
-        $this->applyCsPhoneFilter($query, $csPhoneFilter);
-
-        if ($idStatus === 'with_id') {
-            $query->where('has_lead_code', true);
-        } elseif ($idStatus === 'without_id') {
-            $query->where('has_lead_code', false);
-        }
-
-        $leadCodes = $this->parseLeadCodeTokens($leadCodeFilter);
-        if (count($leadCodes) === 1) {
-            $query->where('lead_code', $leadCodes[0]);
-        } elseif (count($leadCodes) > 1) {
-            $query->whereIn('lead_code', $leadCodes);
-        }
-
-        if ($sourceFilter === 'ai') {
-            $query->where('extraction_source', 'ai');
-        } elseif ($sourceFilter === 'local') {
-            $query->where('extraction_source', '!=', 'ai');
-        }
+        $this->applyLeadFilterPredicates($query, $startDate, $endDate, $idStatus, $csPhoneFilter, $sourceFilter);
+        $this->applyDuplicateBlockingFilter(
+            $query,
+            $actor,
+            $teamId,
+            $csFilter,
+            $startDate,
+            $endDate,
+            $idStatus,
+            $csPhoneFilter,
+            $sourceFilter
+        );
 
         $trimmedSearch = trim($search);
         if ($trimmedSearch !== '') {
@@ -415,7 +579,6 @@ class CsWaWorkspaceQueryService
         string $idStatus = 'all',
         string $search = '',
         string $csPhoneFilter = 'all',
-        string $leadCodeFilter = 'all',
         string $sourceFilter = 'all',
         string $sortBy = 'export_date',
         string $sortDir = 'desc'
@@ -429,7 +592,6 @@ class CsWaWorkspaceQueryService
             $idStatus,
             $search,
             $csPhoneFilter,
-            $leadCodeFilter,
             $sourceFilter
         )
             ->select([
@@ -469,48 +631,10 @@ class CsWaWorkspaceQueryService
             (string) ($filters['id_status'] ?? 'all'),
             (string) ($filters['search'] ?? ''),
             (string) ($filters['cs_phone'] ?? 'all'),
-            (string) ($filters['lead_code'] ?? 'all'),
             (string) ($filters['source'] ?? 'all'),
             (string) ($filters['sort_by'] ?? 'export_date'),
             (string) ($filters['sort_dir'] ?? 'desc'),
         );
-    }
-
-    /**
-     * Collect distinct valid lead_code IDs with counts inside current date/CS/phone/source scope.
-     *
-     * @param array<string, mixed> $filters
-     * @return array<int, array{lead_code: string, count: int}>
-     */
-    public function getAvailableLeadCodes(User $actor, ?int $teamId, array $filters, int $limit = 200): array
-    {
-        return $this->buildLeadsBaseQuery(
-            $actor,
-            $teamId,
-            (string) ($filters['cs_id'] ?? 'all'),
-            (string) ($filters['effective_start_date'] ?? $filters['start_date']),
-            (string) ($filters['effective_end_date'] ?? $filters['end_date']),
-            'with_id',
-            '',
-            (string) ($filters['cs_phone'] ?? 'all'),
-            'all',
-            (string) ($filters['source'] ?? 'all')
-        )
-            ->whereNotNull('lead_code')
-            ->where('lead_code', '!=', '')
-            ->selectRaw('lead_code, COUNT(*) as total')
-            ->groupBy('lead_code')
-            ->orderByDesc('total')
-            ->orderBy('lead_code')
-            ->limit($limit)
-            ->toBase()
-            ->get()
-            ->map(static fn ($row): array => [
-                'lead_code' => (string) $row->lead_code,
-                'count' => (int) $row->total,
-            ])
-            ->values()
-            ->all();
     }
 
     /**

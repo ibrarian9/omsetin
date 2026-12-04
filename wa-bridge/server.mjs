@@ -71,6 +71,15 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 401, { ok: false, error: 'Unauthorized WA Bridge secret.' });
         }
 
+        const phoneMatch = /^\/phones\/([^/]+)\/purge$/.exec(pathname);
+        if (phoneMatch) {
+            if (req.method !== 'POST') {
+                return sendJson(res, 405, { ok: false, error: 'Method tidak diizinkan.' });
+            }
+            const phone = decodeURIComponent(phoneMatch[1]);
+            return sendJson(res, 200, await manager.purgePhoneData(phone));
+        }
+
         const sessionMatch = /^\/sessions\/([^/]+)\/(status|connect|disconnect|export-txt|fetch-history)$/.exec(pathname);
         if (!sessionMatch) {
             return sendJson(res, 404, { ok: false, error: 'Endpoint WA Bridge tidak ditemukan.' });
@@ -84,6 +93,9 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (req.method === 'GET' && action === 'status') {
+            if (url.searchParams.get('refresh') === '1') {
+                return sendJson(res, 200, await manager.refreshSession(sessionKey));
+            }
             const state = manager.getOrCreateState(sessionKey);
             return sendJson(res, 200, manager.buildStatusPayload(state));
         }
@@ -129,5 +141,6 @@ server.listen(PORT, HOST, () => {
     console.log(`[omsetin-wa-bridge] listening on http://${HOST}:${PORT} (tz=${TIMEZONE})`);
     manager.pruneOldMessageFiles().catch(() => {});
     manager.autoRestoreSavedSessions().catch(() => {});
+    setInterval(() => manager.verifyLiveSessions().catch(() => {}), 45 * 1000).unref();
     setInterval(() => manager.pruneOldMessageFiles().catch(() => {}), 3600 * 1000).unref();
 });

@@ -1368,7 +1368,7 @@ TXT;
         $this->assertSame('7788,60172223344,60129998888', trim((string) $rawDl->streamedContent()));
     }
 
-    public function test_wa_leads_filtering_by_lead_code_date_source_search_sort_and_exports(): void
+    public function test_wa_leads_filtering_by_date_source_search_sort_and_exports(): void
     {
         Storage::fake('local');
         $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
@@ -1396,7 +1396,7 @@ TXT;
             'analysis_source' => 'local_fallback',
         ]);
 
-        // Phone intentionally contains "8090" so exact wa_lead_code=8090 vs fuzzy wa_search=8090 can be asserted
+        // Phone 6285280901234 contains "8090" so wa_search=8090 matches both ID 8090 and phone containing 8090
         CsWaChatLead::create([
             'export_id' => $exportDay1->id,
             'team_id' => $team->id,
@@ -1436,26 +1436,25 @@ TXT;
             'extraction_source' => 'ai',
         ]);
 
-        // 1. Exact filter by wa_lead_code=8090 must NOT accidentally include customer_phone 6285280901234
+        // 1. "Semua ID Chat" filter dropdown/prop is removed; wa_search still matches IDs and phones
         $this->actingAs($dealerAziz)
-            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp&wa_lead_code=8090')
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp&wa_search=8090')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('waFilters.lead_code', '8090')
-                ->has('waLeadCodes', 3)
+                ->missing('waLeadCodes')
+                ->missing('waFilters.lead_code')
+                ->where('waFilters.search', '8090')
                 ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
-                    ->has('waLeads.data', 1)
-                    ->where('waLeads.data.0.lead_code', '8090')
-                    ->where('waLeads.data.0.customer_phone', '6281355550001')
+                    ->has('waLeads.data', 2)
                 )
             );
 
-        // 2. Comma-separated multi-ID filter + .txt export follows exact filtered leads
-        $multiTxt = $this->actingAs($dealerAziz)
-            ->get('/cs-activity/wa/leads/export?start_date=2026-12-01&end_date=2026-12-31&wa_lead_code=8090,9100&format=txt')
+        // 2. Scoped .txt export respects cs_phone filter cleanly
+        $phoneTxt = $this->actingAs($dealerAziz)
+            ->get('/cs-activity/wa/leads/export?start_date=2026-12-01&end_date=2026-12-31&wa_cs_phone=6281111111111&format=txt')
             ->assertOk();
-        $this->assertStringContainsString('id-8090_9100', (string) $multiTxt->headers->get('content-disposition'));
-        $lines = explode("\n", trim((string) file_get_contents($multiTxt->getFile()->getPathname())));
+        $this->assertStringContainsString('phone-6281111111111', (string) $phoneTxt->headers->get('content-disposition'));
+        $lines = explode("\n", trim((string) file_get_contents($phoneTxt->getFile()->getPathname())));
         sort($lines);
         $this->assertSame([
             '8090,6281355550001,6281111111111',
@@ -1502,6 +1501,434 @@ TXT;
                     ->where('waLeads.data.2.customer_phone', '6285280901234')
                 )
             );
+    }
+
+    public function test_wa_status_refresh_flag_forwards_to_bridge_and_exposes_last_message_time(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $sessionKey = 'cs-' . $csViona->id;
+
+        Http::fake([
+            "http://127.0.0.1:3100/sessions/{$sessionKey}/status*" => Http::response([
+                'ok' => true,
+                'bridge_version' => 6,
+                'session_key' => $sessionKey,
+                'status' => 'connected',
+                'socket_open' => true,
+                'cs_phone' => '6281299990001',
+                'cs_name' => 'Viona',
+                'database_file' => 'phone-6281299990001.sqlite',
+                'message_count_today' => 14,
+                'last_message_time_today' => '11:48',
+                'last_checked_at' => '2026-12-04T04:48:00.000Z',
+            ], 200),
+        ]);
+
+        $this->actingAs($csViona)
+            ->getJson("/cs-activity/wa/status?team_id={$team->id}&cs_user_id={$csViona->id}&refresh=1")
+            ->assertOk()
+            ->assertJsonPath('session.status', 'connected')
+            ->assertJsonPath('session.socket_open', true)
+            ->assertJsonPath('session.message_count_today', 14)
+            ->assertJsonPath('session.last_message_time_today', '11:48');
+
+        Http::assertSent(fn ($req) => str_contains($req->url(), "/sessions/{$sessionKey}/status") && ($req['refresh'] ?? null) == 1);
+    }
+
+    public function test_wa_leads_bulk_destroy_and_rbac_enforcement(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $csVia = User::where('email', 'cs-via@gmail.com')->firstOrFail();
+
+        $expViona = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-04',
+            'cs_phone' => '6281111111111',
+            'source_type' => 'txt_paste',
+        ]);
+        $expVia = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'export_date' => '2026-12-04',
+            'cs_phone' => '6282222222222',
+            'source_type' => 'txt_paste',
+        ]);
+
+        $vionaLead1 = CsWaChatLead::create([
+            'export_id' => $expViona->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-04',
+            'lead_code' => '8101',
+            'has_lead_code' => true,
+            'customer_phone' => '6281300001001',
+            'cs_phone' => '6281111111111',
+        ]);
+        $vionaLead2 = CsWaChatLead::create([
+            'export_id' => $expViona->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-04',
+            'lead_code' => '8102',
+            'has_lead_code' => true,
+            'customer_phone' => '6281300001002',
+            'cs_phone' => '6281111111111',
+        ]);
+        $viaLead = CsWaChatLead::create([
+            'export_id' => $expVia->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'export_date' => '2026-12-04',
+            'lead_code' => '8201',
+            'has_lead_code' => true,
+            'customer_phone' => '6281300002001',
+            'cs_phone' => '6282222222222',
+        ]);
+
+        // Viona cannot batch-delete a selection containing Via's lead
+        $this->actingAs($csViona)
+            ->post('/cs-activity/wa/leads/bulk-destroy', [
+                'lead_ids' => [$vionaLead1->id, $viaLead->id],
+            ])
+            ->assertForbidden();
+        $this->assertDatabaseHas('cs_wa_chat_leads', ['id' => $vionaLead1->id]);
+        $this->assertDatabaseHas('cs_wa_chat_leads', ['id' => $viaLead->id]);
+
+        // Viona can batch-delete her own leads
+        $this->actingAs($csViona)
+            ->post('/cs-activity/wa/leads/bulk-destroy', [
+                'lead_ids' => [$vionaLead1->id, $vionaLead2->id],
+            ])
+            ->assertRedirect();
+        $this->assertDatabaseMissing('cs_wa_chat_leads', ['id' => $vionaLead1->id]);
+        $this->assertDatabaseMissing('cs_wa_chat_leads', ['id' => $vionaLead2->id]);
+        $this->assertDatabaseHas('cs_wa_chat_leads', ['id' => $viaLead->id]);
+
+        // Manager can batch-delete remaining team lead cleanly
+        $this->actingAs($dealerAziz)
+            ->post('/cs-activity/wa/leads/bulk-destroy', [
+                'lead_ids' => [$viaLead->id],
+            ])
+            ->assertRedirect();
+        $this->assertDatabaseMissing('cs_wa_chat_leads', ['id' => $viaLead->id]);
+    }
+
+    public function test_purge_disconnected_cs_phone_cleans_records_while_blocking_connected_phone(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $csVia = User::where('email', 'cs-via@gmail.com')->firstOrFail();
+
+        // Active connected phone on Viona
+        $activeSession = CsWhatsappSession::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'session_key' => 'cs-' . $csViona->id,
+            'cs_phone' => '6281111111111',
+            'status' => 'connected',
+        ]);
+
+        // Disconnected old phone on Via
+        $staleSession = CsWhatsappSession::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'session_key' => 'cs-' . $csVia->id,
+            'cs_phone' => '6289999999999',
+            'status' => 'disconnected',
+        ]);
+
+        Storage::disk('local')->put('wa-exports/old-stale.txt', "8900,6281300001111,6289999999999\n");
+
+        $staleExport = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'cs_whatsapp_session_id' => $staleSession->id,
+            'export_date' => '2026-12-04',
+            'cs_phone' => '6289999999999',
+            'source_type' => 'wa_bridge',
+            'txt_storage_path' => 'wa-exports/old-stale.txt',
+        ]);
+
+        $staleLead = CsWaChatLead::create([
+            'export_id' => $staleExport->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'export_date' => '2026-12-04',
+            'lead_code' => '8900',
+            'has_lead_code' => true,
+            'customer_phone' => '6281300001111',
+            'cs_phone' => '6289999999999',
+        ]);
+
+        Http::fake([
+            'http://127.0.0.1:3100/health' => Http::response([
+                'ok' => true,
+                'sessions' => [
+                    ['session_key' => $activeSession->session_key, 'status' => 'connected', 'cs_phone' => '6281111111111'],
+                ],
+            ], 200),
+            'http://127.0.0.1:3100/phones/6289999999999/purge' => Http::response([
+                'ok' => true,
+                'cs_phone' => '6289999999999',
+                'removed_db' => true,
+            ], 200),
+        ]);
+
+        // 1. Connected phone cannot be purged
+        $this->actingAs($csViona)
+            ->post('/cs-activity/wa/cs-phones/purge', [
+                'cs_phone' => '6281111111111',
+            ])
+            ->assertSessionHasErrors(['cs_phone']);
+
+        // 2. Disconnected phone can be purged cleanly (DB rows, txt file, session phone, and WA bridge DB)
+        $this->actingAs($csVia)
+            ->post('/cs-activity/wa/cs-phones/purge', [
+                'cs_phones' => ['6289999999999'],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseMissing('cs_wa_chat_leads', ['id' => $staleLead->id]);
+        $this->assertDatabaseMissing('cs_wa_chat_exports', ['id' => $staleExport->id]);
+        Storage::disk('local')->assertMissing('wa-exports/old-stale.txt');
+        $this->assertNull($staleSession->fresh()->cs_phone);
+        Http::assertSent(fn ($req) => str_ends_with($req->url(), '/phones/6289999999999/purge'));
+    }
+
+    public function test_wa_leads_block_duplicate_rows_in_db_table_summary_and_exports(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $csVia = User::where('email', 'cs-via@gmail.com')->firstOrFail();
+
+        $exportDay1 = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-01',
+            'cs_phone' => '6281111111111',
+            'source_type' => 'txt_paste',
+            'analysis_source' => 'local_fallback',
+        ]);
+
+        // 1. Simulate legacy same-day duplicate (including null cs_phone + repeated row) plus cross-day identical lead
+        CsWaChatLead::create([
+            'export_id' => $exportDay1->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-01',
+            'lead_code' => '8090',
+            'has_lead_code' => true,
+            'customer_phone' => '6281355550001',
+            'customer_name' => 'Legacy Null Phone',
+            'cs_phone' => null,
+            'extraction_source' => 'local',
+        ]);
+
+        CsWaChatLead::create([
+            'export_id' => $exportDay1->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-01',
+            'lead_code' => '8090',
+            'has_lead_code' => true,
+            'customer_phone' => '6281355550001',
+            'customer_name' => 'Stale Day1 First',
+            'cs_phone' => '6281111111111',
+            'extraction_source' => 'local',
+        ]);
+
+        CsWaChatLead::create([
+            'export_id' => $exportDay1->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-01',
+            'lead_code' => '8090',
+            'has_lead_code' => true,
+            'customer_phone' => '6281355550001',
+            'customer_name' => 'Stale Day1 Second',
+            'cs_phone' => '6281111111111',
+            'extraction_source' => 'local',
+        ]);
+
+        // Same-day duplicate with null customer_phone (same lead_code + cs_phone)
+        CsWaChatLead::create([
+            'export_id' => $exportDay1->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-01',
+            'lead_code' => '7777',
+            'has_lead_code' => true,
+            'customer_phone' => null,
+            'cs_phone' => '6281111111111',
+            'extraction_source' => 'local',
+        ]);
+
+        // Re-run local analysis for Day 1 with repeated same-customer chats inside one payload
+        $dupTxt = <<<'TXT'
+=== CHAT #1 ===
+CUSTOMER_PHONE: 6281355550001
+CONTACT_NAME: Andi Pertama
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[09:00] Customer: 8090 Kak mau tanya
+
+=== CHAT #2 ===
+CUSTOMER_PHONE: 0813-5555-0001
+CONTACT_NAME: Andi Ulang
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[09:15] Customer: 8090 Jadinya pesan ini ya
+
+=== CHAT #3 ===
+CUSTOMER_PHONE: -
+CONTACT_NAME: Tanpa Nomor
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[10:00] Customer: 7777 Kak order
+TXT;
+
+        $analyzeRes = $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'export_date' => '2026-12-01',
+                'source_type' => 'txt_paste',
+                'cs_phone' => '6281111111111',
+                'raw_text' => $dupTxt,
+                'mode' => 'local',
+            ])
+            ->assertOk()
+            ->assertJsonPath('matched_id_count', 2);
+
+        $txtPreviewLines = explode("\n", trim((string) $analyzeRes->json('clean_txt_preview')));
+        $this->assertSame([
+            '8090,6281355550001,6281111111111',
+            '7777,-,6281111111111',
+        ], $txtPreviewLines);
+
+        // Stale duplicates on 2026-12-01 must have been collapsed to exactly 1 row each in DB
+        $this->assertSame(
+            1,
+            CsWaChatLead::withoutGlobalScopes()
+                ->where('team_id', $team->id)
+                ->where('export_date', '2026-12-01')
+                ->where('customer_phone', '6281355550001')
+                ->count()
+        );
+        $this->assertSame(
+            1,
+            CsWaChatLead::withoutGlobalScopes()
+                ->where('team_id', $team->id)
+                ->where('export_date', '2026-12-01')
+                ->where('lead_code', '7777')
+                ->count()
+        );
+
+        // 2. Same identical (8090, 6281355550001, 6281111111111) appears again on 2026-12-02,
+        // PLUS a different WA Business CS phone (6282222222222) handles the same customer + ID (must NOT be blocked!)
+        $exportDay2 = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-02',
+            'cs_phone' => '6281111111111',
+            'source_type' => 'txt_paste',
+            'analysis_source' => 'local_fallback',
+        ]);
+
+        CsWaChatLead::create([
+            'export_id' => $exportDay2->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-02',
+            'lead_code' => '8090',
+            'has_lead_code' => true,
+            'customer_phone' => '6281355550001',
+            'customer_name' => 'Andi Hari Kedua',
+            'cs_phone' => '6281111111111',
+            'extraction_source' => 'local',
+        ]);
+
+        CsWaChatLead::create([
+            'export_id' => $exportDay2->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'export_date' => '2026-12-02',
+            'lead_code' => '8090',
+            'has_lead_code' => true,
+            'customer_phone' => '6281355550001',
+            'customer_name' => 'Andi Via WA CS Lain',
+            'cs_phone' => '6282222222222',
+            'extraction_source' => 'local',
+        ]);
+
+        // Over full period 2026-12-01..2026-12-31, table & summary & export show 3 unique rows (1 for 8090@1111 newest Dec2, 1 for 7777@1111, 1 for 8090@2222)
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('waSummary.totalLeads', 3)
+                ->where('waSummary.withIdCount', 3)
+                ->where('waSummary.uniqueIdCount', 2)
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->where('waLeads.total', 3)
+                    ->has('waLeads.data', 3)
+                )
+            );
+
+        $exportAllTxt = $this->actingAs($dealerAziz)
+            ->get('/cs-activity/wa/leads/export?start_date=2026-12-01&end_date=2026-12-31&format=txt')
+            ->assertOk();
+        $exportAllLines = explode("\n", trim((string) file_get_contents($exportAllTxt->getFile()->getPathname())));
+        sort($exportAllLines);
+        $this->assertSame([
+            '7777,-,6281111111111',
+            '8090,6281355550001,6281111111111',
+            '8090,6281355550001,6282222222222',
+        ], $exportAllLines);
+
+        // Single-day filter for 2026-12-01 still displays Day 1's 8090 row (since Day 2 is outside that filter scope)
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp&wa_date_from=2026-12-01&wa_date_to=2026-12-01')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->where('waLeads.total', 2)
+                )
+            );
+
+        // Per-day report sync keeps accurate counts for both 2026-12-01 (2 leads) and 2026-12-02 (1 lead for csViona)
+        $this->actingAs($dealerAziz)
+            ->post('/cs-activity/wa/sync-report', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'report_date' => '2026-12-01',
+                'count_mode' => 'matched_only',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $syncedReport = CsDailyReport::withoutGlobalScopes()
+            ->where('team_id', $team->id)
+            ->where('cs_user_id', $csViona->id)
+            ->whereDate('report_date', '2026-12-01')
+            ->firstOrFail();
+        $this->assertSame(2, $syncedReport->incoming_chats);
     }
 }
 

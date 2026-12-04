@@ -45,6 +45,7 @@ import {
     migrateLegacyJsonlIfMatchingPhone,
     openPhoneDb,
     pruneAllPhoneDbs,
+    purgePhoneDb,
     queryAvailableDates,
     queryDateStats,
     queryMessagesInRange,
@@ -85,17 +86,20 @@ export class SessionManager {
                 dbPath: null,
                 lastConnectedAt: null,
                 lastSyncedAt: null,
+                lastCheckedAt: null,
                 lastError: null,
                 reconnectAttempts: 0,
                 qrAutoRetries: 0,
                 qrGenerationCount: 0,
                 pairingBlocker: null,
                 pairingSeenSuccess: false,
+                manualDisconnect: false,
                 connectToken: 0,
                 reconnectTimer: null,
                 connectPromise: null,
                 contacts: new Map(),
                 oldestByChat: new Map(),
+                recentMessages: new Map(),
                 writeQueue: Promise.resolve(),
                 contactsBuffer: new Map(),
                 oldestBuffer: new Map(),
@@ -255,10 +259,40 @@ export class SessionManager {
         state.writeQueue = state.writeQueue.then(async () => {
             const db = this.ensureActiveDb(state);
             added = insertMessagesToDb(db, items);
-        }).catch(() => {});
+        }).catch((err) => {
+            bridgeLog(state.sessionKey, 'db write error', { msg: err?.message || String(err) });
+        });
 
         await state.writeQueue;
         return added;
+    }
+
+    hasSavedPairedCreds(authDir) {
+        const credsFile = path.join(authDir, 'creds.json');
+        if (!fs.existsSync(credsFile)) return false;
+        try {
+            const creds = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
+            return Boolean(creds?.me?.id);
+        } catch {
+            return false;
+        }
+    }
+
+    isSocketHealthy(state) {
+        return Boolean(state?.status === 'connected' && state?.sock?.ws?.isOpen);
+    }
+
+    rememberRawMessage(state, msg) {
+        const rawJid = msg?.key?.remoteJid;
+        const msgId = msg?.key?.id;
+        if (!rawJid || !msgId || !msg?.message) return;
+        const jid = jidNormalizedUser(rawJid) || rawJid;
+        const cacheKey = `${jid}|${msgId}`;
+        if (state.recentMessages.size >= 400) {
+            const oldestKey = state.recentMessages.keys().next().value;
+            if (oldestKey) state.recentMessages.delete(oldestKey);
+        }
+        state.recentMessages.set(cacheKey, msg.message);
     }
 
     upsertContactInfo(state, contact) {
@@ -328,6 +362,7 @@ export class SessionManager {
         for (const msg of rawMessages) {
             try {
                 if (!msg?.key?.remoteJid || !msg?.message) continue;
+                this.rememberRawMessage(state, msg);
                 const rawJid = msg.key.remoteJid;
                 if (isIgnoredChatJid(rawJid)) continue;
                 const jid = jidNormalizedUser(rawJid) || rawJid;
@@ -381,12 +416,13 @@ export class SessionManager {
         if (!isAutoRetry) {
             state.reconnectAttempts = 0;
             state.qrAutoRetries = 0;
+            state.manualDisconnect = false;
         }
 
         if (state.connectPromise && !forceQr) {
             return state.connectPromise;
         }
-        if (state.status === 'connected' && state.sock && !forceQr) {
+        if (this.isSocketHealthy(state) && !forceQr) {
             return this.buildStatusPayload(state);
         }
 
@@ -514,7 +550,11 @@ export class SessionManager {
             markOnlineOnConnect: false,
             connectTimeoutMs: 20000,
             qrTimeout: 60000,
-            getMessage: async () => undefined,
+            getMessage: async (key) => {
+                if (!key?.remoteJid || !key?.id) return undefined;
+                const jid = jidNormalizedUser(key.remoteJid) || key.remoteJid;
+                return state.recentMessages.get(`${jid}|${key.id}`);
+            },
         });
 
         state.sock = sock;
@@ -599,6 +639,24 @@ export class SessionManager {
                         count: upsert.messages.length,
                     });
                     await this.ingestMessages(state, upsert.messages, true);
+                }
+            }
+
+            if (events['messages.update']) {
+                const decrypted = [];
+                for (const entry of events['messages.update']) {
+                    if (entry?.key && entry?.update?.message) {
+                        decrypted.push({
+                            key: entry.key,
+                            message: entry.update.message,
+                            messageTimestamp: entry.update.messageTimestamp || Math.floor(Date.now() / 1000),
+                            pushName: entry.update.pushName,
+                        });
+                    }
+                }
+                if (decrypted.length > 0) {
+                    bridgeLog(state.sessionKey, 'messages update decrypted', { count: decrypted.length });
+                    await this.ingestMessages(state, decrypted, true);
                 }
             }
         });
@@ -740,6 +798,11 @@ export class SessionManager {
             return;
         }
 
+        if (state.manualDisconnect) {
+            state.status = 'disconnected';
+            return;
+        }
+
         if (state.reconnectAttempts < 5) {
             state.reconnectAttempts += 1;
             this._scheduleReconnect(state, Math.min(12000, 1000 * state.reconnectAttempts));
@@ -747,15 +810,29 @@ export class SessionManager {
         }
 
         state.status = 'error';
-        state.lastError = 'Koneksi ke WhatsApp terputus. Cek internet HP lalu klik Scan QR Baru.';
+        state.lastError = 'Koneksi ke WhatsApp terputus. Sedang mencoba menyambung ulang otomatis (atau cek internet HP).';
+
+        if (authState.creds?.me || this.hasSavedPairedCreds(state.authDir)) {
+            state.reconnectAttempts += 1;
+            this._scheduleReconnect(state, 45000, 'error');
+        }
     }
 
-    _scheduleReconnect(state, delayMs) {
-        state.status = 'connecting';
-        state.lastError = null;
+    _scheduleReconnect(state, delayMs, visibleStatus = 'connecting') {
+        if (state.manualDisconnect) return;
+        if (state.reconnectTimer) {
+            clearTimeout(state.reconnectTimer);
+        }
+        state.status = visibleStatus;
+        if (visibleStatus === 'connecting') {
+            state.lastError = null;
+        }
         state.reconnectTimer = setTimeout(() => {
+            state.reconnectTimer = null;
             state.connectPromise = null;
-            this.connect(state.sessionKey, { isAutoRetry: true }).catch(() => {});
+            if (!state.manualDisconnect) {
+                this.connect(state.sessionKey, { isAutoRetry: true }).catch(() => {});
+            }
         }, delayMs);
     }
 
@@ -763,11 +840,12 @@ export class SessionManager {
         const state = this.getOrCreateState(sessionKey);
         state.connectToken = (state.connectToken || 0) + 1;
         state.connectPromise = null;
+        state.manualDisconnect = true;
         if (state.reconnectTimer) {
             clearTimeout(state.reconnectTimer);
             state.reconnectTimer = null;
         }
-        state.reconnectAttempts = 999;
+        state.reconnectAttempts = 0;
 
         if (state.sock) {
             try {
@@ -815,21 +893,179 @@ export class SessionManager {
         return queryAvailableDates(state.db, limit);
     }
 
+    async pingLiveSocket(state, timeoutMs = 5000) {
+        if (!state?.sock?.ws?.isOpen || typeof state.sock.query !== 'function') {
+            return false;
+        }
+        try {
+            await state.sock.query(
+                {
+                    tag: 'iq',
+                    attrs: {
+                        to: 's.whatsapp.net',
+                        type: 'get',
+                        xmlns: 'w:p',
+                    },
+                    content: [{ tag: 'ping', attrs: {} }],
+                },
+                timeoutMs
+            );
+            state.lastCheckedAt = new Date().toISOString();
+            return true;
+        } catch (err) {
+            bridgeLog(state.sessionKey, 'live ping failed', { msg: err?.message || String(err) });
+            return false;
+        }
+    }
+
+    async refreshSession(sessionKey) {
+        const state = this.getOrCreateState(sessionKey);
+        state.lastCheckedAt = new Date().toISOString();
+
+        if (!state.manualDisconnect && this.hasSavedPairedCreds(state.authDir)) {
+            if (!this.isSocketHealthy(state)) {
+                bridgeLog(sessionKey, 'refresh triggering reconnect (socket not open)', { status: state.status });
+                state.reconnectAttempts = 0;
+                await this.connect(sessionKey, { isAutoRetry: true }).catch(() => {});
+                await new Promise((r) => setTimeout(r, 800));
+            } else {
+                const alive = await this.pingLiveSocket(state, 5000);
+                if (!alive) {
+                    bridgeLog(sessionKey, 'refresh detected dead/zombie socket, reconnecting');
+                    try {
+                        state.sock?.ev?.removeAllListeners();
+                        state.sock?.end(new Error('zombie_socket_refresh'));
+                    } catch {
+                        // ignore close error
+                    }
+                    state.sock = null;
+                    state.status = 'connecting';
+                    state.reconnectAttempts = 0;
+                    await this.connect(sessionKey, { isAutoRetry: true }).catch(() => {});
+                    await new Promise((r) => setTimeout(r, 1200));
+                }
+            }
+        }
+
+        await state.writeQueue;
+        return this.buildStatusPayload(state);
+    }
+
+    async verifyLiveSessions() {
+        for (const state of this.sessions.values()) {
+            if (state.manualDisconnect || state.connectPromise || state.reconnectTimer) {
+                continue;
+            }
+            if (!this.hasSavedPairedCreds(state.authDir)) {
+                continue;
+            }
+
+            if (!this.isSocketHealthy(state)) {
+                bridgeLog(state.sessionKey, 'watchdog reconnecting stale session', { status: state.status });
+                state.reconnectAttempts = 0;
+                this.connect(state.sessionKey, { isAutoRetry: true }).catch(() => {});
+                continue;
+            }
+
+            const lastActivityMs = Math.max(
+                Date.parse(state.lastSyncedAt || '') || 0,
+                Date.parse(state.lastCheckedAt || '') || 0,
+                Date.parse(state.lastConnectedAt || '') || 0
+            );
+            if (Date.now() - lastActivityMs > 90 * 1000) {
+                const alive = await this.pingLiveSocket(state, 5000);
+                if (!alive) {
+                    bridgeLog(state.sessionKey, 'watchdog detected zombie socket, reconnecting');
+                    try {
+                        state.sock?.ev?.removeAllListeners();
+                        state.sock?.end(new Error('watchdog_ping_timeout'));
+                    } catch {
+                        // ignore
+                    }
+                    state.sock = null;
+                    state.status = 'connecting';
+                    state.reconnectAttempts = 0;
+                    this.connect(state.sessionKey, { isAutoRetry: true }).catch(() => {});
+                }
+            }
+        }
+    }
+
+    async purgePhoneData(csPhone) {
+        const normalized = normalizePhone(csPhone, { assumeInternational: true });
+        if (!normalized) {
+            return { ok: false, error: 'Nomor WA tidak valid.' };
+        }
+
+        for (const state of this.sessions.values()) {
+            if (state.csPhone === normalized && this.isSocketHealthy(state)) {
+                return {
+                    ok: false,
+                    in_use: true,
+                    error: `Nomor ${normalized} masih terhubung aktif pada ${state.sessionKey}. Putuskan koneksi terlebih dahulu.`,
+                };
+            }
+        }
+
+        for (const state of this.sessions.values()) {
+            if (state.csPhone === normalized && !this.isSocketHealthy(state)) {
+                if (state.reconnectTimer) {
+                    clearTimeout(state.reconnectTimer);
+                    state.reconnectTimer = null;
+                }
+                state.manualDisconnect = true;
+                this._detachSessionIdentity(state);
+                state.status = 'disconnected';
+                await fsp.rm(state.authDir, { recursive: true, force: true }).catch(() => {});
+                fs.mkdirSync(state.authDir, { recursive: true });
+            }
+        }
+
+        try {
+            const entries = await fsp.readdir(SESSIONS_ROOT, { withFileTypes: true });
+            for (const entry of entries) {
+                if (!entry.isDirectory()) continue;
+                const authDir = path.join(SESSIONS_ROOT, entry.name);
+                const identity = readBoundIdentityFromAuthDir(authDir);
+                if (identity.csPhone === normalized) {
+                    await fsp.rm(authDir, { recursive: true, force: true }).catch(() => {});
+                    fs.mkdirSync(authDir, { recursive: true });
+                }
+            }
+        } catch {
+            // ignore auth cleanup errors
+        }
+
+        const removedDb = purgePhoneDb(normalized);
+        bridgeLog('system', 'purge phone data', { phone: normalized, removedDb });
+
+        return {
+            ok: true,
+            cs_phone: normalized,
+            removed_db: removedDb,
+        };
+    }
+
     buildStatusPayload(state) {
         const today = todayDateTz();
+        const todayStats = this.getDateStats(state, today);
         return {
             ok: true,
             bridge_version: BRIDGE_VERSION,
             session_key: state.sessionKey,
             status: state.status,
+            socket_open: this.isSocketHealthy(state),
             qr_data_url: state.qrDataUrl,
             cs_phone: state.csPhone || null,
             cs_name: state.csName || null,
             database_file: state.dbFile || null,
             last_connected_at: state.lastConnectedAt,
             last_synced_at: state.lastSyncedAt,
+            last_checked_at: state.lastCheckedAt,
             last_error: state.lastError,
-            message_count_today: this.countMessagesForDate(state, today),
+            message_count_today: todayStats.messageCount,
+            last_message_time_today: todayStats.lastTime,
+            last_message_at: todayStats.lastTs ? new Date(todayStats.lastTs * 1000).toISOString() : null,
             available_dates: this.getAvailableDates(state),
             tracked_chats_count: state.oldestByChat.size,
         };
@@ -840,6 +1076,7 @@ export class SessionManager {
     }
 
     async fetchHistoryForDate(sessionKey, targetDate, limit = 35, startDateInput = null) {
+        await this.refreshSession(sessionKey);
         const state = this.getOrCreateState(sessionKey);
         const { startDate, endDate } = resolveDateRange(startDateInput || targetDate, targetDate);
 
@@ -1030,8 +1267,8 @@ export class SessionManager {
             const entries = await fsp.readdir(SESSIONS_ROOT, { withFileTypes: true });
             for (const entry of entries) {
                 if (!entry.isDirectory() || !isValidSessionKey(entry.name)) continue;
-                const credsFile = path.join(SESSIONS_ROOT, entry.name, 'creds.json');
-                if (fs.existsSync(credsFile)) {
+                const entryAuthDir = path.join(SESSIONS_ROOT, entry.name);
+                if (this.hasSavedPairedCreds(entryAuthDir)) {
                     this.connect(entry.name).catch(() => {});
                 }
             }

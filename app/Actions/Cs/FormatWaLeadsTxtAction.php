@@ -13,7 +13,8 @@ class FormatWaLeadsTxtAction
      */
     public function format(iterable $rows, bool $preferMatchedOnly = true, ?string $defaultCsPhone = null): string
     {
-        $normalized = [];
+        $lines = [];
+        $seen = [];
 
         foreach ($rows as $row) {
             $leadCode = trim((string) (is_array($row) ? ($row['lead_code'] ?? '') : ($row->lead_code ?? '')));
@@ -25,17 +26,16 @@ class FormatWaLeadsTxtAction
                 continue;
             }
 
-            $normalized[] = [
-                'lead_code' => $leadCode,
-                'customer_phone' => $customerPhone,
-                'cs_phone' => $csPhone,
-            ];
+            $line = $this->formatSingleLine($leadCode, $customerPhone, $csPhone);
+            if (isset($seen[$line])) {
+                continue;
+            }
+
+            $seen[$line] = true;
+            $lines[] = $line;
         }
 
-        return implode("\n", array_map(
-            fn (array $item) => $this->formatSingleLine($item['lead_code'], $item['customer_phone'], $item['cs_phone']),
-            $normalized
-        ));
+        return implode("\n", $lines);
     }
 
     public function formatSingleLine(?string $leadCode, ?string $customerPhone, ?string $csPhone): string

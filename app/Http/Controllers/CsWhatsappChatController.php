@@ -22,6 +22,7 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -45,7 +46,7 @@ class CsWhatsappChatController extends Controller
         );
 
         $session = $resolved['session'];
-        $bridgeStatus = $this->bridge->getSessionStatus($session->session_key);
+        $bridgeStatus = $this->bridge->getSessionStatus($session->session_key, $request->boolean('refresh'));
 
         if ($bridgeStatus['reachable'] ?? false) {
             $nextStatus = (string) ($bridgeStatus['status'] ?? $session->status);
@@ -200,15 +201,19 @@ class CsWhatsappChatController extends Controller
             'cs_user_id' => $session->cs_user_id,
             'session_key' => $session->session_key,
             'status' => $session->status,
+            'socket_open' => (bool) ($bridgePayload['socket_open'] ?? ($session->status === 'connected')),
             'cs_phone' => $session->cs_phone,
             'cs_wa_name' => $session->cs_wa_name,
             'database_file' => $bridgePayload['database_file'] ?? ($session->cs_phone ? "phone-{$session->cs_phone}.sqlite" : null),
             'qr_data_url' => $bridgePayload['qr_data_url'] ?? null,
             'message_count_today' => (int) ($bridgePayload['message_count_today'] ?? 0),
+            'last_message_time_today' => $bridgePayload['last_message_time_today'] ?? null,
+            'last_message_at' => $bridgePayload['last_message_at'] ?? null,
             'available_dates' => array_values((array) ($bridgePayload['available_dates'] ?? [])),
             'tracked_chats_count' => (int) ($bridgePayload['tracked_chats_count'] ?? 0),
             'last_connected_at' => $session->last_connected_at?->toIso8601String(),
             'last_synced_at' => $session->last_synced_at?->toIso8601String(),
+            'last_checked_at' => $bridgePayload['last_checked_at'] ?? null,
             'last_error' => $session->last_error,
         ];
     }
@@ -465,9 +470,6 @@ class CsWhatsappChatController extends Controller
         } elseif ($filters['cs_id'] !== 'all' && is_numeric($filters['cs_id'])) {
             $scopeParts[] = 'cs-' . $filters['cs_id'];
         }
-        if ($filters['lead_code'] !== 'all') {
-            $scopeParts[] = 'id-' . str_replace(',', '_', $filters['lead_code']);
-        }
         $scopeSlug = !empty($scopeParts) ? implode('_', $scopeParts) : null;
 
         return $exporter->download(
@@ -504,6 +506,179 @@ class CsWhatsappChatController extends Controller
         );
 
         return back()->with('success', 'Entri ID chat WA berhasil dihapus.');
+    }
+
+    public function bulkDestroyLeads(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'lead_ids' => ['required', 'array', 'min:1', 'max:500'],
+            'lead_ids.*' => ['integer', 'distinct'],
+        ]);
+
+        $user = $request->user();
+        $leadIds = array_values(array_unique(array_map('intval', $validated['lead_ids'])));
+        $leads = CsWaChatLead::withoutGlobalScopes()
+            ->whereIn('id', $leadIds)
+            ->get(['id', 'team_id', 'cs_user_id', 'lead_code', 'customer_phone']);
+
+        if ($leads->isEmpty()) {
+            return back()->with('error', 'Tidak ada data ID chat WA yang dipilih.');
+        }
+
+        foreach ($leads as $lead) {
+            if (!$this->resolver->canAccessTarget($user, (int) $lead->team_id, (int) $lead->cs_user_id)) {
+                abort(403, 'Sebagian data ID chat WA berada di luar akses Anda.');
+            }
+        }
+
+        $deletedCount = DB::transaction(static function () use ($leads): int {
+            return CsWaChatLead::withoutGlobalScopes()
+                ->whereIn('id', $leads->pluck('id')->all())
+                ->delete();
+        });
+
+        $sampleCodes = $leads->pluck('lead_code')->filter()->unique()->take(5)->implode(', ');
+        $this->activityLogger->log(
+            'cs_wa_export',
+            'cs_wa_leads_bulk_deleted',
+            "Menghapus {$deletedCount} baris ID chat WA secara batch" . ($sampleCodes !== '' ? " (ID: {$sampleCodes})" : ''),
+            [
+                'team_id' => (int) $leads->first()->team_id,
+                'after' => ['deleted_count' => $deletedCount, 'lead_ids' => $leads->pluck('id')->all()],
+                'request' => $request,
+            ]
+        );
+
+        return back()->with('success', "{$deletedCount} baris ID chat WA terpilih berhasil dihapus.");
+    }
+
+    public function destroyCsPhone(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'cs_phone' => ['nullable', 'string', 'max:30'],
+            'cs_phones' => ['nullable', 'array', 'max:50'],
+            'cs_phones.*' => ['string', 'max:30'],
+            'cs_id' => ['nullable', 'string', 'max:30'],
+        ]);
+
+        $rawPhones = [];
+        if (!empty($validated['cs_phone'])) {
+            $rawPhones[] = (string) $validated['cs_phone'];
+        }
+        if (!empty($validated['cs_phones']) && is_array($validated['cs_phones'])) {
+            foreach ($validated['cs_phones'] as $p) {
+                $rawPhones[] = (string) $p;
+            }
+        }
+
+        $targetPhones = array_values(array_unique(array_filter(
+            array_map(static fn (string $v): string => trim($v), $rawPhones),
+            static fn (string $v): bool => $v !== '' && $v !== '-' && $v !== 'all'
+        )));
+
+        if (empty($targetPhones)) {
+            return back()->withErrors(['cs_phone' => 'Pilih minimal satu nomor WA CS yang sudah tidak terhubung.']);
+        }
+
+        $user = $request->user();
+        $teamId = $this->resolveScopedTeamId($request);
+        $permissions = $user->teamPermissionProfile($teamId);
+        $csFilter = $permissions['lock_cs_to_self']
+            ? (string) $user->id
+            : ((isset($validated['cs_id']) && $validated['cs_id'] !== '') ? (string) $validated['cs_id'] : 'all');
+
+        // Verify none of the targeted phones is currently connected live in DB or WA Bridge
+        $bridgeHealth = $this->bridge->health();
+        $liveConnectedPhones = collect($bridgeHealth['sessions'] ?? [])
+            ->filter(fn ($s) => ($s['status'] ?? null) === 'connected' && !empty($s['cs_phone']))
+            ->pluck('cs_phone')
+            ->all();
+
+        foreach ($targetPhones as $phone) {
+            $hasDbConnected = (clone $this->waQuery->scopedSessionsForCsPhone($user, $teamId, $csFilter, $phone))
+                ->where('status', 'connected')
+                ->exists();
+            if ($hasDbConnected || in_array($phone, $liveConnectedPhones, true)) {
+                return back()->withErrors([
+                    'cs_phone' => "Nomor {$phone} masih dalam status terhubung. Putuskan koneksinya terlebih dahulu sebelum dihapus.",
+                ]);
+            }
+        }
+
+        $purgedSummary = DB::transaction(function () use ($user, $teamId, $csFilter, $targetPhones): array {
+            $leadsDeleted = 0;
+            $exportsDeleted = 0;
+            $sessionsReset = 0;
+            $storagePaths = [];
+
+            foreach ($targetPhones as $phone) {
+                $exportsQuery = $this->waQuery->scopedExportsForCsPhone($user, $teamId, $csFilter, $phone);
+                $paths = (clone $exportsQuery)->whereNotNull('txt_storage_path')->pluck('txt_storage_path')->all();
+                foreach ($paths as $path) {
+                    if (is_string($path) && $path !== '') {
+                        $storagePaths[] = $path;
+                    }
+                }
+                $exportsDeleted += $exportsQuery->delete();
+                $leadsDeleted += $this->waQuery->scopedLeadsForCsPhone($user, $teamId, $csFilter, $phone)->delete();
+                $sessionsReset += (clone $this->waQuery->scopedSessionsForCsPhone($user, $teamId, $csFilter, $phone))
+                    ->where('status', '!=', 'connected')
+                    ->update([
+                        'cs_phone' => null,
+                        'cs_wa_name' => null,
+                        'status' => 'disconnected',
+                        'last_error' => null,
+                    ]);
+            }
+
+            return [
+                'leads_deleted' => $leadsDeleted,
+                'exports_deleted' => $exportsDeleted,
+                'sessions_reset' => $sessionsReset,
+                'storage_paths' => array_values(array_unique($storagePaths)),
+            ];
+        });
+
+        foreach ($purgedSummary['storage_paths'] as $storagePath) {
+            if (Storage::disk('local')->exists($storagePath)) {
+                Storage::disk('local')->delete($storagePath);
+            }
+        }
+
+        foreach ($targetPhones as $phone) {
+            $stillUsedElsewhere = CsWhatsappSession::query()
+                ->where('cs_phone', $phone)
+                ->where('status', 'connected')
+                ->exists();
+            if (!$stillUsedElsewhere) {
+                $this->bridge->purgePhoneDatabase($phone);
+            }
+        }
+
+        $phoneLabel = implode(', ', $targetPhones);
+        $this->activityLogger->log(
+            'cs_wa_session',
+            'cs_wa_phone_purged',
+            "Menghapus nomor WA CS yang tidak terhubung ({$phoneLabel}): {$purgedSummary['leads_deleted']} baris ID & {$purgedSummary['exports_deleted']} arsip",
+            [
+                'team_id' => $teamId && $teamId > 0 ? $teamId : null,
+                'after' => [
+                    'phones' => $targetPhones,
+                    'leads_deleted' => $purgedSummary['leads_deleted'],
+                    'exports_deleted' => $purgedSummary['exports_deleted'],
+                    'sessions_reset' => $purgedSummary['sessions_reset'],
+                ],
+                'request' => $request,
+            ]
+        );
+
+        $countPhones = count($targetPhones);
+
+        return back()->with(
+            'success',
+            ($countPhones === 1 ? "Nomor WA {$phoneLabel}" : "{$countPhones} nomor WA nonaktif")
+            . " berhasil dihapus ({$purgedSummary['leads_deleted']} baris ID & {$purgedSummary['exports_deleted']} arsip export dibersihkan)."
+        );
     }
 
     protected function normalizeOptionalPhone(?string $raw): ?string

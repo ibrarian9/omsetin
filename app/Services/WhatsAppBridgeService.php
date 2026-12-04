@@ -110,9 +110,17 @@ class WhatsAppBridgeService
     /**
      * @return array<string, mixed>
      */
-    public function getSessionStatus(string $sessionKey): array
+    public function getSessionStatus(string $sessionKey, bool $refresh = false): array
     {
-        return $this->requestBridge('GET', "/sessions/{$sessionKey}/status");
+        return $this->requestBridge('GET', "/sessions/{$sessionKey}/status", $refresh ? ['refresh' => 1] : []);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function purgePhoneDatabase(string $csPhone): array
+    {
+        return $this->requestBridge('POST', '/phones/' . rawurlencode($csPhone) . '/purge');
     }
 
     /**

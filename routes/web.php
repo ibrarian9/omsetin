@@ -79,7 +79,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->name('cs-activity.wa.sync-report');
         Route::get('/cs-activity/wa/exports/{export}/download-txt', [CsWhatsappChatController::class, 'downloadTxt'])->name('cs-activity.wa.exports.download-txt');
         Route::get('/cs-activity/wa/leads/export', [CsWhatsappChatController::class, 'exportSpreadsheet'])->name('cs-activity.wa.leads.export');
+        Route::post('/cs-activity/wa/leads/bulk-destroy', [CsWhatsappChatController::class, 'bulkDestroyLeads'])->name('cs-activity.wa.leads.bulk-destroy');
         Route::delete('/cs-activity/wa/leads/{lead}', [CsWhatsappChatController::class, 'destroyLead'])->name('cs-activity.wa.leads.destroy');
+        Route::post('/cs-activity/wa/cs-phones/purge', [CsWhatsappChatController::class, 'destroyCsPhone'])->name('cs-activity.wa.cs-phones.purge');
     });
 
     // Input Order (Satuan, Batch & AI Paste Chat) — didefinisikan sebelum wildcard /orders/{order}

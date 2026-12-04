@@ -42,7 +42,6 @@ const props = defineProps<{
         id_status: string;
         search: string;
         cs_phone?: string;
-        lead_code?: string;
         source?: string;
         date_from?: string;
         date_to?: string;
@@ -52,8 +51,15 @@ const props = defineProps<{
         today_date: string;
     };
     waSessions: Record<string, any>;
-    waCsPhones?: Array<{ cs_phone: string; cs_name: string | null; label: string }>;
-    waLeadCodes?: Array<{ lead_code: string; count: number }>;
+    waCsPhones?: Array<{
+        cs_phone: string;
+        cs_name: string | null;
+        label: string;
+        is_connected?: boolean;
+        session_status?: string;
+        leads_count?: number;
+        exports_count?: number;
+    }>;
     waSummary: {
         totalLeads: number;
         withIdCount: number;
@@ -136,25 +142,31 @@ const fetchHistoryNotice = ref<string | null>(null);
 const dbSession = computed(() => props.waSessions?.[String(selectedCsUserId.value)] || props.waSessions?.[selectedCsUserId.value] || null);
 const liveSession = ref<{
     status: string;
+    socket_open: boolean;
     cs_phone: string | null;
     cs_wa_name: string | null;
     database_file: string | null;
     qr_data_url: string | null;
     message_count_today: number;
+    last_message_time_today: string | null;
     available_dates: Array<{ date: string; message_count: number; chat_count?: number; chats?: number; messages?: number }>;
     last_connected_at: string | null;
     last_synced_at: string | null;
+    last_checked_at: string | null;
     last_error: string | null;
 }>({
     status: dbSession.value?.status || 'disconnected',
+    socket_open: dbSession.value?.status === 'connected',
     cs_phone: dbSession.value?.cs_phone || null,
     cs_wa_name: dbSession.value?.cs_wa_name || null,
     database_file: dbSession.value?.cs_phone ? `phone-${dbSession.value.cs_phone}.sqlite` : null,
     qr_data_url: null,
     message_count_today: 0,
+    last_message_time_today: null,
     available_dates: [],
     last_connected_at: dbSession.value?.last_connected_at || null,
     last_synced_at: dbSession.value?.last_synced_at || null,
+    last_checked_at: null,
     last_error: dbSession.value?.last_error || null,
 });
 
@@ -173,19 +185,21 @@ watch(
 );
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollMode: 'fast' | 'live' | null = null;
 let statusInFlight: Promise<void> | null = null;
 let lastAlertedSessionError: string | null = null;
 
-function describeStatusForNotice(status: string, csPhone: string | null): { text: string; tone: 'info' | 'success' | 'warn' } {
+function describeStatusForNotice(status: string, csPhone: string | null, lastMsgTime: string | null = null): { text: string; tone: 'info' | 'success' | 'warn' } {
+    const timeSuffix = lastMsgTime ? ` Pesan terakhir hari ini pukul ${lastMsgTime}.` : '';
     switch (status) {
         case 'connected':
-            return { text: csPhone ? `WA Business terhubung (${csPhone}).` : 'WA Business sudah terhubung.', tone: 'success' };
+            return { text: (csPhone ? `WA Business terhubung (${csPhone}).` : 'WA Business sudah terhubung.') + timeSuffix, tone: 'success' };
         case 'qr':
             return { text: 'Siap scan QR. Arahkan kamera WA Business HP ke kode QR.', tone: 'info' };
         case 'connecting':
             return { text: 'Sedang menyambungkan WA Business dengan HP...', tone: 'info' };
         case 'error':
-            return { text: 'Koneksi perlu scan QR ulang.', tone: 'warn' };
+            return { text: 'Koneksi sempat terputus — mencoba sambung ulang otomatis atau klik Scan QR Baru.', tone: 'warn' };
         default:
             return { text: 'Belum terhubung. Klik Hubungkan WA Business.', tone: 'warn' };
     }
@@ -196,18 +210,32 @@ function stopPolling() {
         clearInterval(pollTimer);
         pollTimer = null;
     }
+    pollMode = null;
 }
 
 function startPollingIfNeeded() {
-    if (liveSession.value.status === 'qr' || liveSession.value.status === 'connecting') {
-        if (!pollTimer) {
-            pollTimer = setInterval(() => {
-                refreshSessionStatus(true);
-            }, 2000);
-        }
-    } else {
+    const desiredMode =
+        liveSession.value.status === 'qr' || liveSession.value.status === 'connecting'
+            ? 'fast'
+            : liveSession.value.status === 'connected'
+              ? 'live'
+              : null;
+
+    if (!desiredMode) {
         stopPolling();
+        return;
     }
+
+    if (pollTimer && pollMode === desiredMode) {
+        return;
+    }
+
+    stopPolling();
+    pollMode = desiredMode;
+    const intervalMs = desiredMode === 'fast' ? 2000 : 30000;
+    pollTimer = setInterval(() => {
+        refreshSessionStatus(true);
+    }, intervalMs);
 }
 
 async function refreshSessionStatus(silent = false): Promise<void> {
@@ -224,7 +252,11 @@ async function refreshSessionStatus(silent = false): Promise<void> {
     const requestPromise = (async () => {
         try {
             const { data } = await axios.get(route('cs-activity.wa.status'), {
-                params: { team_id: selectedTeamId.value, cs_user_id: selectedCsUserId.value },
+                params: {
+                    team_id: selectedTeamId.value,
+                    cs_user_id: selectedCsUserId.value,
+                    ...(!silent ? { refresh: 1 } : {}),
+                },
                 silentError: silent,
             } as any);
             bridgeReachable.value = Boolean(data.reachable);
@@ -237,14 +269,17 @@ async function refreshSessionStatus(silent = false): Promise<void> {
 
                 liveSession.value = {
                     status: data.session.status || 'disconnected',
+                    socket_open: Boolean(data.session.socket_open ?? (data.session.status === 'connected')),
                     cs_phone: data.session.cs_phone || null,
                     cs_wa_name: data.session.cs_wa_name || null,
                     database_file: data.session.database_file || (data.session.cs_phone ? `phone-${data.session.cs_phone}.sqlite` : null),
                     qr_data_url: data.session.qr_data_url || null,
                     message_count_today: Number(data.session.message_count_today || 0),
+                    last_message_time_today: data.session.last_message_time_today || null,
                     available_dates: Array.isArray(data.session.available_dates) ? data.session.available_dates : [],
                     last_connected_at: data.session.last_connected_at || null,
                     last_synced_at: data.session.last_synced_at || null,
+                    last_checked_at: data.session.last_checked_at || null,
                     last_error: friendlySessionErr,
                 };
 
@@ -257,16 +292,16 @@ async function refreshSessionStatus(silent = false): Promise<void> {
 
                 if (prevStatus !== 'connected' && liveSession.value.status === 'connected') {
                     notifySuccess(liveSession.value.cs_phone ? `WA Business terhubung (${liveSession.value.cs_phone}).` : 'WA Business berhasil terhubung.', 'WA Terhubung');
+                    router.reload({ only: ['waCsPhones', 'waSessions'] });
                 }
             }
 
-            if (['qr', 'connecting'].includes(liveSession.value.status)) startPollingIfNeeded();
-            else stopPolling();
+            startPollingIfNeeded();
 
             if (!bridgeReachable.value && (!silent || wasReachable)) {
                 notifyWarning(friendlyBridgeErr || 'Koneksi QR otomatis sedang offline.', 'WA Offline');
             } else if (!silent) {
-                const info = describeStatusForNotice(liveSession.value.status, liveSession.value.cs_phone);
+                const info = describeStatusForNotice(liveSession.value.status, liveSession.value.cs_phone, liveSession.value.last_message_time_today);
                 if (info.tone === 'success') notifySuccess(info.text, 'Status WA');
                 else if (info.tone === 'warn') notifyWarning(info.text, 'Status WA');
                 else notifyInfo(info.text, 'Status WA');
@@ -340,16 +375,20 @@ async function disconnectWhatsapp() {
         lastAlertedSessionError = null;
         liveSession.value = {
             status: data.session?.status || 'disconnected',
+            socket_open: false,
             cs_phone: null,
             cs_wa_name: null,
             database_file: null,
             qr_data_url: null,
             message_count_today: 0,
+            last_message_time_today: null,
             available_dates: [],
             last_connected_at: null,
             last_synced_at: null,
+            last_checked_at: null,
             last_error: null,
         };
+        router.reload({ only: ['waCsPhones', 'waSessions'] });
         notifySuccess('Koneksi WA Business diputuskan.', 'WA Diputuskan');
     } catch (err: any) {
         const friendlyErr = toFriendlyErrorMessage(err, 'Gagal memutuskan sesi WA Business.');
@@ -584,7 +623,7 @@ async function runExportAndAnalyze() {
             liveSession.value.cs_phone = response.data.cs_phone;
         }
         notifySuccess(`Selesai menyaring chat: ${response.data?.matched_id_count || 0} ID valid ditemukan.`, 'Analisis Chat Selesai');
-        router.reload({ only: ['waLeads', 'waExports', 'waSummary', 'waSessions', 'waCsPhones', 'waLeadCodes'] });
+        router.reload({ only: ['waLeads', 'waExports', 'waSummary', 'waSessions', 'waCsPhones'] });
     } catch (err: any) {
         const msg = toFriendlyErrorMessage(err, 'Gagal mengambil atau menyaring chat WA.');
         analyzeError.value = msg;
@@ -597,7 +636,6 @@ async function runExportAndAnalyze() {
 const waIdStatus = ref<string>(props.waFilters.id_status || 'all');
 const waSearch = ref<string>(props.waFilters.search || '');
 const waCsPhone = ref<string>(props.waFilters.cs_phone || 'all');
-const waLeadCode = ref<string>(props.waFilters.lead_code || 'all');
 const waSource = ref<string>(props.waFilters.source || 'all');
 const waDateFrom = ref<string>(props.waFilters.date_from || '');
 const waDateTo = ref<string>(props.waFilters.date_to || '');
@@ -615,7 +653,6 @@ watch(
         waIdStatus.value = wf.id_status || 'all';
         waSearch.value = wf.search || '';
         waCsPhone.value = wf.cs_phone || 'all';
-        waLeadCode.value = wf.lead_code || 'all';
         waSource.value = wf.source || 'all';
         waDateFrom.value = wf.date_from || '';
         waDateTo.value = wf.date_to || '';
@@ -636,7 +673,7 @@ function applyWaFilters() {
     const targetRoute = props.waRouteName || 'cs-activity.index';
     const nextCsId = props.lockCsToSelf ? props.filters.cs_id : (waCsId.value || 'all');
     const csChanged = nextCsId !== props.filters.cs_id;
-    const onlyProps = ['waLeads', 'waExports', 'waSummary', 'waFilters', 'waCsPhones', 'waLeadCodes', 'filters'];
+    const onlyProps = ['waLeads', 'waExports', 'waSummary', 'waFilters', 'waCsPhones', 'filters'];
     if (csChanged && targetRoute === 'cs-activity.index') {
         onlyProps.push('reports', 'summary');
     }
@@ -652,7 +689,6 @@ function applyWaFilters() {
             ...(targetRoute === 'cs-activity.index' ? { tab: 'whatsapp' } : {}),
             wa_id_status: waIdStatus.value !== 'all' ? waIdStatus.value : undefined,
             wa_cs_phone: waCsPhone.value !== 'all' ? waCsPhone.value : undefined,
-            wa_lead_code: waLeadCode.value !== 'all' ? waLeadCode.value : undefined,
             wa_source: waSource.value !== 'all' ? waSource.value : undefined,
             wa_date_from: waDateFrom.value || undefined,
             wa_date_to: waDateTo.value || undefined,
@@ -707,7 +743,6 @@ function resetWaFilters() {
     waIdStatus.value = 'all';
     waSearch.value = '';
     waCsPhone.value = 'all';
-    waLeadCode.value = 'all';
     waSource.value = 'all';
     waDateFrom.value = '';
     waDateTo.value = '';
@@ -1011,7 +1046,6 @@ function syncLeadsToDailyReport() {
         <CsWaLeadsHistorySection
             v-model:wa-id-status="waIdStatus"
             v-model:wa-cs-phone="waCsPhone"
-            v-model:wa-lead-code="waLeadCode"
             v-model:wa-source="waSource"
             v-model:wa-cs-id="waCsId"
             v-model:sync-count-mode="syncCountMode"
@@ -1023,7 +1057,6 @@ function syncLeadsToDailyReport() {
             :wa-leads="waLeads"
             :wa-exports="waExports"
             :wa-cs-phones="waCsPhones || []"
-            :wa-lead-codes="waLeadCodes || []"
             :cs-list="csList"
             :lock-cs-to-self="lockCsToSelf"
             :filters="filters"

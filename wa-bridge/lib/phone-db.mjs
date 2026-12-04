@@ -420,19 +420,52 @@ export function queryAvailableDates(db, limit = 90) {
 }
 
 export function queryDateStats(db, dateStr) {
-    if (!db) return { messageCount: 0, chatCount: 0 };
+    if (!db) return { messageCount: 0, chatCount: 0, lastTime: null, lastTs: null };
     const row = db.prepare(`
         SELECT
             COUNT(DISTINCT COALESCE(NULLIF(phone, ''), jid)) AS chat_count,
-            COUNT(*) AS message_count
+            COUNT(*) AS message_count,
+            MAX(ts) AS last_ts
         FROM messages
         WHERE date_str = ?
     `).get(dateStr);
 
+    const latest = row?.last_ts
+        ? db.prepare(`
+            SELECT time_str, ts
+            FROM messages
+            WHERE date_str = ?
+            ORDER BY ts DESC, rowid DESC
+            LIMIT 1
+        `).get(dateStr)
+        : null;
+
     return {
         messageCount: Number(row?.message_count || 0),
         chatCount: Number(row?.chat_count || 0),
+        lastTime: latest?.time_str || null,
+        lastTs: latest?.ts ? Number(latest.ts) : null,
     };
+}
+
+/**
+ * Close and delete an isolated phone SQLite DB file (plus WAL/SHM sidecars).
+ */
+export function purgePhoneDb(csPhone) {
+    const target = resolvePhoneDbTarget(csPhone, '');
+    if (!target.normalizedPhone) return false;
+    closePhoneDb(target.filePath);
+
+    let removed = false;
+    for (const suffix of ['', '-wal', '-shm']) {
+        const sidecar = `${target.filePath}${suffix}`;
+        if (fs.existsSync(sidecar)) {
+            fs.rmSync(sidecar, { force: true });
+            if (suffix === '') removed = true;
+        }
+    }
+
+    return removed;
 }
 
 export function queryRangeMessageCount(db, startDate, endDate) {

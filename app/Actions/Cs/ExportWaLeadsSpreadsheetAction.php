@@ -33,6 +33,7 @@ class ExportWaLeadsSpreadsheetAction
             $handle = fopen($tempPath, 'wb');
 
             if ($handle !== false) {
+                $seenLines = [];
                 try {
                     (clone $baseQuery)
                         ->where('has_lead_code', true)
@@ -40,7 +41,7 @@ class ExportWaLeadsSpreadsheetAction
                         ->where('lead_code', '!=', '')
                         ->select(['id', 'lead_code', 'customer_phone', 'cs_phone'])
                         ->reorder()
-                        ->chunkById(500, function ($leads) use ($handle): void {
+                        ->chunkById(500, function ($leads) use ($handle, &$seenLines): void {
                             $lines = [];
                             foreach ($leads as $lead) {
                                 /** @var CsWaChatLead $lead */
@@ -48,11 +49,16 @@ class ExportWaLeadsSpreadsheetAction
                                 if ($leadCode === '' || $leadCode === '-') {
                                     continue;
                                 }
-                                $lines[] = $this->txtFormatter->formatSingleLine(
+                                $line = $this->txtFormatter->formatSingleLine(
                                     $leadCode,
                                     $lead->customer_phone,
                                     $lead->cs_phone
                                 );
+                                if (isset($seenLines[$line])) {
+                                    continue;
+                                }
+                                $seenLines[$line] = true;
+                                $lines[] = $line;
                             }
                             if (!empty($lines)) {
                                 fwrite($handle, implode("\n", $lines) . "\n");

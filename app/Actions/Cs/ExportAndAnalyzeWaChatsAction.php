@@ -123,6 +123,7 @@ class ExportAndAnalyzeWaChatsAction
             'api_key' => $canOverrideAi ? ($validated['api_key'] ?? null) : null,
         ]);
 
+        $rawItems = is_array($analysis['items'] ?? null) ? $analysis['items'] : [];
         $cleanTxt = (string) ($analysis['clean_txt'] ?? '');
         $finalCsPhone = $this->normalizeOptionalPhone($analysis['cs_phone'] ?? $effectiveCsPhone);
 
@@ -132,12 +133,28 @@ class ExportAndAnalyzeWaChatsAction
             ]);
         }
 
-        $rawItems = is_array($analysis['items'] ?? null) ? $analysis['items'] : [];
-        $items = array_values(array_filter($rawItems, function (array $row): bool {
+        $dedupedItems = [];
+        foreach ($rawItems as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
             $code = trim((string) ($row['lead_code'] ?? ''));
+            if ($code === '' || $code === '-') {
+                continue;
+            }
+            $rowCustPhone = $this->normalizeOptionalPhone($row['customer_phone'] ?? null);
+            $rowCsPhone = $this->normalizeOptionalPhone($row['cs_phone'] ?? $finalCsPhone);
+            $rawItemDate = isset($row['chat_date']) && is_string($row['chat_date']) ? trim($row['chat_date']) : '';
+            $rowDate = ($rawItemDate !== '' && $rawItemDate >= $startDate && $rawItemDate <= $endDate)
+                ? $rawItemDate
+                : $exportDate;
 
-            return $code !== '' && $code !== '-';
-        }));
+            $dedupKey = $rowCustPhone !== null
+                ? "{$rowDate}|phone|{$rowCustPhone}|" . ($rowCsPhone ?? '')
+                : "{$rowDate}|code|{$code}|" . ($rowCsPhone ?? '');
+            $dedupedItems[$dedupKey] = $row;
+        }
+        $items = array_values($dedupedItems);
         $totalChatsInTxt = max(count($items), (int) ($analysis['total_chats_in_txt'] ?? count($items)));
         $matchedCount = count($items);
         $unmatchedCount = max(0, $totalChatsInTxt - $matchedCount);
@@ -165,6 +182,9 @@ class ExportAndAnalyzeWaChatsAction
             $actor,
             $items
         ): CsWaChatExport {
+            // Serialize concurrent WA exports for the same team to avoid double cs_wa_chat_leads inserts
+            Team::query()->whereKey($team->id)->lockForUpdate()->first();
+
             if ($finalCsPhone && (!$session->cs_phone || $sourceType !== 'wa_bridge')) {
                 $session->update(['cs_phone' => $finalCsPhone]);
             }
@@ -234,25 +254,15 @@ class ExportAndAnalyzeWaChatsAction
                     'extraction_source' => (string) ($item['extraction_source'] ?? 'ai'),
                 ];
 
-                if ($customerPhone !== null) {
-                    CsWaChatLead::withoutGlobalScopes()->updateOrCreate(
-                        [
-                            'team_id' => $team->id,
-                            'cs_user_id' => $csUser->id,
-                            'export_date' => $leadDate,
-                            'cs_phone' => $rowCsPhone,
-                            'customer_phone' => $customerPhone,
-                        ],
-                        $attributes
-                    );
-                } else {
-                    CsWaChatLead::withoutGlobalScopes()->create(array_merge($attributes, [
-                        'team_id' => $team->id,
-                        'cs_user_id' => $csUser->id,
-                        'export_date' => $leadDate,
-                        'customer_phone' => null,
-                    ]));
-                }
+                $this->upsertLeadRow(
+                    $team->id,
+                    $csUser->id,
+                    $leadDate,
+                    $leadCode,
+                    $customerPhone,
+                    $rowCsPhone,
+                    $attributes
+                );
             }
 
             return $exportRecord;
@@ -296,6 +306,79 @@ class ExportAndAnalyzeWaChatsAction
             'clean_txt_preview' => mb_substr($formattedTxt, 0, 12000),
             'download_txt_url' => route('cs-activity.wa.exports.download-txt', $export->id),
         ];
+    }
+
+    /**
+     * Upsert a single valid lead row while purging any stale duplicate rows for the same day/slot.
+     *
+     * @param array<string, mixed> $attributes
+     */
+    protected function upsertLeadRow(
+        int $teamId,
+        int $csUserId,
+        string $leadDate,
+        string $leadCode,
+        ?string $customerPhone,
+        ?string $rowCsPhone,
+        array $attributes
+    ): void {
+        $existingQuery = CsWaChatLead::withoutGlobalScopes()
+            ->where('team_id', $teamId)
+            ->where('export_date', $leadDate);
+
+        if ($customerPhone !== null) {
+            $existingQuery->where('customer_phone', $customerPhone);
+        } else {
+            $existingQuery
+                ->where(function ($q): void {
+                    $q->whereNull('customer_phone')->orWhere('customer_phone', '');
+                })
+                ->where('has_lead_code', true)
+                ->where('lead_code', $leadCode);
+        }
+
+        if ($rowCsPhone !== null) {
+            $existingQuery->where(function ($q) use ($rowCsPhone, $csUserId): void {
+                $q->where('cs_phone', $rowCsPhone)
+                    ->orWhere(function ($q2) use ($csUserId): void {
+                        $q2->where('cs_user_id', $csUserId)
+                            ->where(function ($q3): void {
+                                $q3->whereNull('cs_phone')->orWhere('cs_phone', '');
+                            });
+                    });
+            });
+        } else {
+            $existingQuery
+                ->where('cs_user_id', $csUserId)
+                ->where(function ($q): void {
+                    $q->whereNull('cs_phone')->orWhere('cs_phone', '');
+                });
+        }
+
+        $matches = $existingQuery->orderByDesc('id')->get();
+        $primary = $matches->first();
+
+        if ($primary) {
+            if ($matches->count() > 1) {
+                $staleIds = $matches->slice(1)->pluck('id')->all();
+                CsWaChatLead::withoutGlobalScopes()->whereIn('id', $staleIds)->delete();
+            }
+
+            $primary->update(array_merge($attributes, [
+                'cs_user_id' => $csUserId,
+                'export_date' => $leadDate,
+                'customer_phone' => $customerPhone,
+            ]));
+
+            return;
+        }
+
+        CsWaChatLead::withoutGlobalScopes()->create(array_merge($attributes, [
+            'team_id' => $teamId,
+            'cs_user_id' => $csUserId,
+            'export_date' => $leadDate,
+            'customer_phone' => $customerPhone,
+        ]));
     }
 
     protected function normalizeOptionalPhone(?string $raw): ?string

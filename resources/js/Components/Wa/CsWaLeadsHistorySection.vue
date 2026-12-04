@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Deferred, router } from '@inertiajs/vue3';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import SortableTh from '@/Components/SortableTh.vue';
@@ -8,6 +8,7 @@ import ConfirmModal from '@/Components/ConfirmModal.vue';
 import { formatDate } from '@/utils/date';
 import {
     notifyError,
+    notifySuccess,
     notifyWarning,
     toFriendlyErrorMessage,
 } from '@/utils/notifications';
@@ -18,6 +19,7 @@ import {
     FileSpreadsheet,
     FileText,
     Loader2,
+    PhoneOff,
     RotateCcw,
     Search,
     Send,
@@ -45,15 +47,21 @@ const props = defineProps<{
     waSearch: string;
     waIdStatus: string;
     waCsPhone: string;
-    waLeadCode: string;
     waSource: string;
     waCsId: string;
     waDateFrom: string;
     waDateTo: string;
     waSortBy: string;
     waSortDir: 'asc' | 'desc';
-    waCsPhones?: Array<{ cs_phone: string; cs_name: string | null; label: string }>;
-    waLeadCodes?: Array<{ lead_code: string; count: number }>;
+    waCsPhones?: Array<{
+        cs_phone: string;
+        cs_name: string | null;
+        label: string;
+        is_connected?: boolean;
+        session_status?: string;
+        leads_count?: number;
+        exports_count?: number;
+    }>;
     csList?: any[];
     lockCsToSelf?: boolean;
     filteringBusy?: boolean;
@@ -70,7 +78,6 @@ const emit = defineEmits<{
     (e: 'update:waSearch', val: string): void;
     (e: 'update:waIdStatus', val: string): void;
     (e: 'update:waCsPhone', val: string): void;
-    (e: 'update:waLeadCode', val: string): void;
     (e: 'update:waSource', val: string): void;
     (e: 'update:waCsId', val: string): void;
     (e: 'update:syncCountMode', val: 'matched_only' | 'all_chats'): void;
@@ -85,14 +92,160 @@ const emit = defineEmits<{
 const copiedKey = ref<string | null>(null);
 const deletingLead = ref<any>(null);
 const deletingBusy = ref<boolean>(false);
+const selectedLeadIds = ref<number[]>([]);
+const bulkDeleteConfirmOpen = ref<boolean>(false);
+const bulkDeletingBusy = ref<boolean>(false);
 
-const leadCodeOptions = computed(() => {
-    const list = [...(props.waLeadCodes || [])];
-    if (props.waLeadCode && props.waLeadCode !== 'all' && !list.some((item) => item.lead_code === props.waLeadCode)) {
-        list.unshift({ lead_code: props.waLeadCode, count: 0 });
+const phoneManagerOpen = ref<boolean>(false);
+const selectedPhonesToPurge = ref<string[]>([]);
+const phonePurgeConfirmTargets = ref<string[] | null>(null);
+const phonePurgeBusy = ref<boolean>(false);
+
+function canDeleteRow(row: any): boolean {
+    return props.isManager || Number(row?.cs_user_id) === props.currentUserId;
+}
+
+const deletableVisibleIds = computed<number[]>(() =>
+    (props.waLeads?.data || [])
+        .filter((r: any) => canDeleteRow(r))
+        .map((r: any) => Number(r.id))
+        .filter((id: number) => Number.isFinite(id) && id > 0)
+);
+
+const allVisibleSelected = computed(
+    () =>
+        deletableVisibleIds.value.length > 0 &&
+        deletableVisibleIds.value.every((id) => selectedLeadIds.value.includes(id))
+);
+
+const someVisibleSelected = computed(
+    () =>
+        deletableVisibleIds.value.some((id) => selectedLeadIds.value.includes(id)) &&
+        !allVisibleSelected.value
+);
+
+watch(
+    () => props.waLeads?.data,
+    () => {
+        selectedLeadIds.value = [];
     }
-    return list;
-});
+);
+
+function toggleSelectAllVisible(checked: boolean) {
+    if (checked) {
+        selectedLeadIds.value = [...deletableVisibleIds.value];
+    } else {
+        selectedLeadIds.value = [];
+    }
+}
+
+function toggleSelectLead(id: number) {
+    const idx = selectedLeadIds.value.indexOf(id);
+    if (idx === -1) {
+        selectedLeadIds.value.push(id);
+    } else {
+        selectedLeadIds.value.splice(idx, 1);
+    }
+}
+
+function confirmBulkDeleteLeads() {
+    if (!selectedLeadIds.value.length || bulkDeletingBusy.value) return;
+    bulkDeletingBusy.value = true;
+    const count = selectedLeadIds.value.length;
+    router.post(
+        route('cs-activity.wa.leads.bulk-destroy'),
+        { lead_ids: [...selectedLeadIds.value] },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                selectedLeadIds.value = [];
+                bulkDeleteConfirmOpen.value = false;
+                notifySuccess(`${count} baris ID chat WA berhasil dihapus.`, 'Hapus Batch Selesai');
+            },
+            onError: (errors) => {
+                notifyError(
+                    toFriendlyErrorMessage({ response: { data: { errors } } }, 'Gagal menghapus data ID chat WA terpilih.'),
+                    'Gagal Hapus Batch'
+                );
+            },
+            onFinish: () => {
+                bulkDeletingBusy.value = false;
+            },
+        }
+    );
+}
+
+const disconnectedPhones = computed(() =>
+    (props.waCsPhones || []).filter((p) => !p.is_connected)
+);
+
+watch(
+    () => disconnectedPhones.value,
+    (next) => {
+        const allowed = new Set(next.map((p) => p.cs_phone));
+        selectedPhonesToPurge.value = selectedPhonesToPurge.value.filter((p) => allowed.has(p));
+    }
+);
+
+function toggleSelectPhone(phone: string) {
+    const idx = selectedPhonesToPurge.value.indexOf(phone);
+    if (idx === -1) {
+        selectedPhonesToPurge.value.push(phone);
+    } else {
+        selectedPhonesToPurge.value.splice(idx, 1);
+    }
+}
+
+function requestPurgePhones(phones: string[]) {
+    if (!phones.length) return;
+    phonePurgeConfirmTargets.value = [...phones];
+}
+
+function confirmPurgePhones() {
+    const targets = phonePurgeConfirmTargets.value;
+    if (!targets?.length || phonePurgeBusy.value) return;
+    phonePurgeBusy.value = true;
+    router.post(
+        route('cs-activity.wa.cs-phones.purge'),
+        {
+            cs_phones: targets,
+            cs_id: props.lockCsToSelf ? props.filters.cs_id : props.waCsId,
+        },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                const purgedActiveFilter = targets.includes(props.waCsPhone);
+                if (purgedActiveFilter) {
+                    emit('update:waCsPhone', 'all');
+                }
+                selectedPhonesToPurge.value = selectedPhonesToPurge.value.filter((p) => !targets.includes(p));
+                phonePurgeConfirmTargets.value = null;
+                if (disconnectedPhones.value.length <= targets.length) {
+                    phoneManagerOpen.value = false;
+                }
+                notifySuccess(
+                    targets.length === 1
+                        ? `Nomor ${targets[0]} dan arsipnya berhasil dihapus.`
+                        : `${targets.length} nomor WA nonaktif berhasil dihapus.`,
+                    'Nomor WA Dihapus'
+                );
+                if (purgedActiveFilter) {
+                    emit('filter');
+                }
+            },
+            onError: (errors) => {
+                notifyError(
+                    toFriendlyErrorMessage({ response: { data: { errors } } }, 'Gagal menghapus nomor WA nonaktif.'),
+                    'Gagal Hapus Nomor'
+                );
+                phonePurgeConfirmTargets.value = null;
+            },
+            onFinish: () => {
+                phonePurgeBusy.value = false;
+            },
+        }
+    );
+}
 
 const csPhoneOptions = computed(() => {
     const list = [...(props.waCsPhones || [])];
@@ -130,17 +283,6 @@ const activeFilterChips = computed<FilterChip[]>(() => {
             key: 'date',
             label,
             clear: () => emit('apply-date-range', { startDate: '', endDate: '' }),
-        });
-    }
-
-    if (props.waLeadCode && props.waLeadCode !== 'all') {
-        chips.push({
-            key: 'lead_code',
-            label: `ID: ${props.waLeadCode}`,
-            clear: () => {
-                emit('update:waLeadCode', 'all');
-                emit('filter');
-            },
         });
     }
 
@@ -211,7 +353,6 @@ function buildSpreadsheetUrl(format: 'xlsx' | 'csv' | 'txt'): string {
         wa_date_from: props.waDateFrom || undefined,
         wa_date_to: props.waDateTo || undefined,
         wa_cs_phone: props.waCsPhone && props.waCsPhone !== 'all' ? props.waCsPhone : undefined,
-        wa_lead_code: props.waLeadCode && props.waLeadCode !== 'all' ? props.waLeadCode : undefined,
         wa_source: props.waSource && props.waSource !== 'all' ? props.waSource : undefined,
         wa_id_status: props.waIdStatus && props.waIdStatus !== 'all' ? props.waIdStatus : undefined,
         wa_search: props.waSearch.trim() || undefined,
@@ -360,18 +501,6 @@ function confirmDeleteLead() {
                         />
 
                         <select
-                            :value="waLeadCode"
-                            @change="emit('update:waLeadCode', ($event.target as HTMLSelectElement).value); emit('filter')"
-                            class="text-xs rounded-xl border-slate-300 py-1.5 px-3 font-semibold text-slate-700 bg-white"
-                            title="Filter & export khusus satu ID Chat"
-                        >
-                            <option value="all">Semua ID Chat ({{ leadCodeOptions.length }})</option>
-                            <option v-for="item in leadCodeOptions" :key="item.lead_code" :value="item.lead_code">
-                                ID {{ item.lead_code }}{{ item.count > 0 ? ` (${item.count})` : '' }}
-                            </option>
-                        </select>
-
-                        <select
                             :value="waCsPhone"
                             @change="emit('update:waCsPhone', ($event.target as HTMLSelectElement).value); emit('filter')"
                             class="text-xs rounded-xl border-slate-300 py-1.5 px-3 font-semibold text-slate-700 bg-white"
@@ -379,9 +508,20 @@ function confirmDeleteLead() {
                         >
                             <option value="all">Semua Nomor WA CS</option>
                             <option v-for="p in csPhoneOptions" :key="p.cs_phone" :value="p.cs_phone">
-                                {{ p.label }}
+                                {{ p.label }}{{ p.is_connected ? ' • Aktif' : '' }}
                             </option>
                         </select>
+
+                        <button
+                            v-if="disconnectedPhones.length > 0"
+                            type="button"
+                            @click="phoneManagerOpen = true"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-bold shadow-2xs transition cursor-pointer"
+                            title="Lihat & hapus nomor WA yang sudah tidak terhubung lagi"
+                        >
+                            <PhoneOff class="w-3.5 h-3.5 text-amber-700" />
+                            Hapus No. Nonaktif ({{ disconnectedPhones.length }})
+                        </button>
 
                         <select
                             v-if="!lockCsToSelf && (csList?.length || 0) > 1"
@@ -480,10 +620,51 @@ function confirmDeleteLead() {
                     </div>
                 </div>
 
+                <div
+                    v-if="selectedLeadIds.length > 0"
+                    class="px-5 py-2.5 bg-indigo-50/90 border-b border-indigo-200 flex flex-wrap items-center justify-between gap-2"
+                >
+                    <div class="text-xs font-bold text-indigo-900 flex items-center gap-2">
+                        <span class="px-2 py-0.5 rounded-lg bg-indigo-600 text-white font-mono">
+                            {{ selectedLeadIds.length }}
+                        </span>
+                        <span>baris ID chat WA dipilih di halaman ini</span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            @click="selectedLeadIds = []"
+                            class="px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                        >
+                            Batal Pilih
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="bulkDeletingBusy"
+                            @click="bulkDeleteConfirmOpen = true"
+                            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                        >
+                            <Trash2 class="w-3.5 h-3.5" />
+                            Hapus Terpilih ({{ selectedLeadIds.length }})
+                        </button>
+                    </div>
+                </div>
+
                 <div class="overflow-x-auto">
                     <table class="om-table" :class="{ 'opacity-65 transition-opacity': filteringBusy }">
                         <thead>
                             <tr>
+                                <th v-if="deletableVisibleIds.length > 0" class="px-3 py-3.5 w-10 text-center">
+                                    <input
+                                        type="checkbox"
+                                        :checked="allVisibleSelected"
+                                        :indeterminate="someVisibleSelected"
+                                        @change="toggleSelectAllVisible(($event.target as HTMLInputElement).checked)"
+                                        aria-label="Pilih semua baris di halaman ini"
+                                        class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                    />
+                                </th>
                                 <SortableTh label="Tanggal & Jam" column="export_date" :sort-by="waSortBy" :sort-dir="waSortDir" @sort="emit('sort', $event)" />
                                 <SortableTh label="ID Chat" column="lead_code" align="center" :sort-by="waSortBy" :sort-dir="waSortDir" @sort="emit('sort', $event)" />
                                 <SortableTh label="No HP Customer" column="customer_phone" :sort-by="waSortBy" :sort-dir="waSortDir" @sort="emit('sort', $event)" />
@@ -494,7 +675,21 @@ function confirmDeleteLead() {
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="row in (waLeads?.data || [])" :key="row.id">
+                            <tr
+                                v-for="row in (waLeads?.data || [])"
+                                :key="row.id"
+                                :class="{ 'bg-indigo-50/40': selectedLeadIds.includes(Number(row.id)) }"
+                            >
+                                <td v-if="deletableVisibleIds.length > 0" class="px-3 py-3 text-center">
+                                    <input
+                                        v-if="canDeleteRow(row)"
+                                        type="checkbox"
+                                        :checked="selectedLeadIds.includes(Number(row.id))"
+                                        @change="toggleSelectLead(Number(row.id))"
+                                        :aria-label="`Pilih baris ID ${row.lead_code || row.id}`"
+                                        class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                    />
+                                </td>
                                 <td class="px-4 py-3 whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ formatDate(row.export_date) }}</div>
                                     <div class="text-[11px] font-mono text-slate-500">{{ row.first_message_time || '-' }}</div>
@@ -569,7 +764,7 @@ function confirmDeleteLead() {
                             </tr>
 
                             <tr v-if="!(waLeads?.data?.length)">
-                                <td colspan="7" class="text-center py-10 text-xs text-slate-400">
+                                <td :colspan="deletableVisibleIds.length > 0 ? 8 : 7" class="text-center py-10 text-xs text-slate-400">
                                     <template v-if="hasActiveFilters">
                                         Tidak ada data ID chat WA yang cocok dengan filter aktif.
                                         <button
@@ -682,6 +877,144 @@ function confirmDeleteLead() {
         :busy="deletingBusy"
         @confirm="confirmDeleteLead"
         @cancel="deletingLead = null"
+    />
+
+    <ConfirmModal
+        :show="bulkDeleteConfirmOpen"
+        title="Hapus Batch ID Chat WA?"
+        :message="`Yakin ingin menghapus ${selectedLeadIds.length} baris ID chat WA terpilih? Tindakan ini tidak dapat dibatalkan.`"
+        confirm-label="Ya, Hapus Semua Terpilih"
+        tone="danger"
+        :busy="bulkDeletingBusy"
+        @confirm="confirmBulkDeleteLeads"
+        @cancel="bulkDeleteConfirmOpen = false"
+    />
+
+    <!-- Modal Kelola / Hapus Nomor WA CS yang Sudah Tidak Terhubung -->
+    <div
+        v-if="phoneManagerOpen"
+        @click.self="!phonePurgeBusy && (phoneManagerOpen = false)"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Kelola Nomor WA CS"
+        class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+    >
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                <div>
+                    <h3 class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                        <PhoneOff class="w-4 h-4 text-amber-600" />
+                        Hapus Nomor WA yang Sudah Tidak Konek
+                    </h3>
+                    <p class="text-xs text-slate-500 mt-0.5">
+                        Bersihkan nomor WA lama yang sudah putus beserta arsip/database nomornya agar daftar tetap rapi. Nomor yang masih terhubung tidak dapat dihapus.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    @click="phoneManagerOpen = false"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    aria-label="Tutup modal"
+                >
+                    <X class="w-4 h-4" />
+                </button>
+            </div>
+
+            <div class="p-5 max-h-[60vh] overflow-y-auto space-y-2.5">
+                <div
+                    v-for="p in (waCsPhones || [])"
+                    :key="p.cs_phone"
+                    class="rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3"
+                    :class="p.is_connected ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-white'"
+                >
+                    <div class="flex items-center gap-3 min-w-0">
+                        <input
+                            v-if="!p.is_connected"
+                            type="checkbox"
+                            :checked="selectedPhonesToPurge.includes(p.cs_phone)"
+                            @change="toggleSelectPhone(p.cs_phone)"
+                            class="rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                        />
+                        <div class="min-w-0">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="font-mono font-bold text-xs text-slate-900">{{ p.cs_phone }}</span>
+                                <span v-if="p.cs_name" class="text-xs font-semibold text-slate-600">({{ p.cs_name }})</span>
+                                <span
+                                    class="px-2 py-0.5 rounded-md text-[10px] font-bold"
+                                    :class="p.is_connected ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
+                                >
+                                    {{ p.is_connected ? 'Masih Terhubung' : 'Tidak Terkoneksi' }}
+                                </span>
+                            </div>
+                            <div class="text-[11px] text-slate-500 mt-0.5">
+                                {{ p.leads_count || 0 }} baris ID &bull; {{ p.exports_count || 0 }} file export
+                            </div>
+                        </div>
+                    </div>
+
+                    <button
+                        v-if="!p.is_connected"
+                        type="button"
+                        :disabled="phonePurgeBusy"
+                        @click="requestPurgePhones([p.cs_phone])"
+                        class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-300 hover:bg-rose-100 text-rose-700 text-xs font-bold cursor-pointer"
+                    >
+                        <Trash2 class="w-3.5 h-3.5" />
+                        Hapus
+                    </button>
+                    <span v-else class="shrink-0 text-[11px] text-emerald-700 font-semibold">
+                        Aktif
+                    </span>
+                </div>
+
+                <div v-if="disconnectedPhones.length === 0" class="text-center py-6 text-xs text-slate-500">
+                    Semua nomor WA CS saat ini masih terhubung.
+                </div>
+            </div>
+
+            <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <button
+                    type="button"
+                    @click="phoneManagerOpen = false"
+                    class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                    Tutup
+                </button>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button
+                        v-if="selectedPhonesToPurge.length > 0"
+                        type="button"
+                        :disabled="phonePurgeBusy"
+                        @click="requestPurgePhones(selectedPhonesToPurge)"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                    >
+                        <Trash2 class="w-3.5 h-3.5" />
+                        Hapus Terpilih ({{ selectedPhonesToPurge.length }})
+                    </button>
+                    <button
+                        v-if="disconnectedPhones.length > 0"
+                        type="button"
+                        :disabled="phonePurgeBusy"
+                        @click="requestPurgePhones(disconnectedPhones.map((d) => d.cs_phone))"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                    >
+                        Hapus Semua Nonaktif ({{ disconnectedPhones.length }})
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <ConfirmModal
+        :show="Boolean(phonePurgeConfirmTargets?.length)"
+        title="Hapus Nomor WA Tidak Terhubung?"
+        :message="phonePurgeConfirmTargets?.length ? `Yakin ingin menghapus ${phonePurgeConfirmTargets.length === 1 ? 'nomor ' + phonePurgeConfirmTargets[0] : phonePurgeConfirmTargets.length + ' nomor WA nonaktif'} beserta seluruh baris ID, arsip export, dan database chat nomor tersebut?` : ''"
+        confirm-label="Ya, Hapus Permanen"
+        tone="danger"
+        :busy="phonePurgeBusy"
+        @confirm="confirmPurgePhones"
+        @cancel="phonePurgeConfirmTargets = null"
     />
 </template>
 
