@@ -8,7 +8,7 @@ import {
     Eye, ShoppingBag, Percent, ChevronDown, ChevronRight, Lock,
     Sparkles,
 } from 'lucide-vue-next';
-import { formatDate, formatDayName } from '@/utils/date';
+import { formatDate, formatDayName, todayJakartaYmd } from '@/utils/date';
 import { formatBox, formatCurrency } from '@/utils/number';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
@@ -221,7 +221,7 @@ function openCreateModal(dateStr?: string, metric?: any) {
         editingMetricPayload.value = {
             team_id: selectedTeamId.value || props.teams[0]?.id,
             advertiser_user_id: resolveDefaultAdvertiserId(),
-            metric_date: dateStr || new Date().toISOString().split('T')[0],
+            metric_date: dateStr || todayJakartaYmd(),
             ad_platform_id: props.platforms[0]?.id || '',
             spend_before_tax: 0,
             tax_percent: 1,

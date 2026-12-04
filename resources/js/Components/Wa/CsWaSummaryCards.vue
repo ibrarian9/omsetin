@@ -14,6 +14,8 @@ defineProps<{
         start_date: string;
         end_date: string;
     };
+    effectiveStartDate?: string;
+    effectiveEndDate?: string;
 }>();
 </script>
 
@@ -41,7 +43,7 @@ defineProps<{
                 {{ (waSummary?.withIdCount || 0).toLocaleString('id-ID') }}
             </div>
             <div class="text-[11px] text-slate-500 mt-1">
-                <strong>{{ (waSummary?.uniqueIdCount || 0).toLocaleString('id-ID') }}</strong> ID unik ({{ formatDate(filters.start_date) }} &ndash; {{ formatDate(filters.end_date) }})
+                <strong>{{ (waSummary?.uniqueIdCount || 0).toLocaleString('id-ID') }}</strong> ID unik ({{ formatDate(effectiveStartDate || filters.start_date) }} &ndash; {{ formatDate(effectiveEndDate || filters.end_date) }})
             </div>
         </div>
 

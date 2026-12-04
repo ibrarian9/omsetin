@@ -638,6 +638,80 @@ class CsWaWorkspaceQueryService
     }
 
     /**
+     * Build scoped summary metrics directly from resolveLeadFilters() output so KPI cards stay synchronized with the table.
+     *
+     * @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
+    public function buildWaSummaryFromFilters(User $actor, ?int $teamId, array $filters): array
+    {
+        $csFilter = (string) ($filters['cs_id'] ?? 'all');
+        $startDate = (string) ($filters['effective_start_date'] ?? $filters['start_date']);
+        $endDate = (string) ($filters['effective_end_date'] ?? $filters['end_date']);
+        $idStatus = (string) ($filters['id_status'] ?? 'all');
+        $search = (string) ($filters['search'] ?? '');
+        $csPhoneFilter = (string) ($filters['cs_phone'] ?? 'all');
+        $sourceFilter = (string) ($filters['source'] ?? 'all');
+
+        $agg = $this->buildLeadsBaseQuery(
+            $actor,
+            $teamId,
+            $csFilter,
+            $startDate,
+            $endDate,
+            $idStatus,
+            $search,
+            $csPhoneFilter,
+            $sourceFilter
+        )
+            ->selectRaw('COUNT(*) as total_leads, SUM(CASE WHEN has_lead_code = 1 THEN 1 ELSE 0 END) as with_id_count, SUM(CASE WHEN has_lead_code = 0 THEN 1 ELSE 0 END) as without_id_count, COUNT(DISTINCT CASE WHEN has_lead_code = 1 THEN lead_code ELSE NULL END) as unique_id_count')
+            ->toBase()
+            ->first();
+
+        $withoutIdCount = (int) ($agg->without_id_count ?? 0);
+
+        if ($idStatus !== 'with_id' && trim($search) === '') {
+            // Count ignored chats from latest export per CS/phone/date slot within the same date/source scope
+            $recentExportsQuery = $this->applyScope(
+                CsWaChatExport::withoutGlobalScopes()->whereBetween('export_date', [$startDate, $endDate]),
+                $actor,
+                $teamId,
+                $csFilter
+            );
+            $this->applyCsPhoneFilter($recentExportsQuery, $csPhoneFilter);
+
+            if ($sourceFilter === 'ai') {
+                $recentExportsQuery->where('analysis_source', '9router_ai');
+            } elseif ($sourceFilter === 'local') {
+                $recentExportsQuery->where('analysis_source', '!=', '9router_ai');
+            }
+
+            $recentExportsForPeriod = $recentExportsQuery
+                ->orderByRaw("CASE WHEN original_filename LIKE '%-sd-%' THEN 1 ELSE 0 END ASC")
+                ->orderByDesc('id')
+                ->get(['team_id', 'cs_user_id', 'cs_phone', 'export_date', 'unmatched_count']);
+
+            $ignoredBySlot = [];
+            foreach ($recentExportsForPeriod as $exp) {
+                $dateStr = $exp->export_date?->toDateString() ?? (string) $exp->export_date;
+                $phoneSlot = $exp->cs_phone ?: '-';
+                $slotKey = "{$exp->team_id}:{$exp->cs_user_id}:{$phoneSlot}:{$dateStr}";
+                if (!isset($ignoredBySlot[$slotKey])) {
+                    $ignoredBySlot[$slotKey] = (int) $exp->unmatched_count;
+                }
+            }
+            $withoutIdCount = max($withoutIdCount, array_sum($ignoredBySlot));
+        }
+
+        return [
+            'totalLeads' => (int) ($agg->total_leads ?? 0),
+            'withIdCount' => (int) ($agg->with_id_count ?? 0),
+            'withoutIdCount' => $withoutIdCount,
+            'uniqueIdCount' => (int) ($agg->unique_id_count ?? 0),
+        ];
+    }
+
+    /**
      * Build scoped summary metrics, recent exports, and paginated leads for UI/deferred props.
      *
      * @return array<string, mixed>
@@ -650,41 +724,17 @@ class CsWaWorkspaceQueryService
         string $endDate,
         string $csPhoneFilter = 'all'
     ): array {
-        $agg = $this->buildLeadsBaseQuery($actor, $teamId, $csFilter, $startDate, $endDate, 'all', '', $csPhoneFilter)
-            ->selectRaw('COUNT(*) as total_leads, SUM(CASE WHEN has_lead_code = 1 THEN 1 ELSE 0 END) as with_id_count, SUM(CASE WHEN has_lead_code = 0 THEN 1 ELSE 0 END) as without_id_count, COUNT(DISTINCT lead_code) as unique_id_count')
-            ->toBase()
-            ->first();
-
-        // Count ignored chats (no valid ID found in Customer messages) from the latest export per CS/phone/date slot
-        $recentExportsQuery = $this->applyScope(
-            CsWaChatExport::withoutGlobalScopes()->whereBetween('export_date', [$startDate, $endDate]),
-            $actor,
-            $teamId,
-            $csFilter
-        );
-        $this->applyCsPhoneFilter($recentExportsQuery, $csPhoneFilter);
-
-        $recentExportsForPeriod = $recentExportsQuery
-            ->orderByDesc('id')
-            ->get(['team_id', 'cs_user_id', 'cs_phone', 'export_date', 'unmatched_count']);
-
-        $ignoredBySlot = [];
-        foreach ($recentExportsForPeriod as $exp) {
-            $dateStr = $exp->export_date?->toDateString() ?? (string) $exp->export_date;
-            $phoneSlot = $exp->cs_phone ?: '-';
-            $slotKey = "{$exp->team_id}:{$exp->cs_user_id}:{$phoneSlot}:{$dateStr}";
-            if (!isset($ignoredBySlot[$slotKey])) {
-                $ignoredBySlot[$slotKey] = (int) $exp->unmatched_count;
-            }
-        }
-        $ignoredCount = array_sum($ignoredBySlot);
-
-        return [
-            'totalLeads' => (int) ($agg->total_leads ?? 0),
-            'withIdCount' => (int) ($agg->with_id_count ?? 0),
-            'withoutIdCount' => max((int) ($agg->without_id_count ?? 0), $ignoredCount),
-            'uniqueIdCount' => (int) ($agg->unique_id_count ?? 0),
-        ];
+        return $this->buildWaSummaryFromFilters($actor, $teamId, [
+            'cs_id' => $csFilter,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'effective_start_date' => $startDate,
+            'effective_end_date' => $endDate,
+            'id_status' => 'all',
+            'search' => '',
+            'cs_phone' => $csPhoneFilter,
+            'source' => 'all',
+        ]);
     }
 
     /**

@@ -5,7 +5,7 @@ import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import SortableTh from '@/Components/SortableTh.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
-import { formatDate } from '@/utils/date';
+import { formatDate, formatDateTime } from '@/utils/date';
 import {
     notifyError,
     notifySuccess,
@@ -692,7 +692,9 @@ function confirmDeleteLead() {
                                 </td>
                                 <td class="px-4 py-3 whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ formatDate(row.export_date) }}</div>
-                                    <div class="text-[11px] font-mono text-slate-500">{{ row.first_message_time || '-' }}</div>
+                                    <div class="text-[11px] font-mono text-slate-500">
+                                        {{ row.first_message_time ? `${row.first_message_time} WIB` : '-' }}
+                                    </div>
                                 </td>
 
                                 <td class="px-4 py-3 text-center whitespace-nowrap">
@@ -825,8 +827,11 @@ function confirmDeleteLead() {
                         </thead>
                         <tbody>
                             <tr v-for="exp in (waExports || [])" :key="exp.id">
-                                <td class="px-4 py-2.5 whitespace-nowrap font-bold text-slate-900">
-                                    {{ formatDate(exp.export_date) }}
+                                <td class="px-4 py-2.5 whitespace-nowrap">
+                                    <div class="font-bold text-slate-900">{{ formatDate(exp.export_date) }}</div>
+                                    <div v-if="exp.analyzed_at" class="text-[10px] font-mono text-slate-500">
+                                        {{ formatDateTime(exp.analyzed_at) }}
+                                    </div>
                                 </td>
                                 <td class="px-4 py-2.5 whitespace-nowrap">
                                     <div class="font-bold text-slate-800">{{ exp.cs_name }}</div>

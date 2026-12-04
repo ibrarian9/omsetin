@@ -7,7 +7,7 @@ import ViewModeToggle from '@/Components/ViewModeToggle.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
 import SortableTh from '@/Components/SortableTh.vue';
 import { Head, router, useForm, usePage } from '@inertiajs/vue3';
-import { formatDate, formatDayName } from '@/utils/date';
+import { formatDate, formatDayName, todayJakartaYmd } from '@/utils/date';
 import { formatBox } from '@/utils/number';
 import {
     MessageSquare,
@@ -184,7 +184,7 @@ const initialTeamId =
 
 const form = useForm({
     team_id: initialTeamId,
-    report_date: new Date().toISOString().split('T')[0],
+    report_date: todayJakartaYmd(),
     cs_user_id: (lockCsToSelf.value ? currentUserId.value : (props.csList[0]?.id || '')) as string | number,
     incoming_chats: 0,
     notes: '',
@@ -699,7 +699,7 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                 :cs-list="csList"
                 :active-team-id="activeTeamId"
                 :filters="filters"
-                :wa-filters="waFilters || { tab: 'whatsapp', id_status: 'all', search: '', cs_phone: 'all', source: 'all', date_from: '', date_to: '', sort_by: 'export_date', sort_dir: 'desc', per_page: 25, today_date: new Date().toISOString().split('T')[0] }"
+                :wa-filters="waFilters || { tab: 'whatsapp', id_status: 'all', search: '', cs_phone: 'all', source: 'all', date_from: '', date_to: '', sort_by: 'export_date', sort_dir: 'desc', per_page: 25, today_date: todayJakartaYmd() }"
                 :wa-sessions="waSessions || {}"
                 :wa-cs-phones="waCsPhones || []"
                 :wa-summary="waSummary || { totalLeads: 0, withIdCount: 0, withoutIdCount: 0, uniqueIdCount: 0 }"

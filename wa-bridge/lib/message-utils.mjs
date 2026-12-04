@@ -1,5 +1,5 @@
 import { extractMessageContent, jidDecode } from '@whiskeysockets/baileys';
-import { TIMEZONE } from './config.mjs';
+import { TIMEZONE, formatIsoTz, tzOffsetSuffix } from './config.mjs';
 
 export const dateFormatter = new Intl.DateTimeFormat('en-CA', {
     timeZone: TIMEZONE,
@@ -12,8 +12,10 @@ const timeFormatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: TIMEZONE,
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
 });
+
+export { formatIsoTz };
 
 export function formatDateTz(unixSec) {
     return dateFormatter.format(new Date(unixSec * 1000));
@@ -25,6 +27,12 @@ export function formatTimeTz(unixSec) {
 
 export function todayDateTz() {
     return dateFormatter.format(new Date());
+}
+
+export function zonedMidnightEpoch(dateStr) {
+    const offset = tzOffsetSuffix();
+    const ms = Date.parse(`${dateStr}T00:00:00${offset}`);
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : Math.floor(Date.now() / 1000);
 }
 
 export function isValidSessionKey(key) {

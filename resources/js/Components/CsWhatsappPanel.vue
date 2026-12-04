@@ -7,7 +7,7 @@ import CsWaGuideCard from '@/Components/Wa/CsWaGuideCard.vue';
 import CsWaSummaryCards from '@/Components/Wa/CsWaSummaryCards.vue';
 import CsWaConnectionCard from '@/Components/Wa/CsWaConnectionCard.vue';
 import CsWaLeadsHistorySection from '@/Components/Wa/CsWaLeadsHistorySection.vue';
-import { formatDate } from '@/utils/date';
+import { formatDate, todayJakartaYmd } from '@/utils/date';
 import {
     notifyError,
     notifyWarning,
@@ -459,7 +459,7 @@ onBeforeUnmount(() => {
     if (searchTimeout) clearTimeout(searchTimeout);
 });
 
-const initialTodayYmd = props.waFilters.today_date || new Date().toISOString().split('T')[0];
+const initialTodayYmd = props.waFilters.today_date || todayJakartaYmd();
 const captureStartDate = ref<string>(initialTodayYmd);
 const captureEndDate = ref<string>(initialTodayYmd);
 const captureRangeLabel = computed(() => {
@@ -787,6 +787,8 @@ function syncLeadsToDailyReport() {
             :cs-phone="liveSession.cs_phone"
             :wa-summary="waSummary"
             :filters="filters"
+            :effective-start-date="waDateFrom || filters.start_date"
+            :effective-end-date="waDateTo || filters.end_date"
         />
 
         <!-- Langkah 1 & Langkah 2 Side-by-Side -->

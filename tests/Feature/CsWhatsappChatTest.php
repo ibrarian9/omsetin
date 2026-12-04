@@ -1930,5 +1930,117 @@ TXT;
             ->firstOrFail();
         $this->assertSame(2, $syncedReport->incoming_chats);
     }
+
+    public function test_wib_timezone_bridge_timestamp_sync_and_summary_filter_parity(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $this->assertSame('Asia/Jakarta', config('app.timezone'));
+        $this->assertSame('Asia/Jakarta', date_default_timezone_get());
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $sessionKey = 'cs-' . $csViona->id;
+
+        // 1. Bridge UTC ISO timestamps (e.g. 2026-12-03T18:05:00Z) must convert to 2026-12-04 01:05:00+07:00 WIB
+        Http::fake([
+            "http://127.0.0.1:3100/sessions/{$sessionKey}/status*" => Http::response([
+                'ok' => true,
+                'bridge_version' => 6,
+                'session_key' => $sessionKey,
+                'status' => 'connected',
+                'socket_open' => true,
+                'cs_phone' => '6281111111111',
+                'cs_name' => 'Viona',
+                'last_connected_at' => '2026-12-03T18:05:00.000Z',
+                'last_synced_at' => '2026-12-04T09:15:30+07:00',
+                'message_count_today' => 3,
+                'last_message_time_today' => '09:15',
+            ], 200),
+        ]);
+
+        $this->actingAs($csViona)
+            ->getJson("/cs-activity/wa/status?team_id={$team->id}&cs_user_id={$csViona->id}")
+            ->assertOk()
+            ->assertJsonPath('session.last_connected_at', '2026-12-04T01:05:00+07:00')
+            ->assertJsonPath('session.last_synced_at', '2026-12-04T09:15:30+07:00');
+
+        // 2. Multi-day AI batch where SAME customer chats on two distinct dates preserves both dates + 24h WIB time normalization
+        $multiDayRaw = <<<'TXT'
+# CS_PHONE: 6281111111111
+=== CHAT #1 ===
+CHAT_DATE: 2026-12-01
+CUSTOMER_PHONE: 6281355550001
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[9:05 PM] Customer: 8001 Order tanggal satu
+
+=== CHAT #2 ===
+CHAT_DATE: 2026-12-02
+CUSTOMER_PHONE: 6281355550001
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[08:30] Customer: 8002 Order baru tanggal dua
+TXT;
+
+        $aiJson = json_encode([
+            'cs_phone' => '6281111111111',
+            'items' => [
+                ['lead_code' => '8001', 'customer_phone' => '6281355550001', 'cs_phone' => '6281111111111'],
+                ['lead_code' => '8002', 'customer_phone' => '6281355550001', 'cs_phone' => '6281111111111'],
+            ],
+        ]);
+
+        Http::fake([
+            'https://herbalcarebytasya.my.id/v1/chat/completions' => Http::response([
+                'model' => 'ag/gemini-2.5-flash',
+                'choices' => [['message' => ['content' => $aiJson]]],
+            ], 200),
+        ]);
+
+        $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-02',
+                'export_date' => '2026-12-02',
+                'source_type' => 'txt_paste',
+                'cs_phone' => '6281111111111',
+                'raw_text' => $multiDayRaw,
+                'mode' => 'ai',
+            ])
+            ->assertOk()
+            ->assertJsonPath('matched_id_count', 2);
+
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'team_id' => $team->id,
+            'export_date' => '2026-12-01',
+            'lead_code' => '8001',
+            'first_message_time' => '21:05',
+        ]);
+        $this->assertDatabaseHas('cs_wa_chat_leads', [
+            'team_id' => $team->id,
+            'export_date' => '2026-12-02',
+            'lead_code' => '8002',
+            'first_message_time' => '08:30',
+        ]);
+
+        // 3. Filtering sub-date & wa_source updates waSummary synchronously to match waLeads table
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp&wa_date_from=2026-12-01&wa_date_to=2026-12-01&wa_search=8001')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('waSummary.withIdCount', 1)
+                ->where('waSummary.withoutIdCount', 0)
+                ->where('waSummary.uniqueIdCount', 1)
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->where('waLeads.total', 1)
+                    ->where('waLeads.data.0.lead_code', '8001')
+                )
+            );
+    }
 }
 

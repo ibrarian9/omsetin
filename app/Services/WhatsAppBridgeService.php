@@ -24,19 +24,21 @@ class WhatsAppBridgeService
      */
     public function normalizeDateRange(?string $startInput, ?string $endInput, ?string $fallbackSingle = null): array
     {
-        $tz = (string) config('services.whatsapp_bridge.timezone', 'Asia/Jakarta');
+        $tz = (string) config('services.whatsapp_bridge.timezone', config('app.timezone', 'Asia/Jakarta'));
         $today = Carbon::now($tz)->toDateString();
 
+        $parseYmd = static fn (string $raw): string => Carbon::parse(trim($raw), $tz)->timezone($tz)->toDateString();
+
         $fallback = ($fallbackSingle !== null && trim($fallbackSingle) !== '')
-            ? Carbon::parse($fallbackSingle)->toDateString()
+            ? $parseYmd($fallbackSingle)
             : $today;
 
         $start = ($startInput !== null && trim($startInput) !== '')
-            ? Carbon::parse($startInput)->toDateString()
+            ? $parseYmd($startInput)
             : $fallback;
 
         $end = ($endInput !== null && trim($endInput) !== '')
-            ? Carbon::parse($endInput)->toDateString()
+            ? $parseYmd($endInput)
             : (($startInput !== null && trim($startInput) !== '') ? $start : $fallback);
 
         if ($start > $end) {

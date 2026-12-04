@@ -28,6 +28,7 @@ import {
     dateFormatter,
     extractTextOnly,
     formatDateTz,
+    formatIsoTz,
     formatTimeTz,
     isIgnoredChatJid,
     isValidSessionKey,
@@ -36,6 +37,7 @@ import {
     resolveDateRange,
     todayDateTz,
     unwrapTimestampSeconds,
+    zonedMidnightEpoch,
 } from './message-utils.mjs';
 import {
     absorbStagingDbIntoPhoneDb,
@@ -402,7 +404,7 @@ export class SessionManager {
         if (parsedBatch.length > 0) {
             await this.appendTextMessages(state, parsedBatch);
             if (updateTimestamp) {
-                state.lastSyncedAt = new Date().toISOString();
+                state.lastSyncedAt = formatIsoTz();
                 this.persistMeta(state);
             }
         }
@@ -706,7 +708,7 @@ export class SessionManager {
             const resolvedCsName = me?.name || state.csName || '';
 
             this.bindStateDatabase(state, resolvedCsPhone, resolvedCsName, true);
-            state.lastConnectedAt = new Date().toISOString();
+            state.lastConnectedAt = formatIsoTz();
             state.lastSyncedAt = state.lastConnectedAt;
 
             await saveCreds().catch(() => {});
@@ -910,7 +912,7 @@ export class SessionManager {
                 },
                 timeoutMs
             );
-            state.lastCheckedAt = new Date().toISOString();
+            state.lastCheckedAt = formatIsoTz();
             return true;
         } catch (err) {
             bridgeLog(state.sessionKey, 'live ping failed', { msg: err?.message || String(err) });
@@ -920,7 +922,7 @@ export class SessionManager {
 
     async refreshSession(sessionKey) {
         const state = this.getOrCreateState(sessionKey);
-        state.lastCheckedAt = new Date().toISOString();
+        state.lastCheckedAt = formatIsoTz();
 
         if (!state.manualDisconnect && this.hasSavedPairedCreds(state.authDir)) {
             if (!this.isSocketHealthy(state)) {
@@ -1065,7 +1067,7 @@ export class SessionManager {
             last_error: state.lastError,
             message_count_today: todayStats.messageCount,
             last_message_time_today: todayStats.lastTime,
-            last_message_at: todayStats.lastTs ? new Date(todayStats.lastTs * 1000).toISOString() : null,
+            last_message_at: todayStats.lastTs ? formatIsoTz(todayStats.lastTs * 1000) : null,
             available_dates: this.getAvailableDates(state),
             tracked_chats_count: state.oldestByChat.size,
         };
@@ -1088,7 +1090,7 @@ export class SessionManager {
             };
         }
 
-        const rangeStartEpoch = Math.floor(Date.parse(`${startDate}T00:00:00+07:00`) / 1000);
+        const rangeStartEpoch = zonedMidnightEpoch(startDate);
         const allTracked = Array.from(state.oldestByChat.entries())
             .filter(([, info]) => info?.key?.id && Number.isFinite(info?.ts));
 

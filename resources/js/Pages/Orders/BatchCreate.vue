@@ -6,6 +6,7 @@ import { ref, computed } from 'vue';
 import { Plus, Copy, Trash2, AlertTriangle, Sparkles, Save, ArrowLeft, Loader2, X, SlidersHorizontal, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo } from '@/utils/performance';
 import { INDONESIA_PROVINCES } from '@/utils/regions';
+import { todayJakartaYmd } from '@/utils/date';
 import { paymentMethodMeta } from '@/utils/badges';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 
@@ -83,7 +84,7 @@ const defaultCsId = lockCsToSelf.value ? currentUserId.value : (props.csUsers[0]
 // Global Preset Form
 const preset = ref({
     team_id: defaultTeamId,
-    order_date: new Date().toISOString().split('T')[0],
+    order_date: todayJakartaYmd(),
     advertiser_user_id: defaultAdvId as number | string,
     cs_user_id: defaultCsId,
     closing_type: 'O',

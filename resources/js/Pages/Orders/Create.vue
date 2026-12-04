@@ -6,6 +6,7 @@ import { computed, ref, watch } from 'vue';
 import { ArrowLeft, Sparkles, ChevronDown, ChevronUp, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo, modalRoleLabel } from '@/utils/performance';
 import { INDONESIA_PROVINCES } from '@/utils/regions';
+import { todayJakartaYmd } from '@/utils/date';
 import { paymentMethodMeta } from '@/utils/badges';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 
@@ -29,7 +30,7 @@ const initialTeamId = props.activeTeamId && props.activeTeamId !== 'all' ? Numbe
 
 const form = useForm({
     team_id: initialTeamId,
-    order_date: new Date().toISOString().split('T')[0],
+    order_date: todayJakartaYmd(),
     customer_name: '',
     customer_phone: '',
     customer_address: '',

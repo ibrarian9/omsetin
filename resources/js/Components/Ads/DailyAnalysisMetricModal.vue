@@ -3,6 +3,7 @@ import { computed, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import { X } from 'lucide-vue-next';
 import { computeAdSpendTotals, formatCurrency } from '@/utils/number';
+import { todayJakartaYmd } from '@/utils/date';
 import { useEscapeKey } from '@/composables/useEscapeKey';
 
 const props = defineProps<{
@@ -29,7 +30,7 @@ const emit = defineEmits<{
 const form = useForm({
     team_id: props.teams[0]?.id || '',
     advertiser_user_id: '' as any,
-    metric_date: new Date().toISOString().split('T')[0],
+    metric_date: todayJakartaYmd(),
     ad_platform_id: props.platforms[0]?.id || '',
     spend_before_tax: 0,
     tax_percent: 1,

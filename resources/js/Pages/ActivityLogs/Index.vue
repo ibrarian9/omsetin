@@ -6,6 +6,7 @@ import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import Modal from '@/Components/Modal.vue';
 import SecondaryButton from '@/Components/SecondaryButton.vue';
 import { Head, router } from '@inertiajs/vue3';
+import { formatDateTime as formatWibDateTime } from '@/utils/date';
 import {
     Activity,
     ShieldCheck,
@@ -112,15 +113,7 @@ function categoryMeta(cat: string) {
 }
 
 function formatDateTime(ts?: string): string {
-    if (!ts) return '-';
-    return new Date(ts).toLocaleString('id-ID', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-    });
+    return formatWibDateTime(ts, true);
 }
 </script>
 

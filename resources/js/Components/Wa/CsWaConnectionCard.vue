@@ -132,7 +132,7 @@ const emit = defineEmits<{
                             <strong>{{ liveSession.message_count_today }}</strong> pesan terekam hari ini
                             <template v-if="liveSession.last_message_time_today">
                                 &bull; Terakhir pukul
-                                <strong class="font-mono text-slate-800">{{ liveSession.last_message_time_today }}</strong>
+                                <strong class="font-mono text-slate-800">{{ liveSession.last_message_time_today }} WIB</strong>
                             </template>
                         </div>
                         <div

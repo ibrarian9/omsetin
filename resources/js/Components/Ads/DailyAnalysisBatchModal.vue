@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import { Calendar, Layers, Loader2, Plus, Trash2, X } from 'lucide-vue-next';
 import { computeAdSpendTotals, formatCurrency, roundAmount } from '@/utils/number';
+import { shiftJakartaYmd, todayJakartaYmd } from '@/utils/date';
 import { useEscapeKey } from '@/composables/useEscapeKey';
 
 interface BatchRow {
@@ -36,16 +37,14 @@ function buildDefaultRows(days: number) {
     const teamId = props.defaultTeamId || props.teams[0]?.id;
     const advId = props.defaultAdvertiserId || null;
     const platformId = props.platforms[0]?.id || null;
-    const today = new Date();
+    const todayYmd = todayJakartaYmd();
     const list: BatchRow[] = [];
 
     for (let i = 0; i < days; i++) {
-        const d = new Date(today);
-        d.setDate(d.getDate() - i);
         list.push({
             team_id: teamId,
             advertiser_user_id: advId,
-            metric_date: d.toISOString().split('T')[0],
+            metric_date: shiftJakartaYmd(todayYmd, -i),
             ad_platform_id: platformId,
             spend_before_tax: 0,
             tax_percent: 1,
@@ -72,15 +71,14 @@ function addBatchRow() {
     const teamId = props.defaultTeamId || props.teams[0]?.id;
     const advId = props.defaultAdvertiserId || null;
     const platformId = props.platforms[0]?.id || null;
-    const lastDate = batchRows.value.length > 0
-        ? new Date(batchRows.value[batchRows.value.length - 1].metric_date)
-        : new Date();
-    lastDate.setDate(lastDate.getDate() - 1);
+    const baseYmd = batchRows.value.length > 0
+        ? batchRows.value[batchRows.value.length - 1].metric_date
+        : todayJakartaYmd();
 
     batchRows.value.push({
         team_id: teamId,
         advertiser_user_id: advId,
-        metric_date: lastDate.toISOString().split('T')[0],
+        metric_date: shiftJakartaYmd(baseYmd, -1),
         ad_platform_id: platformId,
         spend_before_tax: 0,
         tax_percent: 1,

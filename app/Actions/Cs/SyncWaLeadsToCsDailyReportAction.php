@@ -24,24 +24,42 @@ class SyncWaLeadsToCsDailyReportAction
      */
     public function execute(User $actor, Team $team, User $csUser, string $rawDate, string $countMode = 'matched_only'): array
     {
-        $reportDate = Carbon::parse($rawDate)->toDateString();
+        $tz = (string) config('app.timezone', 'Asia/Jakarta');
+        $reportDate = Carbon::parse($rawDate, $tz)->timezone($tz)->toDateString();
 
-        $leadQuery = CsWaChatLead::withoutGlobalScopes()
+        $matchedLeads = CsWaChatLead::withoutGlobalScopes()
             ->where('team_id', $team->id)
             ->where('cs_user_id', $csUser->id)
-            ->where('export_date', $reportDate);
+            ->where('export_date', $reportDate)
+            ->withLeadCodeOnly()
+            ->get(['cs_phone', 'customer_phone', 'lead_code']);
+
+        $uniqueMatchedCount = $matchedLeads
+            ->map(function (CsWaChatLead $lead): string {
+                $csPhone = trim((string) ($lead->cs_phone ?? ''));
+                $custPhone = trim((string) ($lead->customer_phone ?? ''));
+                $identity = $custPhone !== '' ? "p:{$custPhone}" : ('c:' . trim((string) ($lead->lead_code ?? '')));
+
+                return "{$csPhone}|{$identity}";
+            })
+            ->unique()
+            ->count();
 
         if ($countMode === 'matched_only') {
-            $leadQuery->withLeadCodeOnly();
-            $chatCount = $leadQuery->count();
+            $chatCount = $uniqueMatchedCount;
         } else {
-            $latestTotal = (int) (CsWaChatExport::withoutGlobalScopes()
+            // Only read single-day exports so multi-day range (-sd-) exports never inflate a single date's report count
+            $latestSingleDayTotal = (int) (CsWaChatExport::withoutGlobalScopes()
                 ->where('team_id', $team->id)
                 ->where('cs_user_id', $csUser->id)
                 ->whereDate('export_date', $reportDate)
+                ->where(function ($q): void {
+                    $q->whereNull('original_filename')
+                        ->orWhere('original_filename', 'not like', '%-sd-%');
+                })
                 ->orderByDesc('id')
                 ->value('total_chats_in_txt') ?? 0);
-            $chatCount = max($leadQuery->count(), $latestTotal);
+            $chatCount = max($uniqueMatchedCount, $latestSingleDayTotal);
         }
 
         $modeLabel = $countMode === 'matched_only' ? 'chat ber-ID' : 'seluruh chat unik';

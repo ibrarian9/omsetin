@@ -76,7 +76,7 @@ class WaChatTextExtractor
             if (!empty($parsed['_scrubbed_top_two'])) {
                 $parsedChunks[] = [
                     'index' => $idx + 1,
-                    'compact_text' => $this->compactBlockForAi($block, $blockCsPhone ?? $csPhone),
+                    'compact_text' => $this->compactBlockForAi($block, $parsed['cs_phone'] ?? $csPhone),
                     'baseline' => $parsed,
                 ];
             }
@@ -354,14 +354,14 @@ class WaChatTextExtractor
         $isCs = false;
         $sender = '';
 
-        if (preg_match('/^\[(?:\d{1,2}\/\d{1,2}\/\d{2,4},\s*)?(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?\]\s*([^:]{1,40}):\s*/u', $line, $m)) {
-            $time = str_replace('.', ':', $m[1]);
-            $sender = trim($m[2]);
-        } elseif (preg_match('/^(?:\[)?\d{1,2}\/\d{1,2}\/\d{2,4},\s*(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?(?:\])?\s*(?:-\s*)?([^:]{1,60}):\s*/u', $line, $m)) {
-            $time = str_replace('.', ':', $m[1]);
-            $sender = trim($m[2]);
-        } elseif (preg_match('/^\[(?:\d{1,2}\/\d{1,2}\/\d{2,4},\s*)?(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?\]/u', $line, $m)) {
-            $time = str_replace('.', ':', $m[1]);
+        if (preg_match('/^\[(?:\d{1,2}\/\d{1,2}\/\d{2,4},\s*)?(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?(?:\s*(AM|PM))?\]\s*([^:]{1,40}):\s*/iu', $line, $m)) {
+            $time = $this->normalizeTime24Hour($m[1], $m[2] ?? '');
+            $sender = trim($m[3]);
+        } elseif (preg_match('/^(?:\[)?\d{1,2}\/\d{1,2}\/\d{2,4},\s*(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?(?:\s*(AM|PM))?(?:\])?\s*(?:-\s*)?([^:]{1,60}):\s*/iu', $line, $m)) {
+            $time = $this->normalizeTime24Hour($m[1], $m[2] ?? '');
+            $sender = trim($m[3]);
+        } elseif (preg_match('/^\[(?:\d{1,2}\/\d{1,2}\/\d{2,4},\s*)?(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?(?:\s*(AM|PM))?\]/iu', $line, $m)) {
+            $time = $this->normalizeTime24Hour($m[1], $m[2] ?? '');
         }
 
         if ($sender !== '') {
@@ -382,10 +382,31 @@ class WaChatTextExtractor
         ];
     }
 
+    protected function normalizeTime24Hour(string $rawTime, string $meridiem = ''): ?string
+    {
+        $parts = explode(':', str_replace('.', ':', trim($rawTime)));
+        if (count($parts) !== 2) {
+            return null;
+        }
+        $hour = (int) $parts[0];
+        $minute = (int) $parts[1];
+        $ampm = strtoupper(trim($meridiem));
+        if ($ampm === 'PM' && $hour < 12) {
+            $hour += 12;
+        } elseif ($ampm === 'AM' && $hour === 12) {
+            $hour = 0;
+        }
+        if ($hour < 0 || $hour > 23 || $minute < 0 || $minute > 59) {
+            return null;
+        }
+
+        return sprintf('%02d:%02d', $hour, $minute);
+    }
+
     protected function stripWaTimestampAndSender(string $line): string
     {
-        $stripped = preg_replace('/^\[\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\]\s*(?:[^:]{1,40}):\s*/u', '', $line) ?? $line;
-        $stripped = preg_replace('/^(?:\[)?\d{1,2}\/\d{1,2}\/\d{2,4},\s*\d{1,2}[:.]\d{2}(?:[:.]\d{2})?(?:\])?\s*(?:-\s*)?(?:[^:]{1,60}):\s*/u', '', $stripped) ?? $stripped;
+        $stripped = preg_replace('/^\[\d{1,2}[:.]\d{2}(?:[:.]\d{2})?(?:\s*(?:AM|PM))?\]\s*(?:[^:]{1,40}):\s*/iu', '', $line) ?? $line;
+        $stripped = preg_replace('/^(?:\[)?\d{1,2}\/\d{1,2}\/\d{2,4},\s*\d{1,2}[:.]\d{2}(?:[:.]\d{2})?(?:\s*(?:AM|PM))?(?:\])?\s*(?:-\s*)?(?:[^:]{1,60}):\s*/iu', '', $stripped) ?? $stripped;
 
         return trim($stripped);
     }

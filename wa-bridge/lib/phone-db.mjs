@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { DATABASES_ROOT } from './config.mjs';
+import { DATABASES_ROOT, formatIsoTz } from './config.mjs';
 import { normalizePhone, phoneFromJid } from './message-utils.mjs';
 
 const DB_POOL = new Map();
@@ -202,7 +202,7 @@ export function upsertContactsToDb(db, entries) {
             lid = COALESCE(NULLIF(excluded.lid, ''), contacts.lid),
             updated_at = excluded.updated_at
     `);
-    const now = new Date().toISOString();
+    const now = formatIsoTz();
     db.exec('BEGIN');
     try {
         for (const item of entries) {

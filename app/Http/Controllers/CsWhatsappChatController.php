@@ -24,6 +24,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Throwable;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -59,8 +60,10 @@ class CsWhatsappChatController extends Controller
                 'status' => $nextStatus,
                 'cs_phone' => $nextPhone,
                 'cs_wa_name' => $nextWaName,
-                'last_connected_at' => $nextStatus === 'connected' ? ($bridgeStatus['last_connected_at'] ?? $session->last_connected_at ?? now()) : $session->last_connected_at,
-                'last_synced_at' => $bridgeStatus['last_synced_at'] ?? $session->last_synced_at,
+                'last_connected_at' => $nextStatus === 'connected'
+                    ? ($this->parseBridgeTimestamp($bridgeStatus['last_connected_at'] ?? null) ?? $session->last_connected_at ?? now())
+                    : $session->last_connected_at,
+                'last_synced_at' => $this->parseBridgeTimestamp($bridgeStatus['last_synced_at'] ?? null) ?? $session->last_synced_at,
                 'last_error' => $bridgeStatus['last_error'] ?? null,
             ]);
         }
@@ -679,6 +682,23 @@ class CsWhatsappChatController extends Controller
             ($countPhones === 1 ? "Nomor WA {$phoneLabel}" : "{$countPhones} nomor WA nonaktif")
             . " berhasil dihapus ({$purgedSummary['leads_deleted']} baris ID & {$purgedSummary['exports_deleted']} arsip export dibersihkan)."
         );
+    }
+
+    protected function parseBridgeTimestamp(mixed $raw): ?Carbon
+    {
+        if (!is_string($raw) && !$raw instanceof Carbon) {
+            return null;
+        }
+        $trimmed = $raw instanceof Carbon ? $raw->toIso8601String() : trim($raw);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($trimmed)->timezone((string) config('app.timezone', 'Asia/Jakarta'));
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     protected function normalizeOptionalPhone(?string $raw): ?string

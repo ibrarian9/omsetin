@@ -55,11 +55,43 @@ fs.mkdirSync(MESSAGES_ROOT, { recursive: true });
 fs.mkdirSync(DATABASES_ROOT, { recursive: true });
 fs.mkdirSync(path.dirname(BRIDGE_LOG_FILE), { recursive: true });
 
+const ISO_PARTS_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIMEZONE,
+    timeZoneName: 'longOffset',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+});
+
+/**
+ * Format a Date/epoch into an ISO-8601 string anchored in `TIMEZONE` (e.g. +07:00 WIB).
+ */
+export function formatIsoTz(input = Date.now()) {
+    const d = input instanceof Date ? input : new Date(input);
+    const safeDate = Number.isNaN(d.getTime()) ? new Date() : d;
+    const parts = Object.fromEntries(ISO_PARTS_FORMATTER.formatToParts(safeDate).map((p) => [p.type, p.value]));
+    const rawOffset = String(parts.timeZoneName || 'GMT+07:00').replace(/^GMT/, '');
+    const offset = /^[+-]\d{2}:\d{2}$/.test(rawOffset) ? rawOffset : '+00:00';
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${offset}`;
+}
+
+/**
+ * Resolve numeric timezone offset string (`+07:00`) for `TIMEZONE` so midnight parsing is timezone-accurate.
+ */
+export function tzOffsetSuffix(input = Date.now()) {
+    const iso = formatIsoTz(input);
+    return iso.slice(-6);
+}
+
 /**
  * Append diagnostic WA lifecycle events (no message body or secrets) to disk and stdout.
  */
 export function bridgeLog(sessionKey, event, details = null) {
-    const ts = new Date().toISOString();
+    const ts = formatIsoTz();
     const detailStr = details ? ` ${typeof details === 'string' ? details : JSON.stringify(details)}` : '';
     const line = `[${ts}] [${sessionKey}] ${event}${detailStr}`;
     console.log(line);

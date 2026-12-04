@@ -266,13 +266,17 @@ class NineRouterWaChatAnalyzerService
 
             $detectedCsPhone = $this->extractor->normalizePhoneOrNull($decoded['cs_phone'] ?? null) ?? $csPhone;
             $rawItems = $decoded['items'] ?? $decoded['chats'] ?? (array_is_list($decoded) ? $decoded : []);
-            $baselineByPhone = [];
-            foreach ($baseline as $bRow) {
+            $baselineQueueByPhone = [];
+            foreach ($baseline as $bIdx => $bRow) {
                 if (!empty($bRow['customer_phone'])) {
-                    $baselineByPhone[(string) $bRow['customer_phone']] = $bRow;
+                    $baselineQueueByPhone[(string) $bRow['customer_phone']][] = [
+                        'index' => $bIdx,
+                        'row' => $bRow,
+                    ];
                 }
             }
 
+            $usedBaselineIndices = [];
             $normalized = [];
 
             foreach ($rawItems as $idx => $item) {
@@ -280,9 +284,33 @@ class NineRouterWaChatAnalyzerService
                     continue;
                 }
                 $candidatePhone = $this->extractor->normalizePhoneOrNull($item['customer_phone'] ?? $item['phone'] ?? null);
-                $rowBaseline = ($candidatePhone !== null && isset($baselineByPhone[$candidatePhone]))
-                    ? $baselineByPhone[$candidatePhone]
-                    : ($baseline[$idx] ?? []);
+                $rowBaseline = [];
+
+                if (
+                    $candidatePhone !== null
+                    && isset($baseline[$idx])
+                    && !isset($usedBaselineIndices[$idx])
+                    && ($baseline[$idx]['customer_phone'] ?? null) === $candidatePhone
+                ) {
+                    $rowBaseline = $baseline[$idx];
+                    $usedBaselineIndices[$idx] = true;
+                } elseif ($candidatePhone !== null && !empty($baselineQueueByPhone[$candidatePhone])) {
+                    foreach ($baselineQueueByPhone[$candidatePhone] as $candidateEntry) {
+                        $bIdx = (int) $candidateEntry['index'];
+                        if (!isset($usedBaselineIndices[$bIdx])) {
+                            $rowBaseline = $candidateEntry['row'];
+                            $usedBaselineIndices[$bIdx] = true;
+                            break;
+                        }
+                    }
+                    if (empty($rowBaseline)) {
+                        $rowBaseline = $baselineQueueByPhone[$candidatePhone][0]['row'];
+                    }
+                } elseif (isset($baseline[$idx]) && !isset($usedBaselineIndices[$idx])) {
+                    $rowBaseline = $baseline[$idx];
+                    $usedBaselineIndices[$idx] = true;
+                }
+
                 $customerPhone = $candidatePhone ?? ($rowBaseline['customer_phone'] ?? null);
 
                 if ($detectedCsPhone && $customerPhone === $detectedCsPhone && !empty($rowBaseline['customer_phone']) && $rowBaseline['customer_phone'] !== $detectedCsPhone) {
@@ -321,6 +349,10 @@ class NineRouterWaChatAnalyzerService
                 }
 
                 $itemCsPhone = $this->extractor->normalizePhoneOrNull($item['cs_phone'] ?? null) ?? $detectedCsPhone;
+                $rawItemChatDate = isset($item['chat_date']) && is_string($item['chat_date']) ? trim($item['chat_date']) : '';
+                $resolvedChatDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawItemChatDate)
+                    ? $rawItemChatDate
+                    : ($rowBaseline['chat_date'] ?? null);
 
                 $normalized[] = [
                     'lead_code' => $leadCode,
@@ -329,7 +361,7 @@ class NineRouterWaChatAnalyzerService
                     'customer_phone_raw' => $rowBaseline['customer_phone_raw'] ?? ($item['customer_phone'] ?? $customerPhone),
                     'customer_name' => $this->nullableShortString($item['customer_name'] ?? ($rowBaseline['customer_name'] ?? null), 120),
                     'cs_phone' => $itemCsPhone,
-                    'chat_date' => $rowBaseline['chat_date'] ?? null,
+                    'chat_date' => $resolvedChatDate,
                     'first_message_time' => $this->nullableShortString($item['first_message_time'] ?? ($rowBaseline['first_message_time'] ?? null), 20),
                     'top_snippet' => $this->nullableShortString($item['top_snippet'] ?? ($rowBaseline['top_snippet'] ?? null), 280),
                     'extraction_source' => 'ai',
@@ -390,6 +422,7 @@ Kembalikan HANYA JSON dengan skema persis berikut:
       "customer_phone": "62813xxxxxxxx",
       "customer_name": "string atau null",
       "cs_phone": "628xxxxxxxxxx",
+      "chat_date": "YYYY-MM-DD dari CHAT_DATE atau null",
       "first_message_time": "09:12",
       "top_snippet": "cuplikan singkat pesan teratas"
     }
