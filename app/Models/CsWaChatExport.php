@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'total_chats_in_txt',
     'matched_id_count',
     'unmatched_count',
+    'ignored_chats_json',
     'analysis_source',
     'ai_model_used',
     'ai_error',
@@ -45,6 +46,7 @@ class CsWaChatExport extends Model
             'total_chats_in_txt' => 'integer',
             'matched_id_count' => 'integer',
             'unmatched_count' => 'integer',
+            'ignored_chats_json' => 'array',
             'analyzed_at' => 'datetime',
         ];
     }

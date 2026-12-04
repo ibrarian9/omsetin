@@ -70,6 +70,7 @@ const props = defineProps<{
     };
     waExports?: any[];
     waLeads?: any;
+    waIgnoredLeads?: any[];
     aiConfig?: any;
 }>();
 
@@ -705,6 +706,7 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                 :wa-summary="waSummary || { totalLeads: 0, withIdCount: 0, withoutIdCount: 0, uniqueIdCount: 0 }"
                 :wa-exports="waExports"
                 :wa-leads="waLeads"
+                :wa-ignored-leads="waIgnoredLeads || []"
                 :ai-config="aiConfig || { provider: '9router', default_model: 'ag/gemini-2.5-flash', has_api_key: false, curated_models: [] }"
                 :current-user-id="currentUserId"
                 :is-manager="isManager"

@@ -217,6 +217,12 @@ class CsReportController extends Controller
                     : null,
                 'wa'
             ),
+            'waIgnoredLeads' => Inertia::defer(
+                fn () => $canAccessWa
+                    ? $waQuery->getIgnoredChatsFromFilters($user, $teamId, $waLeadFilters)
+                    : [],
+                'wa'
+            ),
             'aiConfig' => fn () => (function () {
                 $cfg = AiSetting::resolvedConfig();
 

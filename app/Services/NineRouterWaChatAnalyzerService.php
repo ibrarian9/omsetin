@@ -75,6 +75,7 @@ class NineRouterWaChatAnalyzerService
             (string) ($options['original_filename'] ?? '')
         );
         $deterministicItems = $prepared['items'];
+        $deterministicIgnored = $prepared['ignored_items'] ?? [];
         $chatChunks = $prepared['chunks'];
         $totalChatsInTxt = $prepared['total_blocks'];
 
@@ -90,6 +91,7 @@ class NineRouterWaChatAnalyzerService
                 'clean_txt' => '',
                 'total_chats_in_txt' => 0,
                 'items' => [],
+                'ignored_items' => [],
             ];
         }
 
@@ -105,11 +107,14 @@ class NineRouterWaChatAnalyzerService
                 'clean_txt' => $textOnly,
                 'total_chats_in_txt' => max($totalChatsInTxt, count($deterministicItems)),
                 'items' => $this->extractor->stripInternalFields($deterministicItems),
+                'ignored_items' => $this->extractor->stripInternalFields($deterministicIgnored),
             ];
         }
 
         $batches = $this->buildAiBatches($chatChunks, $textOnly);
         $aiCollected = [];
+        $aiIgnored = [];
+        $sentBaselineCount = count($chatChunks);
         $modelUsed = $model;
         $aiFailures = [];
 
@@ -130,12 +135,17 @@ class NineRouterWaChatAnalyzerService
                 foreach ($batchResult['items'] as $row) {
                     $aiCollected[] = $row;
                 }
+                foreach ($batchResult['ignored_items'] ?? [] as $ignRow) {
+                    $aiIgnored[] = $ignRow;
+                }
             } else {
                 $aiFailures[] = $batchResult['ai_error'];
                 foreach ($batch['baseline'] as $fallbackRow) {
                     if (!empty($fallbackRow['lead_code'])) {
                         $fallbackRow['extraction_source'] = 'local';
                         $aiCollected[] = $fallbackRow;
+                    } else {
+                        $aiIgnored[] = $fallbackRow;
                     }
                 }
             }
@@ -144,6 +154,17 @@ class NineRouterWaChatAnalyzerService
         $allFailed = count($aiFailures) === count($batches);
         $finalItems = $this->extractor->deduplicateItems(
             $allFailed ? $deterministicItems : $aiCollected,
+            $effectiveCsPhone
+        );
+        $mergedIgnored = $allFailed
+            ? $deterministicIgnored
+            : array_merge(
+                array_values(array_filter($deterministicIgnored, static fn (array $r): bool => empty($r['_scrubbed_top_two']))),
+                $sentBaselineCount > 0 ? $aiIgnored : $deterministicIgnored
+            );
+        $finalIgnored = $this->extractor->deduplicateIgnoredItems(
+            $mergedIgnored,
+            $finalItems,
             $effectiveCsPhone
         );
 
@@ -156,8 +177,9 @@ class NineRouterWaChatAnalyzerService
             'ai_error' => !empty($aiFailures) ? implode(' | ', array_unique($aiFailures)) : null,
             'cs_phone' => $effectiveCsPhone,
             'clean_txt' => $textOnly,
-            'total_chats_in_txt' => max($totalChatsInTxt, count($finalItems)),
+            'total_chats_in_txt' => max($totalChatsInTxt, count($finalItems) + count($finalIgnored)),
             'items' => $this->extractor->stripInternalFields($finalItems),
+            'ignored_items' => $this->extractor->stripInternalFields($finalIgnored),
         ];
     }
 
@@ -277,7 +299,9 @@ class NineRouterWaChatAnalyzerService
             }
 
             $usedBaselineIndices = [];
+            $matchedBaselineIndices = [];
             $normalized = [];
+            $ignoredInBatch = [];
 
             foreach ($rawItems as $idx => $item) {
                 if (!is_array($item)) {
@@ -285,6 +309,7 @@ class NineRouterWaChatAnalyzerService
                 }
                 $candidatePhone = $this->extractor->normalizePhoneOrNull($item['customer_phone'] ?? $item['phone'] ?? null);
                 $rowBaseline = [];
+                $matchedBaselineIdx = null;
 
                 if (
                     $candidatePhone !== null
@@ -293,12 +318,14 @@ class NineRouterWaChatAnalyzerService
                     && ($baseline[$idx]['customer_phone'] ?? null) === $candidatePhone
                 ) {
                     $rowBaseline = $baseline[$idx];
+                    $matchedBaselineIdx = $idx;
                     $usedBaselineIndices[$idx] = true;
                 } elseif ($candidatePhone !== null && !empty($baselineQueueByPhone[$candidatePhone])) {
                     foreach ($baselineQueueByPhone[$candidatePhone] as $candidateEntry) {
                         $bIdx = (int) $candidateEntry['index'];
                         if (!isset($usedBaselineIndices[$bIdx])) {
                             $rowBaseline = $candidateEntry['row'];
+                            $matchedBaselineIdx = $bIdx;
                             $usedBaselineIndices[$bIdx] = true;
                             break;
                         }
@@ -308,6 +335,7 @@ class NineRouterWaChatAnalyzerService
                     }
                 } elseif (isset($baseline[$idx]) && !isset($usedBaselineIndices[$idx])) {
                     $rowBaseline = $baseline[$idx];
+                    $matchedBaselineIdx = $idx;
                     $usedBaselineIndices[$idx] = true;
                 }
 
@@ -322,9 +350,15 @@ class NineRouterWaChatAnalyzerService
                     $rawCode = null;
                 }
 
-                $candidateCode = ($rawCode && $this->extractor->isValidLeadCodeCandidate($rawCode))
-                    ? strtoupper($rawCode)
-                    : null;
+                $rejectionReason = null;
+                $candidateCode = null;
+                if ($rawCode !== null) {
+                    if ($this->extractor->isValidLeadCodeCandidate($rawCode)) {
+                        $candidateCode = strtoupper($rawCode);
+                    } else {
+                        $rejectionReason = "Kandidat '{$rawCode}' dari AI ditolak (bukan kode ID 4-10 digit atau menyerupai nomor HP/tahun).";
+                    }
+                }
 
                 if ($candidateCode !== null && isset($rowBaseline['_scrubbed_top_two'])) {
                     $scrubbedCustomerText = (string) $rowBaseline['_scrubbed_top_two'];
@@ -332,6 +366,7 @@ class NineRouterWaChatAnalyzerService
                         $scrubbedCustomerText === ''
                         || preg_match('/(?<![A-Z0-9])' . preg_quote($candidateCode, '/') . '(?![A-Z0-9])/i', $scrubbedCustomerText) !== 1
                     ) {
+                        $rejectionReason = "Kandidat '{$candidateCode}' dari AI tidak ditemukan pada teks pesan Customer (indikasi berasal dari nomor/nama kontak/rekening).";
                         $candidateCode = null;
                     } elseif (!empty($rowBaseline['lead_code']) && strtoupper((string) $rowBaseline['lead_code']) !== $candidateCode) {
                         $baselineCode = strtoupper((string) $rowBaseline['lead_code']);
@@ -343,16 +378,38 @@ class NineRouterWaChatAnalyzerService
                     }
                 }
 
-                $leadCode = $candidateCode ?? ($rowBaseline['lead_code'] ?? null);
-                if ($leadCode === null || !$this->extractor->isValidLeadCodeCandidate($leadCode)) {
-                    continue;
-                }
-
                 $itemCsPhone = $this->extractor->normalizePhoneOrNull($item['cs_phone'] ?? null) ?? $detectedCsPhone;
                 $rawItemChatDate = isset($item['chat_date']) && is_string($item['chat_date']) ? trim($item['chat_date']) : '';
                 $resolvedChatDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawItemChatDate)
                     ? $rawItemChatDate
                     : ($rowBaseline['chat_date'] ?? null);
+                $normalizedTime = $this->extractor->normalizeTimeValue(isset($item['first_message_time']) ? (string) $item['first_message_time'] : null)
+                    ?? ($rowBaseline['first_message_time'] ?? null);
+
+                $leadCode = $candidateCode ?? ($rowBaseline['lead_code'] ?? null);
+                if ($leadCode === null || !$this->extractor->isValidLeadCodeCandidate($leadCode)) {
+                    if ($matchedBaselineIdx !== null) {
+                        $matchedBaselineIndices[$matchedBaselineIdx] = true;
+                    }
+                    $ignoredInBatch[] = [
+                        'lead_code' => null,
+                        'has_lead_code' => false,
+                        'customer_phone' => $customerPhone,
+                        'customer_phone_raw' => $rowBaseline['customer_phone_raw'] ?? ($item['customer_phone'] ?? $customerPhone),
+                        'customer_name' => $this->nullableShortString($item['customer_name'] ?? ($rowBaseline['customer_name'] ?? null), 120),
+                        'cs_phone' => $itemCsPhone,
+                        'chat_date' => $resolvedChatDate,
+                        'first_message_time' => $normalizedTime,
+                        'top_snippet' => $this->nullableShortString($item['top_snippet'] ?? ($rowBaseline['top_snippet'] ?? null), 280),
+                        'extraction_source' => 'ai',
+                        'ignore_reason' => $rejectionReason ?? ($rowBaseline['ignore_reason'] ?? 'AI tidak menemukan kode ID 4-10 digit yang valid pada pesan Customer.'),
+                    ];
+                    continue;
+                }
+
+                if ($matchedBaselineIdx !== null) {
+                    $matchedBaselineIndices[$matchedBaselineIdx] = true;
+                }
 
                 $normalized[] = [
                     'lead_code' => $leadCode,
@@ -362,17 +419,30 @@ class NineRouterWaChatAnalyzerService
                     'customer_name' => $this->nullableShortString($item['customer_name'] ?? ($rowBaseline['customer_name'] ?? null), 120),
                     'cs_phone' => $itemCsPhone,
                     'chat_date' => $resolvedChatDate,
-                    'first_message_time' => $this->nullableShortString($item['first_message_time'] ?? ($rowBaseline['first_message_time'] ?? null), 20),
+                    'first_message_time' => $normalizedTime,
                     'top_snippet' => $this->nullableShortString($item['top_snippet'] ?? ($rowBaseline['top_snippet'] ?? null), 280),
                     'extraction_source' => 'ai',
                 ];
             }
 
             if (empty($normalized) && !empty($baseline)) {
-                $normalized = array_values(array_filter(
-                    $baseline,
-                    fn (array $row): bool => !empty($row['lead_code'])
-                ));
+                foreach ($baseline as $bRow) {
+                    if (!empty($bRow['lead_code'])) {
+                        $normalized[] = $bRow;
+                    }
+                }
+            } else {
+                foreach ($baseline as $bIdx => $bRow) {
+                    if (isset($matchedBaselineIndices[$bIdx])) {
+                        continue;
+                    }
+                    if (!empty($bRow['lead_code'])) {
+                        continue;
+                    }
+                    $bRow['extraction_source'] = 'ai';
+                    $bRow['ignore_reason'] = $bRow['ignore_reason'] ?? 'Chat dilewati AI karena tidak memuat kode ID 4-10 digit pada pesan Customer.';
+                    $ignoredInBatch[] = $bRow;
+                }
             }
 
             return [
@@ -381,6 +451,7 @@ class NineRouterWaChatAnalyzerService
                 'ai_error' => null,
                 'cs_phone' => $detectedCsPhone,
                 'items' => $normalized,
+                'ignored_items' => $ignoredInBatch,
             ];
         } catch (Throwable $e) {
             return [

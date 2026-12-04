@@ -476,6 +476,37 @@ export function queryRangeMessageCount(db, startDate, endDate) {
     return Number(row?.cnt || 0);
 }
 
+export function queryRangeStats(db, startDate, endDate, csPhone = '') {
+    if (!db) return { messageCount: 0, chatCount: 0 };
+    const normalizedCs = normalizePhone(csPhone, { assumeInternational: true });
+    const row = db.prepare(`
+        SELECT
+            COUNT(*) AS message_count,
+            COUNT(DISTINCT CASE
+                WHEN ? != '' AND phone = ? THEN NULL
+                ELSE COALESCE(NULLIF(phone, ''), jid)
+            END) AS chat_count
+        FROM messages
+        WHERE date_str BETWEEN ? AND ?
+    `).get(normalizedCs, normalizedCs, startDate, endDate);
+
+    return {
+        messageCount: Number(row?.message_count || 0),
+        chatCount: Number(row?.chat_count || 0),
+    };
+}
+
+export function queryLatestActivityByChat(db) {
+    const map = new Map();
+    if (!db) return map;
+    for (const row of db.prepare('SELECT jid, MAX(ts) AS last_ts FROM messages GROUP BY jid').all()) {
+        if (row?.jid && Number.isFinite(row?.last_ts)) {
+            map.set(row.jid, Number(row.last_ts));
+        }
+    }
+    return map;
+}
+
 export function queryMessagesInRange(db, startDate, endDate) {
     if (!db) return [];
     return db.prepare(`

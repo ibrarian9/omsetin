@@ -127,7 +127,7 @@ const server = http.createServer(async (req, res) => {
             if (!isValidDateString(startDateParam) || !isValidDateString(endDateParam)) {
                 return sendJson(res, 422, { ok: false, error: 'Format tanggal harus YYYY-MM-DD.' });
             }
-            const limit = Number(body?.limit || 35);
+            const limit = Number(body?.limit || 150);
             return sendJson(res, 200, await manager.fetchHistoryForDate(sessionKey, endDateParam, limit, startDateParam));
         }
 

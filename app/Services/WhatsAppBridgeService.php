@@ -148,7 +148,7 @@ class WhatsAppBridgeService
     /**
      * @return array<string, mixed>
      */
-    public function fetchHistory(string $sessionKey, string $startDate, ?string $endDate = null, int $limit = 35): array
+    public function fetchHistory(string $sessionKey, string $startDate, ?string $endDate = null, int $limit = 150): array
     {
         $end = $endDate ?: $startDate;
 

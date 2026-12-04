@@ -149,14 +149,14 @@ class CsWaWorkspaceQueryService
 
         $defaultStart = Carbon::now()->startOfMonth()->toDateString();
         $defaultEnd = Carbon::now()->endOfMonth()->toDateString();
-        $startDate = $this->normalizeDateYmd((string) $request->query('start_date', $defaultStart)) ?? $defaultStart;
-        $endDate = $this->normalizeDateYmd((string) $request->query('end_date', $defaultEnd)) ?? $defaultEnd;
+        $startDate = $this->normalizeDateYmd((string) $request->input('start_date', $defaultStart)) ?? $defaultStart;
+        $endDate = $this->normalizeDateYmd((string) $request->input('end_date', $defaultEnd)) ?? $defaultEnd;
         if ($startDate > $endDate) {
             [$startDate, $endDate] = [$endDate, $startDate];
         }
 
-        $dateFrom = $this->normalizeDateYmd((string) $request->query('wa_date_from', ''));
-        $dateTo = $this->normalizeDateYmd((string) $request->query('wa_date_to', ''));
+        $dateFrom = $this->normalizeDateYmd((string) $request->input('wa_date_from', ''));
+        $dateTo = $this->normalizeDateYmd((string) $request->input('wa_date_to', ''));
         if ($dateFrom !== null && $dateTo === null) {
             $dateTo = $dateFrom;
         } elseif ($dateFrom === null && $dateTo !== null) {
@@ -167,31 +167,31 @@ class CsWaWorkspaceQueryService
         }
 
         $defaultCsFilter = $permissions['lock_cs_to_self'] ? (string) $actor->id : 'all';
-        $requestedCsId = $request->query('cs_id');
+        $requestedCsId = $request->input('cs_id');
         $csId = ($requestedCsId !== null && $requestedCsId !== '') ? (string) $requestedCsId : $defaultCsFilter;
         if (!empty($permissions['lock_cs_to_self'])) {
             $csId = (string) $actor->id;
         }
 
-        $rawIdStatus = (string) $request->query('wa_id_status', 'all');
+        $rawIdStatus = (string) $request->input('wa_id_status', 'all');
         $idStatus = in_array($rawIdStatus, ['all', 'with_id', 'without_id'], true) ? $rawIdStatus : 'all';
 
-        $csPhone = trim((string) $request->query('wa_cs_phone', 'all')) ?: 'all';
+        $csPhone = trim((string) $request->input('wa_cs_phone', 'all')) ?: 'all';
 
-        $rawSource = (string) $request->query('wa_source', 'all');
+        $rawSource = (string) $request->input('wa_source', 'all');
         $source = in_array($rawSource, ['all', 'ai', 'local'], true) ? $rawSource : 'all';
 
-        $search = trim((string) $request->query('wa_search', ''));
+        $search = trim((string) $request->input('wa_search', ''));
 
-        $rawSortBy = (string) $request->query('wa_sort_by', 'export_date');
+        $rawSortBy = (string) $request->input('wa_sort_by', 'export_date');
         $sortBy = in_array($rawSortBy, ['export_date', 'lead_code', 'customer_phone', 'cs_phone', 'cs_name', 'extraction_source'], true)
             ? $rawSortBy
             : 'export_date';
 
-        $rawSortDir = strtolower((string) $request->query('wa_sort_dir', 'desc'));
+        $rawSortDir = strtolower((string) $request->input('wa_sort_dir', 'desc'));
         $sortDir = in_array($rawSortDir, ['asc', 'desc'], true) ? $rawSortDir : 'desc';
 
-        $requestedPerPage = (int) $request->query('wa_per_page', 25);
+        $requestedPerPage = (int) $request->input('wa_per_page', 25);
         $perPage = in_array($requestedPerPage, [25, 50, 100], true) ? $requestedPerPage : 25;
 
         return [
@@ -499,6 +499,116 @@ class CsWaWorkspaceQueryService
             $sourceFilter
         );
 
+        return $this->applyLeadSearchFilter($query, $search);
+    }
+
+    /**
+     * Build scoped query without duplicate-blocking subquery so delete-all cleans hidden duplicates under the same filter too.
+     *
+     * @param array<string, mixed> $filters
+     */
+    public function buildLeadsMutationQueryFromFilters(User $actor, ?int $teamId, array $filters): Builder
+    {
+        $csFilter = (string) ($filters['cs_id'] ?? 'all');
+        $startDate = (string) ($filters['effective_start_date'] ?? $filters['start_date']);
+        $endDate = (string) ($filters['effective_end_date'] ?? $filters['end_date']);
+        $idStatus = (string) ($filters['id_status'] ?? 'all');
+        $csPhoneFilter = (string) ($filters['cs_phone'] ?? 'all');
+        $sourceFilter = (string) ($filters['source'] ?? 'all');
+        $search = (string) ($filters['search'] ?? '');
+
+        /** @var Builder $query */
+        $query = $this->applyScope(
+            CsWaChatLead::withoutGlobalScopes(),
+            $actor,
+            $teamId,
+            $csFilter
+        );
+
+        $this->applyLeadFilterPredicates($query, $startDate, $endDate, $idStatus, $csPhoneFilter, $sourceFilter);
+
+        return $this->applyLeadSearchFilter($query, $search);
+    }
+
+    /**
+     * Remove matching ignored chat entries from exports in active scope/filter range.
+     *
+     * @param array<string, mixed> $filters
+     */
+    public function purgeIgnoredChatsFromFilters(User $actor, ?int $teamId, array $filters): int
+    {
+        $csFilter = (string) ($filters['cs_id'] ?? 'all');
+        $startDate = (string) ($filters['effective_start_date'] ?? $filters['start_date']);
+        $endDate = (string) ($filters['effective_end_date'] ?? $filters['end_date']);
+        $csPhoneFilter = (string) ($filters['cs_phone'] ?? 'all');
+        $sourceFilter = (string) ($filters['source'] ?? 'all');
+        $search = (string) ($filters['search'] ?? '');
+
+        $query = $this->applyScope(
+            CsWaChatExport::withoutGlobalScopes()
+                ->with(['cs:id,name'])
+                ->where(function ($q) use ($startDate, $endDate): void {
+                    $q->whereBetween('export_date', [$startDate, $endDate])
+                        ->orWhere(function ($rangeQ) use ($startDate): void {
+                            $rangeQ->where('export_date', '>=', $startDate)
+                                ->where('original_filename', 'like', '%-sd-%');
+                        });
+                }),
+            $actor,
+            $teamId,
+            $csFilter
+        );
+        $this->applyCsPhoneFilter($query, $csPhoneFilter);
+
+        if ($sourceFilter === 'ai') {
+            $query->where('analysis_source', '9router_ai');
+        } elseif ($sourceFilter === 'local') {
+            $query->where('analysis_source', '!=', '9router_ai');
+        }
+
+        $removedCount = 0;
+        foreach ($query->get() as $export) {
+            $expDateStr = $export->export_date?->toDateString() ?? (string) $export->export_date;
+            $ignoredList = is_array($export->ignored_chats_json) ? $export->ignored_chats_json : [];
+
+            if (!empty($ignoredList)) {
+                $kept = [];
+                $removedHere = 0;
+                $csName = $export->cs?->name ?? 'CS';
+
+                foreach ($ignoredList as $entry) {
+                    if (!is_array($entry)) {
+                        continue;
+                    }
+                    $chatDate = trim((string) ($entry['chat_date'] ?? '')) ?: $expDateStr;
+                    $inDateRange = $chatDate >= $startDate && $chatDate <= $endDate;
+                    $matchesSearch = $this->ignoredEntryMatchesSearch($entry, $search, $csName, $export->cs_phone);
+
+                    if ($inDateRange && $matchesSearch) {
+                        $removedHere++;
+                    } else {
+                        $kept[] = $entry;
+                    }
+                }
+
+                if ($removedHere > 0) {
+                    $export->update([
+                        'ignored_chats_json' => !empty($kept) ? array_values($kept) : null,
+                        'unmatched_count' => max(0, (int) $export->unmatched_count - $removedHere),
+                    ]);
+                    $removedCount += $removedHere;
+                }
+            } elseif (trim($search) === '' && $expDateStr >= $startDate && $expDateStr <= $endDate && (int) $export->unmatched_count > 0) {
+                $removedCount += (int) $export->unmatched_count;
+                $export->update(['unmatched_count' => 0]);
+            }
+        }
+
+        return $removedCount;
+    }
+
+    protected function applyLeadSearchFilter(Builder $query, string $search): Builder
+    {
         $trimmedSearch = trim($search);
         if ($trimmedSearch !== '') {
             $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $trimmedSearch) . '%';
@@ -527,6 +637,43 @@ class CsWaWorkspaceQueryService
         }
 
         return $query;
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     */
+    protected function ignoredEntryMatchesSearch(array $entry, string $search, string $csName, ?string $exportCsPhone): bool
+    {
+        $trimmedSearch = trim($search);
+        if ($trimmedSearch === '') {
+            return true;
+        }
+        $searchLower = mb_strtolower($trimmedSearch);
+        $searchDigits = preg_replace('/\D+/', '', $trimmedSearch) ?? '';
+        $idPhoneDigits = (str_starts_with($searchDigits, '0') && strlen($searchDigits) >= 4)
+            ? ('62' . ltrim($searchDigits, '0'))
+            : '';
+
+        $custPhone = trim((string) ($entry['customer_phone'] ?? ''));
+        $rowCsPhone = trim((string) ($entry['cs_phone'] ?? $exportCsPhone ?? ''));
+        $haystack = mb_strtolower(implode(' ', array_filter([
+            $custPhone,
+            $entry['customer_phone_raw'] ?? null,
+            $entry['customer_name'] ?? null,
+            $rowCsPhone,
+            $entry['top_snippet'] ?? null,
+            $entry['ignore_reason'] ?? null,
+            $csName,
+        ])));
+
+        if (str_contains($haystack, $searchLower)) {
+            return true;
+        }
+        if ($searchDigits !== '' && strlen($searchDigits) >= 3 && (str_contains($custPhone, $searchDigits) || str_contains($rowCsPhone, $searchDigits))) {
+            return true;
+        }
+
+        return $idPhoneDigits !== '' && (str_contains($custPhone, $idPhoneDigits) || str_contains($rowCsPhone, $idPhoneDigits));
     }
 
     /**
@@ -670,37 +817,25 @@ class CsWaWorkspaceQueryService
 
         $withoutIdCount = (int) ($agg->without_id_count ?? 0);
 
-        if ($idStatus !== 'with_id' && trim($search) === '') {
-            // Count ignored chats from latest export per CS/phone/date slot within the same date/source scope
-            $recentExportsQuery = $this->applyScope(
-                CsWaChatExport::withoutGlobalScopes()->whereBetween('export_date', [$startDate, $endDate]),
-                $actor,
-                $teamId,
-                $csFilter
-            );
-            $this->applyCsPhoneFilter($recentExportsQuery, $csPhoneFilter);
+        if ($idStatus !== 'with_id') {
+            $slotExports = $this->getLatestExportsBySlotForFilters($actor, $teamId, $filters);
+            $filteredIgnored = $this->extractIgnoredChatsFromExports($actor, $teamId, $filters, $slotExports, 500);
+            $ignoredRowsCount = count($filteredIgnored);
 
-            if ($sourceFilter === 'ai') {
-                $recentExportsQuery->where('analysis_source', '9router_ai');
-            } elseif ($sourceFilter === 'local') {
-                $recentExportsQuery->where('analysis_source', '!=', '9router_ai');
-            }
-
-            $recentExportsForPeriod = $recentExportsQuery
-                ->orderByRaw("CASE WHEN original_filename LIKE '%-sd-%' THEN 1 ELSE 0 END ASC")
-                ->orderByDesc('id')
-                ->get(['team_id', 'cs_user_id', 'cs_phone', 'export_date', 'unmatched_count']);
-
-            $ignoredBySlot = [];
-            foreach ($recentExportsForPeriod as $exp) {
-                $dateStr = $exp->export_date?->toDateString() ?? (string) $exp->export_date;
-                $phoneSlot = $exp->cs_phone ?: '-';
-                $slotKey = "{$exp->team_id}:{$exp->cs_user_id}:{$phoneSlot}:{$dateStr}";
-                if (!isset($ignoredBySlot[$slotKey])) {
-                    $ignoredBySlot[$slotKey] = (int) $exp->unmatched_count;
+            if ($idStatus === 'without_id' || trim($search) !== '') {
+                $withoutIdCount = max($withoutIdCount, $ignoredRowsCount);
+            } else {
+                $ignoredBySlot = [];
+                foreach ($slotExports as $exp) {
+                    $dateStr = $exp->export_date?->toDateString() ?? (string) $exp->export_date;
+                    $phoneSlot = $exp->cs_phone ?: '-';
+                    $slotKey = "{$exp->team_id}:{$exp->cs_user_id}:{$phoneSlot}:{$dateStr}";
+                    if (!isset($ignoredBySlot[$slotKey]) && $dateStr >= $startDate && $dateStr <= $endDate) {
+                        $ignoredBySlot[$slotKey] = (int) $exp->unmatched_count;
+                    }
                 }
+                $withoutIdCount = max($withoutIdCount, $ignoredRowsCount, array_sum($ignoredBySlot));
             }
-            $withoutIdCount = max($withoutIdCount, array_sum($ignoredBySlot));
         }
 
         return [
@@ -709,6 +844,230 @@ class CsWaWorkspaceQueryService
             'withoutIdCount' => $withoutIdCount,
             'uniqueIdCount' => (int) ($agg->unique_id_count ?? 0),
         ];
+    }
+
+    /**
+     * Collect ignored chats (without valid lead ID) along with explicit AI/parser reasons within active filters.
+     *
+     * @param array<string, mixed> $filters
+     * @return array<int, array<string, mixed>>
+     */
+    public function getIgnoredChatsFromFilters(User $actor, ?int $teamId, array $filters, int $limit = 150): array
+    {
+        if ((string) ($filters['id_status'] ?? 'all') === 'with_id') {
+            return [];
+        }
+
+        $slotExports = $this->getLatestExportsBySlotForFilters($actor, $teamId, $filters);
+
+        return $this->extractIgnoredChatsFromExports($actor, $teamId, $filters, $slotExports, $limit);
+    }
+
+    /**
+     * Fetch latest WA export records per CS/phone/date slot within active scope and source filters.
+     *
+     * @param array<string, mixed> $filters
+     */
+    protected function getLatestExportsBySlotForFilters(User $actor, ?int $teamId, array $filters)
+    {
+        $csFilter = (string) ($filters['cs_id'] ?? 'all');
+        $startDate = (string) ($filters['effective_start_date'] ?? $filters['start_date']);
+        $endDate = (string) ($filters['effective_end_date'] ?? $filters['end_date']);
+        $csPhoneFilter = (string) ($filters['cs_phone'] ?? 'all');
+        $sourceFilter = (string) ($filters['source'] ?? 'all');
+
+        $query = $this->applyScope(
+            CsWaChatExport::withoutGlobalScopes()
+                ->with(['cs:id,name,cs_code', 'team:id,code,name'])
+                ->where(function ($q) use ($startDate, $endDate): void {
+                    $q->whereBetween('export_date', [$startDate, $endDate])
+                        ->orWhere(function ($rangeQ) use ($startDate): void {
+                            $rangeQ->where('export_date', '>=', $startDate)
+                                ->where('original_filename', 'like', '%-sd-%');
+                        });
+                }),
+            $actor,
+            $teamId,
+            $csFilter
+        );
+        $this->applyCsPhoneFilter($query, $csPhoneFilter);
+
+        if ($sourceFilter === 'ai') {
+            $query->where('analysis_source', '9router_ai');
+        } elseif ($sourceFilter === 'local') {
+            $query->where('analysis_source', '!=', '9router_ai');
+        }
+
+        $rows = $query
+            ->orderByRaw("CASE WHEN original_filename LIKE '%-sd-%' THEN 1 ELSE 0 END ASC")
+            ->orderByDesc('id')
+            ->get([
+                'id',
+                'team_id',
+                'cs_user_id',
+                'cs_phone',
+                'export_date',
+                'source_type',
+                'original_filename',
+                'unmatched_count',
+                'ignored_chats_json',
+                'analysis_source',
+                'ai_model_used',
+            ]);
+
+        $bySlot = [];
+        foreach ($rows as $exp) {
+            $dateStr = $exp->export_date?->toDateString() ?? (string) $exp->export_date;
+            $phoneSlot = $exp->cs_phone ?: '-';
+            $slotKey = "{$exp->team_id}:{$exp->cs_user_id}:{$phoneSlot}:{$dateStr}";
+            if (!isset($bySlot[$slotKey])) {
+                $bySlot[$slotKey] = $exp;
+            }
+        }
+
+        return collect(array_values($bySlot));
+    }
+
+    /**
+     * Extract, search-filter, and deduplicate ignored chat entries while excluding chats that already have valid IDs.
+     *
+     * @param array<string, mixed> $filters
+     * @param iterable<int, CsWaChatExport> $slotExports
+     * @return array<int, array<string, mixed>>
+     */
+    protected function extractIgnoredChatsFromExports(
+        User $actor,
+        ?int $teamId,
+        array $filters,
+        iterable $slotExports,
+        int $limit = 150
+    ): array {
+        $startDate = (string) ($filters['effective_start_date'] ?? $filters['start_date']);
+        $endDate = (string) ($filters['effective_end_date'] ?? $filters['end_date']);
+        $csFilter = (string) ($filters['cs_id'] ?? 'all');
+        $csPhoneFilter = (string) ($filters['cs_phone'] ?? 'all');
+        $trimmedSearch = trim((string) ($filters['search'] ?? ''));
+        $searchLower = mb_strtolower($trimmedSearch);
+        $searchDigits = preg_replace('/\D+/', '', $trimmedSearch) ?? '';
+        $idPhoneDigits = (str_starts_with($searchDigits, '0') && strlen($searchDigits) >= 4)
+            ? ('62' . ltrim($searchDigits, '0'))
+            : '';
+
+        // Lookup already-valid customer keys so resolved leads never appear under ignored chats
+        $validLeadsQuery = $this->applyScope(
+            CsWaChatLead::withoutGlobalScopes()
+                ->whereBetween('export_date', [$startDate, $endDate])
+                ->where('has_lead_code', true)
+                ->whereNotNull('customer_phone')
+                ->where('customer_phone', '!=', ''),
+            $actor,
+            $teamId,
+            $csFilter
+        );
+        $this->applyCsPhoneFilter($validLeadsQuery, $csPhoneFilter);
+        $validKeys = [];
+        foreach ($validLeadsQuery->get(['export_date', 'customer_phone', 'cs_phone']) as $vLead) {
+            $d = $vLead->export_date?->toDateString() ?? (string) $vLead->export_date;
+            $validKeys["{$d}|{$vLead->customer_phone}|" . ($vLead->cs_phone ?? '')] = true;
+        }
+
+        $results = [];
+        foreach ($slotExports as $exp) {
+            $ignoredList = is_array($exp->ignored_chats_json) ? $exp->ignored_chats_json : [];
+            if (empty($ignoredList)) {
+                continue;
+            }
+            $expDateStr = $exp->export_date?->toDateString() ?? (string) $exp->export_date;
+            $csName = $exp->cs?->name ?? 'CS';
+            $teamName = $exp->team?->name ?? '-';
+
+            foreach ($ignoredList as $idx => $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $chatDate = trim((string) ($entry['chat_date'] ?? '')) ?: $expDateStr;
+                if ($chatDate < $startDate || $chatDate > $endDate) {
+                    continue;
+                }
+
+                $custPhone = isset($entry['customer_phone']) && trim((string) $entry['customer_phone']) !== ''
+                    ? trim((string) $entry['customer_phone'])
+                    : null;
+                $rowCsPhone = isset($entry['cs_phone']) && trim((string) $entry['cs_phone']) !== ''
+                    ? trim((string) $entry['cs_phone'])
+                    : ($exp->cs_phone ?: null);
+
+                if ($custPhone !== null && isset($validKeys["{$chatDate}|{$custPhone}|" . ($rowCsPhone ?? '')])) {
+                    continue;
+                }
+
+                $custName = isset($entry['customer_name']) ? trim((string) $entry['customer_name']) : null;
+                $snippet = isset($entry['top_snippet']) ? trim((string) $entry['top_snippet']) : null;
+                $reason = trim((string) ($entry['ignore_reason'] ?? 'Tidak ditemukan kode ID 4-10 digit yang valid pada pesan Customer.'));
+
+                if ($trimmedSearch !== '') {
+                    $haystack = mb_strtolower(implode(' ', array_filter([
+                        $custPhone,
+                        $entry['customer_phone_raw'] ?? null,
+                        $custName,
+                        $rowCsPhone,
+                        $snippet,
+                        $reason,
+                        $csName,
+                    ])));
+                    $matchesText = str_contains($haystack, $searchLower);
+                    $matchesDigits = $searchDigits !== '' && strlen($searchDigits) >= 3 && (
+                        str_contains((string) $custPhone, $searchDigits)
+                        || str_contains((string) $rowCsPhone, $searchDigits)
+                    );
+                    $matchesIdPhone = $idPhoneDigits !== '' && (
+                        str_contains((string) $custPhone, $idPhoneDigits)
+                        || str_contains((string) $rowCsPhone, $idPhoneDigits)
+                    );
+                    if (!$matchesText && !$matchesDigits && !$matchesIdPhone) {
+                        continue;
+                    }
+                }
+
+                $dedupKey = $custPhone !== null
+                    ? "{$chatDate}|phone|{$custPhone}|" . ($rowCsPhone ?? '')
+                    : "{$chatDate}|snippet|" . mb_strtolower((string) ($snippet ?: $custName ?: $idx)) . '|' . ($rowCsPhone ?? '');
+
+                $results[$dedupKey] = [
+                    'id' => "ign-{$exp->id}-{$idx}",
+                    'export_id' => $exp->id,
+                    'team_id' => $exp->team_id,
+                    'cs_user_id' => $exp->cs_user_id,
+                    'export_date' => $chatDate,
+                    'chat_date' => $chatDate,
+                    'lead_code' => null,
+                    'has_lead_code' => false,
+                    'is_ignored' => true,
+                    'customer_phone' => $custPhone,
+                    'customer_phone_raw' => $entry['customer_phone_raw'] ?? $custPhone,
+                    'customer_name' => $custName !== '' ? $custName : null,
+                    'cs_phone' => $rowCsPhone,
+                    'first_message_time' => $entry['first_message_time'] ?? null,
+                    'top_snippet' => $snippet !== '' ? $snippet : null,
+                    'extraction_source' => $entry['extraction_source'] ?? 'ai',
+                    'ignore_reason' => $reason,
+                    'cs' => ['id' => $exp->cs_user_id, 'name' => $csName],
+                    'team' => ['id' => $exp->team_id, 'name' => $teamName],
+                ];
+            }
+        }
+
+        $items = array_values($results);
+        usort($items, static function (array $a, array $b): int {
+            $dateCmp = strcmp((string) ($b['chat_date'] ?? ''), (string) ($a['chat_date'] ?? ''));
+            if ($dateCmp !== 0) {
+                return $dateCmp;
+            }
+
+            return strcmp((string) ($b['first_message_time'] ?? ''), (string) ($a['first_message_time'] ?? ''));
+        });
+
+        return array_slice($items, 0, max(1, $limit));
     }
 
     /**

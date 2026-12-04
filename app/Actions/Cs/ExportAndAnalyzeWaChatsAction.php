@@ -155,9 +155,51 @@ class ExportAndAnalyzeWaChatsAction
             $dedupedItems[$dedupKey] = $row;
         }
         $items = array_values($dedupedItems);
-        $totalChatsInTxt = max(count($items), (int) ($analysis['total_chats_in_txt'] ?? count($items)));
+
+        $rawIgnored = is_array($analysis['ignored_items'] ?? null) ? $analysis['ignored_items'] : [];
+        $ignoredChats = [];
+        foreach ($rawIgnored as $ignRow) {
+            if (!is_array($ignRow)) {
+                continue;
+            }
+            $ignCustPhone = $this->normalizeOptionalPhone($ignRow['customer_phone'] ?? null);
+            $ignCsPhone = $this->normalizeOptionalPhone($ignRow['cs_phone'] ?? $finalCsPhone);
+            $rawIgnDate = isset($ignRow['chat_date']) && is_string($ignRow['chat_date']) ? trim($ignRow['chat_date']) : '';
+            $ignDate = ($rawIgnDate !== '' && $rawIgnDate >= $startDate && $rawIgnDate <= $endDate)
+                ? $rawIgnDate
+                : $exportDate;
+
+            $validDayKey = $ignCustPhone !== null
+                ? "{$ignDate}|phone|{$ignCustPhone}|" . ($ignCsPhone ?? '')
+                : null;
+            if ($validDayKey !== null && isset($dedupedItems[$validDayKey])) {
+                continue;
+            }
+
+            $ignDedupKey = $ignCustPhone !== null
+                ? "{$ignDate}|phone|{$ignCustPhone}|" . ($ignCsPhone ?? '')
+                : "{$ignDate}|snippet|" . mb_strtolower(trim((string) ($ignRow['top_snippet'] ?? $ignRow['customer_name'] ?? ''))) . '|' . ($ignCsPhone ?? '');
+
+            $ignoredChats[$ignDedupKey] = [
+                'chat_date' => $ignDate,
+                'customer_phone' => $ignCustPhone,
+                'customer_phone_raw' => !empty($ignRow['customer_phone_raw']) ? Str::limit((string) $ignRow['customer_phone_raw'], 60, '') : $ignCustPhone,
+                'customer_name' => !empty($ignRow['customer_name']) ? Str::limit((string) $ignRow['customer_name'], 120, '') : null,
+                'cs_phone' => $ignCsPhone,
+                'first_message_time' => !empty($ignRow['first_message_time']) ? Str::limit((string) $ignRow['first_message_time'], 20, '') : null,
+                'top_snippet' => !empty($ignRow['top_snippet']) ? Str::limit((string) $ignRow['top_snippet'], 240, '') : null,
+                'extraction_source' => (string) ($ignRow['extraction_source'] ?? 'ai'),
+                'ignore_reason' => Str::limit(trim((string) ($ignRow['ignore_reason'] ?? 'Tidak ditemukan kode ID 4-10 digit pada pesan Customer.')), 260, ''),
+            ];
+            if (count($ignoredChats) >= 200) {
+                break;
+            }
+        }
+        $ignoredChatsList = array_values($ignoredChats);
+
         $matchedCount = count($items);
-        $unmatchedCount = max(0, $totalChatsInTxt - $matchedCount);
+        $totalChatsInTxt = max($matchedCount + count($ignoredChatsList), (int) ($analysis['total_chats_in_txt'] ?? $matchedCount));
+        $unmatchedCount = max(count($ignoredChatsList), $totalChatsInTxt - $matchedCount);
 
         $formattedTxt = $this->txtFormatter->format($items, true, $finalCsPhone);
         $phoneFolder = $finalCsPhone ? "phone-{$finalCsPhone}" : "cs-{$csUser->id}";
@@ -180,7 +222,8 @@ class ExportAndAnalyzeWaChatsAction
             $matchedCount,
             $unmatchedCount,
             $actor,
-            $items
+            $items,
+            $ignoredChatsList
         ): CsWaChatExport {
             // Serialize concurrent WA exports for the same team to avoid double cs_wa_chat_leads inserts
             Team::query()->whereKey($team->id)->lockForUpdate()->first();
@@ -223,6 +266,7 @@ class ExportAndAnalyzeWaChatsAction
                 'total_chats_in_txt' => $totalChatsInTxt,
                 'matched_id_count' => $matchedCount,
                 'unmatched_count' => $unmatchedCount,
+                'ignored_chats_json' => !empty($ignoredChatsList) ? $ignoredChatsList : null,
                 'analysis_source' => (string) ($analysis['source'] ?? '9router_ai'),
                 'ai_model_used' => Str::limit((string) ($analysis['model_used'] ?? ''), 120, ''),
                 'ai_error' => !empty($analysis['ai_error']) ? Str::limit((string) $analysis['ai_error'], 500, '') : null,
@@ -303,6 +347,7 @@ class ExportAndAnalyzeWaChatsAction
             'total_chats_in_txt' => $export->total_chats_in_txt,
             'matched_id_count' => $matchedCount,
             'unmatched_count' => $unmatchedCount,
+            'ignored_chats' => $ignoredChatsList,
             'clean_txt_preview' => mb_substr($formattedTxt, 0, 12000),
             'download_txt_url' => route('cs-activity.wa.exports.download-txt', $export->id),
         ];

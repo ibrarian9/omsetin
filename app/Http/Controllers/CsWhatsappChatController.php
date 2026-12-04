@@ -155,7 +155,7 @@ class CsWhatsappChatController extends Controller
         );
         $rangeLabel = $startDate === $endDate ? $startDate : "{$startDate} s/d {$endDate}";
         $session = $resolved['session'];
-        $bridgeRes = $this->bridge->fetchHistory($session->session_key, $startDate, $endDate, 40);
+        $bridgeRes = $this->bridge->fetchHistory($session->session_key, $startDate, $endDate, 150);
 
         if (!($bridgeRes['reachable'] ?? false)) {
             return response()->json([
@@ -167,10 +167,12 @@ class CsWhatsappChatController extends Controller
 
         $requestedChats = (int) ($bridgeRes['requested_chats'] ?? 0);
         $messagesOnTarget = (int) ($bridgeRes['messages_in_range'] ?? $bridgeRes['messages_on_target_date'] ?? 0);
+        $chatsOnTarget = (int) ($bridgeRes['chats_in_range'] ?? 0);
         $trackedCount = (int) ($bridgeRes['tracked_chats_count'] ?? 0);
+        $chatSuffix = $chatsOnTarget > 0 ? " dari {$chatsOnTarget} chat customer" : '';
 
         $notice = $messagesOnTarget > 0
-            ? "Berhasil menemukan {$messagesOnTarget} pesan teks pada periode {$rangeLabel}."
+            ? "Berhasil menemukan {$messagesOnTarget} pesan teks{$chatSuffix} pada periode {$rangeLabel}."
             : ($requestedChats > 0
                 ? "Permintaan riwayat sudah dikirim untuk {$requestedChats} percakapan aktif. Tunggu beberapa detik lalu cek lagi, atau gunakan Upload .txt jika riwayat di server WA terbatas."
                 : ($trackedCount === 0
@@ -186,6 +188,7 @@ class CsWhatsappChatController extends Controller
             'requested_chats' => $requestedChats,
             'messages_on_target_date' => $messagesOnTarget,
             'messages_in_range' => $messagesOnTarget,
+            'chats_in_range' => $chatsOnTarget,
             'notice' => $notice,
             'error' => $bridgeRes['error'] ?? null,
             'bridge_version' => $bridgeRes['bridge_version'] ?? 1,
@@ -553,6 +556,87 @@ class CsWhatsappChatController extends Controller
         );
 
         return back()->with('success', "{$deletedCount} baris ID chat WA terpilih berhasil dihapus.");
+    }
+
+    public function destroyAllLeads(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        $teamId = $this->resolveScopedTeamId($request);
+        $filters = $this->waQuery->resolveLeadFilters($request, $user, $teamId);
+        $includeIgnored = $request->boolean('include_ignored') || $filters['id_status'] === 'without_id';
+
+        $mutationQuery = $this->waQuery->buildLeadsMutationQueryFromFilters($user, $teamId, $filters);
+
+        $scopePairs = (clone $mutationQuery)
+            ->select(['team_id', 'cs_user_id'])
+            ->distinct()
+            ->get();
+
+        foreach ($scopePairs as $pair) {
+            if (!$this->resolver->canAccessTarget($user, (int) $pair->team_id, (int) $pair->cs_user_id)) {
+                abort(403, 'Sebagian data ID chat WA berada di luar akses Anda.');
+            }
+        }
+
+        $leadIds = (clone $mutationQuery)->pluck('id')->all();
+
+        $deletedLeadsCount = 0;
+        $clearedIgnoredCount = 0;
+
+        DB::transaction(function () use ($leadIds, $includeIgnored, $user, $teamId, $filters, &$deletedLeadsCount, &$clearedIgnoredCount): void {
+            foreach (array_chunk($leadIds, 500) as $chunk) {
+                $deletedLeadsCount += CsWaChatLead::withoutGlobalScopes()
+                    ->whereIn('id', $chunk)
+                    ->delete();
+            }
+
+            if ($includeIgnored) {
+                $clearedIgnoredCount = $this->waQuery->purgeIgnoredChatsFromFilters($user, $teamId, $filters);
+            }
+        });
+
+        if ($deletedLeadsCount === 0 && $clearedIgnoredCount === 0) {
+            return back()->with('error', 'Tidak ada data ID chat WA pada filter aktif untuk dihapus.');
+        }
+
+        $dateLabel = $filters['effective_start_date'] === $filters['effective_end_date']
+            ? $filters['effective_start_date']
+            : "{$filters['effective_start_date']} s/d {$filters['effective_end_date']}";
+        $auditTeamId = (int) ($scopePairs->first()?->team_id ?? ($teamId && $teamId > 0 ? $teamId : 0));
+
+        $this->activityLogger->log(
+            'cs_wa_export',
+            'cs_wa_leads_deleted_all',
+            "Menghapus semua data hasil koleksi ID chat WA sesuai filter ({$dateLabel}): {$deletedLeadsCount} baris ID valid"
+                . ($clearedIgnoredCount > 0 ? " & {$clearedIgnoredCount} catatan chat diabaikan" : ''),
+            [
+                'team_id' => $auditTeamId > 0 ? $auditTeamId : null,
+                'after' => [
+                    'deleted_leads_count' => $deletedLeadsCount,
+                    'cleared_ignored_count' => $clearedIgnoredCount,
+                    'filters' => [
+                        'date_from' => $filters['effective_start_date'],
+                        'date_to' => $filters['effective_end_date'],
+                        'cs_id' => $filters['cs_id'],
+                        'cs_phone' => $filters['cs_phone'],
+                        'source' => $filters['source'],
+                        'id_status' => $filters['id_status'],
+                        'search' => $filters['search'],
+                    ],
+                ],
+                'request' => $request,
+            ]
+        );
+
+        $parts = [];
+        if ($deletedLeadsCount > 0) {
+            $parts[] = "{$deletedLeadsCount} baris ID chat WA";
+        }
+        if ($clearedIgnoredCount > 0) {
+            $parts[] = "{$clearedIgnoredCount} catatan chat diabaikan";
+        }
+
+        return back()->with('success', 'Berhasil menghapus semua data pada filter aktif (' . implode(' & ', $parts) . ').');
     }
 
     public function destroyCsPhone(Request $request): RedirectResponse

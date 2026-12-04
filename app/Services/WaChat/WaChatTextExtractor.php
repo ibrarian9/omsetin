@@ -63,12 +63,18 @@ class WaChatTextExtractor
 
         $chunks = $this->splitBlocks($textOnly);
         $items = [];
+        $ignoredItems = [];
         $parsedChunks = [];
         $totalBlocks = 0;
 
         foreach ($chunks as $idx => $block) {
             $parsed = $this->extractSingleBlockDeterministic($block, $csPhone, $originalFilename, $idx === 0);
             if ($parsed === null) {
+                $emptyDiagnostic = $this->diagnoseUnreadableBlock($block, $csPhone);
+                if ($emptyDiagnostic !== null) {
+                    $totalBlocks += 1;
+                    $ignoredItems[] = $emptyDiagnostic;
+                }
                 continue;
             }
             $totalBlocks += 1;
@@ -79,17 +85,24 @@ class WaChatTextExtractor
                     'compact_text' => $this->compactBlockForAi($block, $parsed['cs_phone'] ?? $csPhone),
                     'baseline' => $parsed,
                 ];
+            } elseif (empty($parsed['lead_code'])) {
+                $ignoredItems[] = $parsed;
             }
 
             if (!empty($parsed['lead_code'])) {
                 $items[] = $parsed;
+            } elseif (!empty($parsed['_scrubbed_top_two'])) {
+                $ignoredItems[] = $parsed;
             }
         }
+
+        $dedupedValid = $this->deduplicateItems($items, $csPhone);
 
         return [
             'total_blocks' => $totalBlocks,
             'chunks' => $parsedChunks,
-            'items' => $this->deduplicateItems($items, $csPhone),
+            'items' => $dedupedValid,
+            'ignored_items' => $this->deduplicateIgnoredItems($ignoredItems, $dedupedValid, $csPhone),
         ];
     }
 
@@ -265,6 +278,15 @@ class WaChatTextExtractor
                 ? implode(' | ', array_map(fn (array $e) => $e['text'], array_slice($candidateEntries, -2)))
                 : ($contactName ?: implode(' | ', array_slice($cleanLines, 0, 2))));
 
+        $ignoreReason = $leadCode === null
+            ? $this->diagnoseIgnoreReason(
+                $customerMessageEntries,
+                $allMessageEntries,
+                $scrubbedCustomerText,
+                $contactName
+            )
+            : null;
+
         return [
             'lead_code' => $leadCode,
             'has_lead_code' => $leadCode !== null,
@@ -276,6 +298,7 @@ class WaChatTextExtractor
             'first_message_time' => $matchedTime,
             'top_snippet' => mb_substr(trim($topSnippetSource), 0, 280),
             'extraction_source' => 'local',
+            'ignore_reason' => $ignoreReason,
             '_scrubbed_top_two' => $scrubbedCustomerText,
         ];
     }
@@ -380,6 +403,22 @@ class WaChatTextExtractor
             'time' => $time,
             'is_cs' => $isCs,
         ];
+    }
+
+    public function normalizeTimeValue(?string $raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $trimmed = trim($raw);
+        if ($trimmed === '' || $trimmed === '-') {
+            return null;
+        }
+        if (preg_match('/(\d{1,2}[:.]\d{2})(?:[:.]\d{2})?(?:\s*(AM|PM))?/iu', $trimmed, $m)) {
+            return $this->normalizeTime24Hour($m[1], $m[2] ?? '');
+        }
+
+        return null;
     }
 
     protected function normalizeTime24Hour(string $rawTime, string $meridiem = ''): ?string
@@ -577,6 +616,147 @@ class WaChatTextExtractor
         }
 
         return array_values(array_merge(array_values($byKey), $anonymous));
+    }
+
+    /**
+     * Diagnose a human-readable Indonesian reason when a chat block has no valid 4-10 digit lead ID.
+     *
+     * @param array<int, array{text: string, time: ?string, is_cs: bool}> $customerEntries
+     * @param array<int, array{text: string, time: ?string, is_cs: bool}> $allEntries
+     */
+    protected function diagnoseIgnoreReason(
+        array $customerEntries,
+        array $allEntries,
+        string $scrubbedCustomerText,
+        string $contactName
+    ): string {
+        if (empty($customerEntries)) {
+            if (!empty($allEntries)) {
+                return 'Hanya ada balasan CS atau lampiran media tanpa pesan teks ID dari Customer.';
+            }
+
+            return 'Chat tidak memiliki pesan teks (kemungkinan hanya foto/video/stiker tanpa caption).';
+        }
+
+        $rawText = implode(' ', array_map(static fn (array $e): string => (string) ($e['text'] ?? ''), $customerEntries));
+
+        if ($scrubbedCustomerText === '' && $rawText !== '') {
+            if (preg_match('/\b(?:rekening|no\.?\s*rek|norek|bank|bca|bri|bni|mandiri|bsi|cimb|danamon|permata|ovo|dana|gopay|qris)\b/iu', $rawText)) {
+                return 'Angka pada chat hanya berupa nomor rekening/bank/e-wallet (bukan kode ID iklan).';
+            }
+            if (preg_match('/\b(?:resi|awb|kode\s*pos|postal|nik|ktp|npwp)\b/iu', $rawText)) {
+                return 'Angka pada chat hanya berupa nomor resi, kode pos, atau identitas (bukan kode ID).';
+            }
+            if (preg_match('/(?:\+?62|0)8|\+[1-9]/', $rawText)) {
+                return 'Angka pada chat hanya berupa nomor HP (disaring agar tidak tertukar kode ID).';
+            }
+
+            return 'Chat hanya berisi harga/nominal, jumlah unit, jam, atau tanggal tanpa kode ID 4-10 digit.';
+        }
+
+        if ($contactName !== '' && preg_match('/\b\d{4,10}\b/', $contactName) && !preg_match('/\b\d{4,10}\b/', $scrubbedCustomerText)) {
+            return 'Angka 4-10 digit hanya ada pada nama kontak WA, tidak tertulis di pesan Customer.';
+        }
+
+        if (preg_match('/\b(?:rekening|no\.?\s*rek|norek|bank|bca|bri|bni|mandiri|bsi|cimb|danamon|permata|ovo|dana|gopay|qris)\b/iu', $rawText) && preg_match('/\d{4,}/', $rawText)) {
+            return 'Angka yang terdeteksi berdekatan dengan kata rekening/bank/resi sehingga diabaikan.';
+        }
+
+        if (preg_match('/\b(?:resi|awb|kode\s*pos|postal|nik|ktp|npwp)\b/iu', $rawText) && preg_match('/\d{4,}/', $rawText)) {
+            return 'Angka yang terdeteksi merupakan nomor resi/kode pos/identitas, bukan ID iklan.';
+        }
+
+        if (preg_match('/\b(?:\d{1,3}|\d{11,})\b/', $scrubbedCustomerText) && !preg_match('/\b\d{4,10}\b/', $scrubbedCustomerText)) {
+            return 'Angka di pesan Customer kurang dari 4 digit atau lebih dari 10 digit (di luar standar ID).';
+        }
+
+        if (preg_match('/\b(?:Rp|IDR)\b|\b(?:harga|nominal|ongkir|transfer|bayar|dp|total)\b/iu', $rawText)) {
+            return 'Angka di pesan Customer terdeteksi sebagai nominal harga/ongkir/pembayaran, bukan ID iklan.';
+        }
+
+        return 'Tidak ditemukan kode ID iklan/lead 4-10 digit pada pesan Customer.';
+    }
+
+    /**
+     * Inspect an unreadable chat block (missing both customer phone & ID) so non-header media-only blocks get a reason.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function diagnoseUnreadableBlock(string $block, ?string $defaultCsPhone): ?array
+    {
+        if (preg_match('/^===\s*CHAT\b/im', $block) !== 1 && preg_match('/^(?:CUSTOMER_PHONE|MESSAGES)\s*:/im', $block) !== 1) {
+            return null;
+        }
+
+        $blockCsPhone = $this->normalizePhoneOrNull($this->extractHeaderValue($block, 'CS_PHONE'), true) ?? $defaultCsPhone;
+        $rawChatDate = $this->extractHeaderValue($block, 'CHAT_DATE');
+        $blockChatDate = ($rawChatDate && preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawChatDate)) ? $rawChatDate : null;
+        $contactName = (string) ($this->extractHeaderValue($block, 'CONTACT_NAME') ?? '');
+
+        return [
+            'lead_code' => null,
+            'has_lead_code' => false,
+            'customer_phone' => null,
+            'customer_phone_raw' => null,
+            'customer_name' => $contactName !== '' && $contactName !== '-' ? mb_substr($contactName, 0, 120) : null,
+            'cs_phone' => $blockCsPhone,
+            'chat_date' => $blockChatDate,
+            'first_message_time' => null,
+            'top_snippet' => $contactName !== '' && $contactName !== '-' ? $contactName : 'Chat tanpa nomor HP / hanya media',
+            'extraction_source' => 'local',
+            'ignore_reason' => 'Nomor HP Customer tidak terdeteksi dan pesan tidak memuat ID 4-10 digit.',
+        ];
+    }
+
+    /**
+     * Deduplicate ignored chats while excluding any chat already matched with a valid ID in the same period/slot.
+     *
+     * @param array<int, array<string, mixed>> $ignoredItems
+     * @param array<int, array<string, mixed>> $validItems
+     * @return array<int, array<string, mixed>>
+     */
+    public function deduplicateIgnoredItems(array $ignoredItems, array $validItems, ?string $defaultCsPhone): array
+    {
+        $validKeys = [];
+        foreach ($validItems as $v) {
+            $phone = $this->normalizePhoneOrNull($v['customer_phone'] ?? null, true);
+            $cs = $this->normalizePhoneOrNull($v['cs_phone'] ?? null, true) ?? $defaultCsPhone;
+            $date = !empty($v['chat_date']) ? trim((string) $v['chat_date']) : '';
+            if ($phone !== null) {
+                $validKeys["{$date}|{$phone}|" . ($cs ?? '')] = true;
+                if ($date !== '') {
+                    $validKeys["|{$phone}|" . ($cs ?? '')] = true;
+                }
+            }
+        }
+
+        $deduped = [];
+        foreach ($ignoredItems as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $phone = $this->normalizePhoneOrNull($item['customer_phone'] ?? null, true);
+            $cs = $this->normalizePhoneOrNull($item['cs_phone'] ?? null, true) ?? $defaultCsPhone;
+            $date = !empty($item['chat_date']) ? trim((string) $item['chat_date']) : '';
+
+            if ($phone !== null && (isset($validKeys["{$date}|{$phone}|" . ($cs ?? '')]) || isset($validKeys["|{$phone}|" . ($cs ?? '')]))) {
+                continue;
+            }
+
+            $item['lead_code'] = null;
+            $item['has_lead_code'] = false;
+            $item['customer_phone'] = $phone;
+            $item['cs_phone'] = $cs;
+            $item['ignore_reason'] = trim((string) ($item['ignore_reason'] ?? '')) ?: 'Tidak ditemukan kode ID 4-10 digit yang valid pada pesan Customer.';
+
+            $dedupKey = $phone !== null
+                ? "{$date}|phone|{$phone}|" . ($cs ?? '')
+                : "{$date}|snippet|" . mb_strtolower(trim((string) ($item['top_snippet'] ?? $item['customer_name'] ?? ''))) . '|' . ($cs ?? '');
+
+            $deduped[$dedupKey] = $item;
+        }
+
+        return array_values($deduped);
     }
 
     /**

@@ -77,6 +77,7 @@ const props = defineProps<{
         last_page: number;
         links: Array<{ url: string | null; label: string; active: boolean }>;
     };
+    waIgnoredLeads?: any[];
     aiConfig: {
         provider: string;
         default_model: string;
@@ -623,7 +624,7 @@ async function runExportAndAnalyze() {
             liveSession.value.cs_phone = response.data.cs_phone;
         }
         notifySuccess(`Selesai menyaring chat: ${response.data?.matched_id_count || 0} ID valid ditemukan.`, 'Analisis Chat Selesai');
-        router.reload({ only: ['waLeads', 'waExports', 'waSummary', 'waSessions', 'waCsPhones'] });
+        router.reload({ only: ['waLeads', 'waIgnoredLeads', 'waExports', 'waSummary', 'waSessions', 'waCsPhones'] });
     } catch (err: any) {
         const msg = toFriendlyErrorMessage(err, 'Gagal mengambil atau menyaring chat WA.');
         analyzeError.value = msg;
@@ -673,7 +674,7 @@ function applyWaFilters() {
     const targetRoute = props.waRouteName || 'cs-activity.index';
     const nextCsId = props.lockCsToSelf ? props.filters.cs_id : (waCsId.value || 'all');
     const csChanged = nextCsId !== props.filters.cs_id;
-    const onlyProps = ['waLeads', 'waExports', 'waSummary', 'waFilters', 'waCsPhones', 'filters'];
+    const onlyProps = ['waLeads', 'waIgnoredLeads', 'waExports', 'waSummary', 'waFilters', 'waCsPhones', 'filters'];
     if (csChanged && targetRoute === 'cs-activity.index') {
         onlyProps.push('reports', 'summary');
     }
@@ -1057,6 +1058,7 @@ function syncLeadsToDailyReport() {
             :wa-sort-by="waSortBy"
             :wa-sort-dir="waSortDir"
             :wa-leads="waLeads"
+            :wa-ignored-leads="waIgnoredLeads || []"
             :wa-exports="waExports"
             :wa-cs-phones="waCsPhones || []"
             :cs-list="csList"

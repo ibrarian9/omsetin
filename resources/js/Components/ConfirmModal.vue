@@ -82,11 +82,12 @@ onBeforeUnmount(() => {
                     <CheckCircle2 v-if="toneClasses.isCheck" class="w-5 h-5" aria-hidden="true" />
                     <AlertTriangle v-else class="w-5 h-5" aria-hidden="true" />
                 </div>
-                <div class="min-w-0">
+                <div class="min-w-0 flex-1">
                     <h3 class="text-sm font-extrabold text-slate-900">{{ title }}</h3>
                     <p class="text-xs text-slate-600 mt-1 leading-relaxed">
                         {{ message }}
                     </p>
+                    <slot />
                 </div>
             </div>
 

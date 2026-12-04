@@ -50,8 +50,10 @@ import {
     purgePhoneDb,
     queryAvailableDates,
     queryDateStats,
+    queryLatestActivityByChat,
     queryMessagesInRange,
     queryRangeMessageCount,
+    queryRangeStats,
     readBoundIdentityFromAuthDir,
     resolvePhoneDbTarget,
     saveMetaToDb,
@@ -101,7 +103,10 @@ export class SessionManager {
                 connectPromise: null,
                 contacts: new Map(),
                 oldestByChat: new Map(),
+                latestActivityByChat: new Map(),
                 recentMessages: new Map(),
+                recentMessageTimestamps: new Map(),
+                lastIngestAtMs: 0,
                 writeQueue: Promise.resolve(),
                 contactsBuffer: new Map(),
                 oldestBuffer: new Map(),
@@ -287,9 +292,20 @@ export class SessionManager {
     rememberRawMessage(state, msg) {
         const rawJid = msg?.key?.remoteJid;
         const msgId = msg?.key?.id;
-        if (!rawJid || !msgId || !msg?.message) return;
+        if (!rawJid || !msgId) return;
         const jid = jidNormalizedUser(rawJid) || rawJid;
         const cacheKey = `${jid}|${msgId}`;
+        if (msg?.messageTimestamp) {
+            const ts = unwrapTimestampSeconds(msg.messageTimestamp);
+            if (ts > 0) {
+                if (state.recentMessageTimestamps.size >= 1000) {
+                    const oldestTsKey = state.recentMessageTimestamps.keys().next().value;
+                    if (oldestTsKey) state.recentMessageTimestamps.delete(oldestTsKey);
+                }
+                state.recentMessageTimestamps.set(cacheKey, ts);
+            }
+        }
+        if (!msg?.message) return;
         if (state.recentMessages.size >= 400) {
             const oldestKey = state.recentMessages.keys().next().value;
             if (oldestKey) state.recentMessages.delete(oldestKey);
@@ -402,7 +418,16 @@ export class SessionManager {
         }
 
         if (parsedBatch.length > 0) {
-            await this.appendTextMessages(state, parsedBatch);
+            for (const item of parsedBatch) {
+                const prevTs = state.latestActivityByChat.get(item.jid) || 0;
+                if (item.ts > prevTs) {
+                    state.latestActivityByChat.set(item.jid, item.ts);
+                }
+            }
+            const added = await this.appendTextMessages(state, parsedBatch);
+            if (added > 0) {
+                state.lastIngestAtMs = Date.now();
+            }
             if (updateTimestamp) {
                 state.lastSyncedAt = formatIsoTz();
                 this.persistMeta(state);
@@ -483,6 +508,7 @@ export class SessionManager {
         state.lastSyncedAt = null;
         state.contacts.clear();
         state.oldestByChat.clear();
+        state.latestActivityByChat.clear();
         state.contactsBuffer.clear();
         state.oldestBuffer.clear();
     }
@@ -598,17 +624,35 @@ export class SessionManager {
                 }
             }
 
-            if (events['chats.upsert']) {
-                const extraMessages = collectEmbeddedChatMessages(events['chats.upsert'], (c) =>
-                    this.upsertContactInfo(state, c)
-                );
-                if (extraMessages.length > 0) {
-                    await this.ingestMessages(state, extraMessages, true);
+            for (const chatEvent of ['chats.upsert', 'chats.update']) {
+                if (events[chatEvent]) {
+                    for (const chat of events[chatEvent]) {
+                        const jid = chat?.id ? (jidNormalizedUser(chat.id) || chat.id) : '';
+                        const convTs = unwrapTimestampSeconds(chat?.conversationTimestamp);
+                        if (jid && convTs > (state.latestActivityByChat.get(jid) || 0)) {
+                            state.latestActivityByChat.set(jid, convTs);
+                        }
+                    }
+                    const extraMessages = collectEmbeddedChatMessages(events[chatEvent], (c) =>
+                        this.upsertContactInfo(state, c)
+                    );
+                    if (extraMessages.length > 0) {
+                        await this.ingestMessages(state, extraMessages, true);
+                    }
                 }
             }
 
             if (events['messaging-history.set']) {
                 const hist = events['messaging-history.set'];
+                if (Array.isArray(hist.chats)) {
+                    for (const chat of hist.chats) {
+                        const jid = chat?.id ? (jidNormalizedUser(chat.id) || chat.id) : '';
+                        const convTs = unwrapTimestampSeconds(chat?.conversationTimestamp);
+                        if (jid && convTs > (state.latestActivityByChat.get(jid) || 0)) {
+                            state.latestActivityByChat.set(jid, convTs);
+                        }
+                    }
+                }
                 if (Array.isArray(hist.contacts)) {
                     for (const c of hist.contacts) {
                         this.upsertContactInfo(state, c);
@@ -636,6 +680,9 @@ export class SessionManager {
             if (events['messages.upsert']) {
                 const upsert = events['messages.upsert'];
                 if (Array.isArray(upsert.messages) && upsert.messages.length > 0) {
+                    for (const rawMsg of upsert.messages) {
+                        this.rememberRawMessage(state, rawMsg);
+                    }
                     bridgeLog(state.sessionKey, 'messages upsert', {
                         type: upsert.type || 'notify',
                         count: upsert.messages.length,
@@ -648,10 +695,14 @@ export class SessionManager {
                 const decrypted = [];
                 for (const entry of events['messages.update']) {
                     if (entry?.key && entry?.update?.message) {
+                        const jid = jidNormalizedUser(entry.key.remoteJid || '') || entry.key.remoteJid || '';
+                        const cachedTs = (jid && entry.key.id)
+                            ? state.recentMessageTimestamps.get(`${jid}|${entry.key.id}`)
+                            : null;
                         decrypted.push({
                             key: entry.key,
                             message: entry.update.message,
-                            messageTimestamp: entry.update.messageTimestamp || Math.floor(Date.now() / 1000),
+                            messageTimestamp: entry.update.messageTimestamp || cachedTs || Math.floor(Date.now() / 1000),
                             pushName: entry.update.pushName,
                         });
                     }
@@ -1077,7 +1128,7 @@ export class SessionManager {
         return queryRangeMessageCount(state.db, startDate, endDate);
     }
 
-    async fetchHistoryForDate(sessionKey, targetDate, limit = 35, startDateInput = null) {
+    async fetchHistoryForDate(sessionKey, targetDate, limit = 150, startDateInput = null) {
         await this.refreshSession(sessionKey);
         const state = this.getOrCreateState(sessionKey);
         const { startDate, endDate } = resolveDateRange(startDateInput || targetDate, targetDate);
@@ -1091,37 +1142,56 @@ export class SessionManager {
         }
 
         const rangeStartEpoch = zonedMidnightEpoch(startDate);
+        const maxCandidates = Math.min(250, Math.max(1, Number(limit) || 150));
+        const dbActivity = queryLatestActivityByChat(state.db);
         const allTracked = Array.from(state.oldestByChat.entries())
-            .filter(([, info]) => info?.key?.id && Number.isFinite(info?.ts));
+            .filter(([, info]) => info?.key?.id && Number.isFinite(info?.ts))
+            .map(([jid, info]) => {
+                const latestTs = Math.max(
+                    info.ts,
+                    state.latestActivityByChat.get(jid) || 0,
+                    dbActivity.get(jid) || 0
+                );
+                return { jid, info, latestTs };
+            });
 
-        let candidates = allTracked
-            .filter(([, info]) => info.ts >= rangeStartEpoch)
-            .sort((a, b) => a[1].ts - b[1].ts)
-            .slice(0, Math.min(60, Math.max(1, limit)));
+        // Prioritize chats with recent/in-range activity (DESC) so active repeat customers are never skipped
+        const prioritized = allTracked
+            .filter((entry) => entry.latestTs >= rangeStartEpoch)
+            .sort((a, b) => b.latestTs - a.latestTs);
 
-        if (candidates.length === 0 && allTracked.length > 0) {
-            candidates = allTracked
-                .sort((a, b) => b[1].ts - a[1].ts)
-                .slice(0, Math.min(35, Math.max(1, limit)));
-        }
+        const remaining = allTracked
+            .filter((entry) => entry.latestTs < rangeStartEpoch)
+            .sort((a, b) => b.latestTs - a.latestTs);
+
+        const candidates = prioritized.concat(remaining).slice(0, maxCandidates);
 
         let requestedChats = 0;
-        for (const [, info] of candidates) {
+        const ingestMarkerBefore = state.lastIngestAtMs || 0;
+        for (const entry of candidates) {
             try {
-                await state.sock.fetchMessageHistory(50, info.key, info.ts);
+                await state.sock.fetchMessageHistory(50, entry.info.key, entry.info.ts);
                 requestedChats += 1;
-                await new Promise((r) => setTimeout(r, 100));
+                await new Promise((r) => setTimeout(r, 35));
             } catch {
                 // continue remaining chats if single history query fails
             }
         }
 
         if (requestedChats > 0) {
-            await new Promise((r) => setTimeout(r, 2500));
+            // Wait adaptively up to 4.5s until incoming history-sync writes settle
+            const waitDeadline = Date.now() + 4500;
+            while (Date.now() < waitDeadline) {
+                await new Promise((r) => setTimeout(r, 300));
+                const sinceLastWrite = Date.now() - (state.lastIngestAtMs || ingestMarkerBefore);
+                if ((state.lastIngestAtMs || 0) > ingestMarkerBefore && sinceLastWrite >= 900) {
+                    break;
+                }
+            }
             await state.writeQueue;
         }
 
-        const messagesInRange = this.countMessagesForRange(state, startDate, endDate);
+        const rangeStats = queryRangeStats(state.db, startDate, endDate, state.csPhone);
         bridgeLog(state.sessionKey, 'fetch history', {
             phone: state.csPhone || 'unknown',
             db: state.dbFile,
@@ -1129,7 +1199,8 @@ export class SessionManager {
             endDate,
             tracked: allTracked.length,
             requestedChats,
-            messagesInRange,
+            messagesInRange: rangeStats.messageCount,
+            chatsInRange: rangeStats.chatCount,
         });
 
         return {
@@ -1138,8 +1209,9 @@ export class SessionManager {
             end_date: endDate,
             target_date: endDate,
             requested_chats: requestedChats,
-            messages_on_target_date: messagesInRange,
-            messages_in_range: messagesInRange,
+            messages_on_target_date: rangeStats.messageCount,
+            messages_in_range: rangeStats.messageCount,
+            chats_in_range: rangeStats.chatCount,
         };
     }
 

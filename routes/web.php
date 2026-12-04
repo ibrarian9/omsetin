@@ -80,6 +80,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/cs-activity/wa/exports/{export}/download-txt', [CsWhatsappChatController::class, 'downloadTxt'])->name('cs-activity.wa.exports.download-txt');
         Route::get('/cs-activity/wa/leads/export', [CsWhatsappChatController::class, 'exportSpreadsheet'])->name('cs-activity.wa.leads.export');
         Route::post('/cs-activity/wa/leads/bulk-destroy', [CsWhatsappChatController::class, 'bulkDestroyLeads'])->name('cs-activity.wa.leads.bulk-destroy');
+        Route::post('/cs-activity/wa/leads/destroy-all', [CsWhatsappChatController::class, 'destroyAllLeads'])->name('cs-activity.wa.leads.destroy-all');
         Route::delete('/cs-activity/wa/leads/{lead}', [CsWhatsappChatController::class, 'destroyLead'])->name('cs-activity.wa.leads.destroy');
         Route::post('/cs-activity/wa/cs-phones/purge', [CsWhatsappChatController::class, 'destroyCsPhone'])->name('cs-activity.wa.cs-phones.purge');
     });

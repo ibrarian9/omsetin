@@ -13,6 +13,7 @@ import {
     toFriendlyErrorMessage,
 } from '@/utils/notifications';
 import {
+    AlertCircle,
     Check,
     Copy,
     Download,
@@ -39,6 +40,7 @@ const props = defineProps<{
         links: Array<{ url: string | null; label: string; active: boolean }>;
     };
     waExports?: any[];
+    waIgnoredLeads?: any[];
     filters: {
         start_date: string;
         end_date: string;
@@ -90,11 +92,15 @@ const emit = defineEmits<{
 }>();
 
 const copiedKey = ref<string | null>(null);
+const showIgnoredPanel = ref<boolean>(true);
 const deletingLead = ref<any>(null);
 const deletingBusy = ref<boolean>(false);
 const selectedLeadIds = ref<number[]>([]);
 const bulkDeleteConfirmOpen = ref<boolean>(false);
 const bulkDeletingBusy = ref<boolean>(false);
+const deleteAllConfirmOpen = ref<boolean>(false);
+const deleteAllIncludeIgnored = ref<boolean>(false);
+const deletingAllBusy = ref<boolean>(false);
 
 const phoneManagerOpen = ref<boolean>(false);
 const selectedPhonesToPurge = ref<string[]>([]);
@@ -174,6 +180,61 @@ function confirmBulkDeleteLeads() {
         }
     );
 }
+
+function openDeleteAllModal() {
+    if (!hasAnyDeletableScope.value || deletingAllBusy.value) return;
+    deleteAllIncludeIgnored.value = props.waIdStatus === 'without_id' || (props.waLeads?.total || 0) === 0;
+    deleteAllConfirmOpen.value = true;
+}
+
+function confirmDeleteAllLeads() {
+    if (deletingAllBusy.value) return;
+    deletingAllBusy.value = true;
+    const deletedLeadsTarget = props.waLeads?.total || 0;
+    const clearingIgnoredTarget = deleteAllIncludeIgnored.value ? (props.waIgnoredLeads?.length || 0) : 0;
+
+    router.post(
+        route('cs-activity.wa.leads.destroy-all'),
+        {
+            start_date: props.filters.start_date,
+            end_date: props.filters.end_date,
+            cs_id: props.lockCsToSelf ? props.filters.cs_id : (props.waCsId || 'all'),
+            wa_date_from: props.waDateFrom || undefined,
+            wa_date_to: props.waDateTo || undefined,
+            wa_cs_phone: props.waCsPhone && props.waCsPhone !== 'all' ? props.waCsPhone : undefined,
+            wa_source: props.waSource && props.waSource !== 'all' ? props.waSource : undefined,
+            wa_id_status: props.waIdStatus && props.waIdStatus !== 'all' ? props.waIdStatus : undefined,
+            wa_search: props.waSearch.trim() || undefined,
+            include_ignored: deleteAllIncludeIgnored.value,
+        },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                selectedLeadIds.value = [];
+                deleteAllConfirmOpen.value = false;
+                notifySuccess(
+                    deletedLeadsTarget > 0
+                        ? `Berhasil menghapus semua data (${deletedLeadsTarget} baris ID chat WA${clearingIgnoredTarget > 0 ? ` & ${clearingIgnoredTarget} catatan diabaikan` : ''}).`
+                        : `Berhasil membersihkan ${clearingIgnoredTarget} catatan chat diabaikan.`,
+                    'Hapus Semua Selesai'
+                );
+            },
+            onError: (errors) => {
+                notifyError(
+                    toFriendlyErrorMessage({ response: { data: { errors } } }, 'Gagal menghapus semua data ID chat WA.'),
+                    'Gagal Hapus Semua'
+                );
+            },
+            onFinish: () => {
+                deletingAllBusy.value = false;
+            },
+        }
+    );
+}
+
+const hasAnyDeletableScope = computed(
+    () => (props.canManageWa || props.isManager) && ((props.waLeads?.total || 0) > 0 || (props.waIgnoredLeads?.length || 0) > 0)
+);
 
 const disconnectedPhones = computed(() =>
     (props.waCsPhones || []).filter((p) => !p.is_connected)
@@ -415,9 +476,20 @@ function confirmDeleteLead() {
             <div class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-sky-600">
                     <div>
-                        <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                            Hasil Koleksi ID Chat Valid ({{ waLeads?.total || 0 }} Baris)
-                        </h3>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
+                                Hasil Koleksi ID Chat Valid ({{ waLeads?.total || 0 }} Baris)
+                            </h3>
+                            <button
+                                v-if="(waIgnoredLeads?.length || 0) > 0 && waIdStatus === 'all'"
+                                type="button"
+                                @click="showIgnoredPanel = !showIgnoredPanel"
+                                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold hover:bg-amber-200 transition cursor-pointer"
+                            >
+                                <AlertCircle class="w-3 h-3 text-amber-700" />
+                                {{ waIgnoredLeads?.length }} Diabaikan ({{ showIgnoredPanel ? 'Sembunyikan Alasan' : 'Lihat Alasan' }})
+                            </button>
+                        </div>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Setiap customer per hari menyimpan 1 ID paling terbaru (jika ada 2&ndash;3+ ID di hari sama) dalam format id,no_hp_customer,no_hp_cs.
                         </p>
@@ -465,6 +537,17 @@ function confirmDeleteLead() {
                         >
                             <Download class="w-3.5 h-3.5" /> CSV
                         </a>
+
+                        <button
+                            v-if="hasAnyDeletableScope"
+                            type="button"
+                            :disabled="deletingAllBusy"
+                            @click="openDeleteAllModal"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 border-2 border-rose-300 hover:bg-rose-100 disabled:opacity-50 text-rose-700 text-xs font-bold shadow-2xs transition cursor-pointer"
+                            title="Hapus seluruh data pada tabel sesuai periode & filter aktif"
+                        >
+                            <Trash2 class="w-3.5 h-3.5" /> Hapus Semua
+                        </button>
                     </div>
                 </div>
 
@@ -555,7 +638,7 @@ function confirmDeleteLead() {
                         >
                             <option value="all">Semua Data Tersimpan</option>
                             <option value="with_id">Hanya Punya ID Valid</option>
-                            <option value="without_id">Arsip Tanpa ID (Legacy)</option>
+                            <option value="without_id">Chat Diabaikan &amp; Alasannya ({{ waIgnoredLeads?.length || 0 }})</option>
                         </select>
 
                         <button
@@ -651,7 +734,10 @@ function confirmDeleteLead() {
                     </div>
                 </div>
 
-                <div class="overflow-x-auto">
+                <div
+                    v-if="waIdStatus !== 'without_id' || (waLeads?.data?.length || 0) > 0 || !(waIgnoredLeads?.length)"
+                    class="overflow-x-auto"
+                >
                     <table class="om-table" :class="{ 'opacity-65 transition-opacity': filteringBusy }">
                         <thead>
                             <tr>
@@ -765,7 +851,7 @@ function confirmDeleteLead() {
                                 </td>
                             </tr>
 
-                            <tr v-if="!(waLeads?.data?.length)">
+                            <tr v-if="!(waLeads?.data?.length) && waIdStatus !== 'without_id'">
                                 <td :colspan="deletableVisibleIds.length > 0 ? 8 : 7" class="text-center py-10 text-xs text-slate-400">
                                     <template v-if="hasActiveFilters">
                                         Tidak ada data ID chat WA yang cocok dengan filter aktif.
@@ -786,8 +872,92 @@ function confirmDeleteLead() {
                     </table>
                 </div>
 
+                <!-- Daftar Chat Diabaikan + Alasan Spesifik (AI / Parser) -->
+                <div
+                    v-if="(waIgnoredLeads?.length || 0) > 0 && (waIdStatus === 'without_id' || (waIdStatus === 'all' && showIgnoredPanel))"
+                    class="border-t-2 border-amber-200 bg-amber-50/40"
+                >
+                    <div class="px-5 py-3 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 text-xs font-extrabold text-amber-900">
+                            <AlertCircle class="w-4 h-4 text-amber-600 shrink-0" />
+                            <span>
+                                Chat Diabaikan Saat Pilah AI / Parser ({{ waIgnoredLeads?.length }} Chat)
+                            </span>
+                        </div>
+                        <span class="text-[11px] text-amber-800">
+                            Tidak ikut masuk export <code class="font-mono">.txt</code> ID valid, namun alasannya dicatat di sini.
+                        </span>
+                    </div>
+
+                    <div class="overflow-x-auto">
+                        <table class="om-table">
+                            <thead>
+                                <tr class="bg-amber-100/50">
+                                    <th class="px-4 py-2.5">Tanggal &amp; Jam</th>
+                                    <th class="px-4 py-2.5">Status ID</th>
+                                    <th class="px-4 py-2.5">No HP &amp; Kontak</th>
+                                    <th class="px-4 py-2.5">No HP CS</th>
+                                    <th class="px-4 py-2.5">CS &amp; Tim</th>
+                                    <th class="px-4 py-2.5">Cuplikan Chat</th>
+                                    <th class="px-4 py-2.5">Alasan Diabaikan</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="ign in (waIgnoredLeads || [])" :key="ign.id" class="bg-white/80 hover:bg-amber-50/60">
+                                    <td class="px-4 py-2.5 whitespace-nowrap">
+                                        <div class="font-bold text-slate-900">{{ formatDate(ign.chat_date || ign.export_date) }}</div>
+                                        <div class="text-[11px] font-mono text-slate-500">
+                                            {{ ign.first_message_time ? `${ign.first_message_time} WIB` : '-' }}
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-2.5 whitespace-nowrap">
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 border border-dashed border-amber-300 text-amber-800 text-[11px] font-semibold">
+                                            Diabaikan (Tanpa ID)
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-2.5 whitespace-nowrap">
+                                        <div class="font-mono font-bold text-slate-900">{{ ign.customer_phone || '-' }}</div>
+                                        <div v-if="ign.customer_name" class="text-[11px] text-slate-500 truncate max-w-[180px]">
+                                            {{ ign.customer_name }}
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-2.5 whitespace-nowrap font-mono font-semibold text-emerald-700">
+                                        {{ ign.cs_phone || '-' }}
+                                    </td>
+                                    <td class="px-4 py-2.5 whitespace-nowrap">
+                                        <div class="font-bold text-slate-800">{{ ign.cs?.name || 'CS' }}</div>
+                                        <div class="text-[10px] text-slate-500">
+                                            {{ ign.team?.name || '-' }} &bull;
+                                            <span :class="ign.extraction_source === 'ai' ? 'text-indigo-600 font-bold' : 'text-slate-500'">
+                                                {{ ign.extraction_source === 'ai' ? 'AI' : 'Lokal' }}
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-2.5 max-w-xs">
+                                        <div class="text-xs text-slate-600 line-clamp-2" :title="ign.top_snippet || ''">
+                                            {{ ign.top_snippet || '-' }}
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-2.5 max-w-sm">
+                                        <span class="inline-block rounded-lg bg-amber-100/80 border border-amber-300 px-2.5 py-1 text-[11px] font-semibold text-amber-900 leading-snug">
+                                            {{ ign.ignore_reason }}
+                                        </span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div
+                    v-if="waIdStatus === 'without_id' && !(waLeads?.data?.length) && !(waIgnoredLeads?.length)"
+                    class="text-center py-8 text-xs text-slate-400"
+                >
+                    Tidak ada chat yang diabaikan pada periode &amp; filter aktif ini.
+                </div>
+
                 <TablePaginationBar
-                    v-if="waLeads"
+                    v-if="waLeads && (waIdStatus !== 'without_id' || (waLeads?.data?.length || 0) > 0)"
                     mode="server"
                     :from="waLeads.from"
                     :to="waLeads.to"
@@ -894,6 +1064,33 @@ function confirmDeleteLead() {
         @confirm="confirmBulkDeleteLeads"
         @cancel="bulkDeleteConfirmOpen = false"
     />
+
+    <ConfirmModal
+        :show="deleteAllConfirmOpen"
+        title="Hapus Semua Data ID Chat WA?"
+        :message="waIdStatus === 'without_id'
+            ? `Yakin ingin membersihkan ${waIgnoredLeads?.length || 0} catatan chat diabaikan sesuai filter aktif?`
+            : `Yakin ingin menghapus semua ${waLeads?.total || 0} baris data ID chat WA pada seluruh halaman sesuai periode & filter aktif? Tindakan ini tidak dapat dibatalkan.`"
+        confirm-label="Ya, Hapus Semua"
+        tone="danger"
+        :busy="deletingAllBusy"
+        @confirm="confirmDeleteAllLeads"
+        @cancel="deleteAllConfirmOpen = false"
+    >
+        <label
+            v-if="(waIgnoredLeads?.length || 0) > 0 && waIdStatus !== 'without_id' && waIdStatus !== 'with_id'"
+            class="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 cursor-pointer select-none"
+        >
+            <input
+                type="checkbox"
+                v-model="deleteAllIncludeIgnored"
+                class="mt-0.5 rounded border-amber-400 text-rose-600 focus:ring-rose-500 cursor-pointer"
+            />
+            <span>
+                Sekalian bersihkan <strong>{{ waIgnoredLeads?.length }}</strong> catatan <strong>Chat Diabaikan (Tanpa ID)</strong> pada filter aktif.
+            </span>
+        </label>
+    </ConfirmModal>
 
     <!-- Modal Kelola / Hapus Nomor WA CS yang Sudah Tidak Terhubung -->
     <div

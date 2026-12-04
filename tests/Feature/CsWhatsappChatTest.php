@@ -258,13 +258,14 @@ TXT;
         Http::fake([
             "http://127.0.0.1:3100/sessions/{$sessionKey}/fetch-history" => Http::response([
                 'ok' => true,
-                'bridge_version' => 3,
+                'bridge_version' => 6,
                 'session_key' => $sessionKey,
                 'status' => 'connected',
                 'cs_phone' => '6281299990001',
                 'target_date' => '2026-11-02',
                 'requested_chats' => 25,
                 'messages_on_target_date' => 14,
+                'chats_in_range' => 5,
                 'available_dates' => [
                     ['date' => '2026-12-01', 'message_count' => 94],
                     ['date' => '2026-11-02', 'message_count' => 14],
@@ -272,7 +273,7 @@ TXT;
             ], 200),
             "http://127.0.0.1:3100/sessions/{$sessionKey}/export-txt*" => Http::response([
                 'ok' => true,
-                'bridge_version' => 3,
+                'bridge_version' => 6,
                 'session_key' => $sessionKey,
                 'status' => 'connected',
                 'date' => '2026-11-01',
@@ -296,9 +297,11 @@ TXT;
                 'target_date' => '2026-11-02',
             ])
             ->assertOk()
-            ->assertJsonPath('bridge_version', 3)
+            ->assertJsonPath('bridge_version', 6)
             ->assertJsonPath('requested_chats', 25)
             ->assertJsonPath('messages_on_target_date', 14)
+            ->assertJsonPath('chats_in_range', 5)
+            ->assertJsonPath('notice', 'Berhasil menemukan 14 pesan teks dari 5 chat customer pada periode 2026-11-02.')
             ->assertJsonPath('session.available_dates.1.date', '2026-11-02');
 
         // 2. Empty date error shows synced date range clearly
@@ -2041,6 +2044,264 @@ TXT;
                     ->where('waLeads.data.0.lead_code', '8001')
                 )
             );
+    }
+
+    public function test_ignored_chats_record_reasons_for_ui_while_repeat_customer_new_id_is_kept(): void
+    {
+        Storage::fake('local');
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+
+        // Suppose 4 chats entered: 2 valid IDs, 1 bank-account-only ignored by AI/parser, 1 CS-only reply ignored
+        $rawTxt = <<<'TXT'
+# CS_PHONE: 6281111111111
+=== CHAT #1 ===
+CHAT_DATE: 2026-12-04
+CUSTOMER_PHONE: 6281355550001
+CONTACT_NAME: Andi Valid
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[09:10] Customer: 8900 Halo kak mau order
+
+=== CHAT #2 ===
+CHAT_DATE: 2026-12-04
+CUSTOMER_PHONE: 6285722220002
+CONTACT_NAME: Pak Bank
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[09:20] Customer: Transfer BCA rekening 5220304050
+
+=== CHAT #3 ===
+CHAT_DATE: 2026-12-04
+CUSTOMER_PHONE: 6289633330003
+CONTACT_NAME: Followup CS
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[09:30] CS: Halo kak, ini CS Viona follow up ya
+
+=== CHAT #4 ===
+CHAT_DATE: 2026-12-04
+CUSTOMER_PHONE: 6287744440004
+CONTACT_NAME: Ibu Sari Valid
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[10:00] Customer: 9900110 Mau pesan lagi ya
+TXT;
+
+        $aiJson = json_encode([
+            'cs_phone' => '6281111111111',
+            'items' => [
+                ['lead_code' => '8900', 'customer_phone' => '6281355550001', 'cs_phone' => '6281111111111', 'chat_date' => '2026-12-04'],
+                // AI tries hallucinating bank number as lead_code -> must be rejected with clear reason
+                ['lead_code' => '5220304050', 'customer_phone' => '6285722220002', 'cs_phone' => '6281111111111', 'chat_date' => '2026-12-04'],
+                ['lead_code' => '9900110', 'customer_phone' => '6287744440004', 'cs_phone' => '6281111111111', 'chat_date' => '2026-12-04'],
+            ],
+        ]);
+
+        Http::fake([
+            'https://herbalcarebytasya.my.id/v1/chat/completions' => Http::response([
+                'model' => 'ag/gemini-2.5-flash',
+                'choices' => [['message' => ['content' => $aiJson]]],
+            ], 200),
+        ]);
+
+        $res = $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'export_date' => '2026-12-04',
+                'source_type' => 'txt_paste',
+                'cs_phone' => '6281111111111',
+                'raw_text' => $rawTxt,
+                'mode' => 'ai',
+            ])
+            ->assertOk()
+            ->assertJsonPath('total_chats_in_txt', 4)
+            ->assertJsonPath('matched_id_count', 2)
+            ->assertJsonPath('unmatched_count', 2);
+
+        $ignoredList = $res->json('ignored_chats');
+        $this->assertCount(2, $ignoredList);
+
+        $export = CsWaChatExport::findOrFail($res->json('export_id'));
+        $this->assertCount(2, $export->ignored_chats_json);
+
+        // UI /cs-activity?tab=whatsapp loads waIgnoredLeads with clear Indonesian ignore_reason
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('waSummary.withIdCount', 2)
+                ->where('waSummary.withoutIdCount', 2)
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->has('waLeads.data', 2)
+                    ->has('waIgnoredLeads', 2)
+                    ->where('waIgnoredLeads.0.is_ignored', true)
+                )
+            );
+
+        // Searching a customer phone in wa_search surfaces why they were ignored
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp&wa_search=085722220002')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('waSummary.withoutIdCount', 1)
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->has('waIgnoredLeads', 1)
+                    ->where('waIgnoredLeads.0.customer_phone', '6285722220002')
+                )
+            );
+
+        // When repeat customer Andi (6281355550001) sends a NEW ID on a new date (or Pak Bank later sends valid ID),
+        // repeat customer with new ID is kept separately AND Pak Bank leaves ignored list cleanly
+        $day2Txt = <<<'TXT'
+# CS_PHONE: 6281111111111
+=== CHAT #1 ===
+CHAT_DATE: 2026-12-05
+CUSTOMER_PHONE: 6281355550001
+CONTACT_NAME: Andi Repeat New ID
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[11:00] Customer: 9500 Order repeat paket baru
+
+=== CHAT #2 ===
+CHAT_DATE: 2026-12-04
+CUSTOMER_PHONE: 6285722220002
+CONTACT_NAME: Pak Bank Belakangan Kirim ID
+CS_PHONE: 6281111111111
+MESSAGES (TEXT ONLY):
+[14:15] Customer: 9600 Ini ID saya kak
+TXT;
+
+        $this->actingAs($csViona)
+            ->postJson('/cs-activity/wa/analyze', [
+                'team_id' => $team->id,
+                'cs_user_id' => $csViona->id,
+                'start_date' => '2026-12-04',
+                'end_date' => '2026-12-05',
+                'export_date' => '2026-12-05',
+                'source_type' => 'txt_paste',
+                'cs_phone' => '6281111111111',
+                'raw_text' => $day2Txt,
+                'mode' => 'local',
+            ])
+            ->assertOk()
+            ->assertJsonPath('matched_id_count', 2);
+
+        $this->actingAs($dealerAziz)
+            ->get('/cs-activity?start_date=2026-12-01&end_date=2026-12-31&tab=whatsapp')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('waSummary.withIdCount', 4)
+                ->loadDeferredProps('wa', fn (Assert $deferred) => $deferred
+                    ->has('waLeads.data', 4)
+                    ->has('waIgnoredLeads', 1)
+                    ->where('waIgnoredLeads.0.customer_phone', '6289633330003')
+                )
+            );
+    }
+
+    public function test_destroy_all_leads_respects_active_filters_and_user_scope(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $csVia = User::where('email', 'cs-via@gmail.com')->firstOrFail();
+
+        $expViona = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-04',
+            'cs_phone' => '6281111111111',
+            'source_type' => 'txt_paste',
+            'analysis_source' => 'ai',
+            'unmatched_count' => 1,
+            'ignored_chats_json' => [
+                [
+                    'chat_date' => '2026-12-04',
+                    'customer_phone' => '6289900001111',
+                    'cs_phone' => '6281111111111',
+                    'ignore_reason' => 'Chat hanya berisi nomor HP.',
+                ],
+            ],
+        ]);
+
+        $expVia = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'export_date' => '2026-12-04',
+            'cs_phone' => '6282222222222',
+            'source_type' => 'txt_paste',
+            'analysis_source' => 'local_fallback',
+        ]);
+
+        $vionaLead1 = CsWaChatLead::create([
+            'export_id' => $expViona->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-04',
+            'lead_code' => '8001',
+            'has_lead_code' => true,
+            'customer_phone' => '6281300001001',
+            'cs_phone' => '6281111111111',
+            'extraction_source' => 'ai',
+        ]);
+        $vionaLead2 = CsWaChatLead::create([
+            'export_id' => $expViona->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => '2026-12-04',
+            'lead_code' => '8002',
+            'has_lead_code' => true,
+            'customer_phone' => '6281300001002',
+            'cs_phone' => '6281111111111',
+            'extraction_source' => 'ai',
+        ]);
+        $viaLead = CsWaChatLead::create([
+            'export_id' => $expVia->id,
+            'team_id' => $team->id,
+            'cs_user_id' => $csVia->id,
+            'export_date' => '2026-12-04',
+            'lead_code' => '9001',
+            'has_lead_code' => true,
+            'customer_phone' => '6281300002001',
+            'cs_phone' => '6282222222222',
+            'extraction_source' => 'local',
+        ]);
+
+        // 1. CS Viona calling destroy-all CANNOT touch CS Via's data (even if trying to pass Via's cs_id!)
+        $this->actingAs($csViona)
+            ->post('/cs-activity/wa/leads/destroy-all', [
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-31',
+                'cs_id' => (string) $csVia->id,
+                'include_ignored' => true,
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseMissing('cs_wa_chat_leads', ['id' => $vionaLead1->id]);
+        $this->assertDatabaseMissing('cs_wa_chat_leads', ['id' => $vionaLead2->id]);
+        $this->assertDatabaseHas('cs_wa_chat_leads', ['id' => $viaLead->id]);
+        $this->assertSame(0, $expViona->fresh()->unmatched_count);
+        $this->assertNull($expViona->fresh()->ignored_chats_json);
+
+        // 2. Manager (dealerAziz) deleting remaining filtered data removes Via's lead too
+        $this->actingAs($dealerAziz)
+            ->post('/cs-activity/wa/leads/destroy-all', [
+                'start_date' => '2026-12-01',
+                'end_date' => '2026-12-31',
+                'wa_cs_phone' => '6282222222222',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseMissing('cs_wa_chat_leads', ['id' => $viaLead->id]);
     }
 }
 
