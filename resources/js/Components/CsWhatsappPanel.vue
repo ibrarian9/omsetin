@@ -54,6 +54,8 @@ const props = defineProps<{
     waSessions: Record<string, any>;
     waGoogleContacts?: {
         configured: boolean;
+        redirect_uri?: string;
+        name_presets?: Array<{ key: string; label: string; template: string; example: string }>;
         accounts: Record<string, any>;
         recentItems: any[];
     };

@@ -184,7 +184,7 @@ class CsGoogleContactsController extends Controller
             ? ' Auto-save latar belakang dalam kondisi nonaktif secara default dan bisa diaktifkan di Pengaturan.'
             : ' Catatan: refresh token tidak diberikan Google; jika sesi habis, hubungkan ulang akun.';
 
-        return $this->redirectBackToWorkspace($returnRoute)->with(
+        return $this->redirectBackToWorkspace($returnRoute, $csUserId)->with(
             'success',
             "Akun Google Contacts ({$googleEmail}) berhasil terhubung untuk CS {$resolved['csUser']->name}.{$refreshNote}"
         );
@@ -240,9 +240,22 @@ class CsGoogleContactsController extends Controller
             'only_promo_leads' => ['required', 'boolean'],
             'reset_per_day' => ['required', 'boolean'],
             'name_prefix' => ['nullable', 'string', 'max:12'],
+            'name_template' => ['nullable', 'string', 'max:80'],
             'start_counter' => ['required', 'integer', 'min:1', 'max:999999'],
             'ignore_phones' => ['nullable'],
         ]);
+
+        $rawTemplate = $validated['name_template'] ?? null;
+        $sanitizedTemplate = filled($rawTemplate)
+            ? $this->parser->sanitizeNameTemplate((string) $rawTemplate)
+            : WaUnsavedContactParserService::DEFAULT_NAME_TEMPLATE;
+
+        if (! $this->parser->hasCounterToken($sanitizedTemplate)) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Format nama kontak harus menyertakan nomor urut {NO}, {NO2}, atau {NO3} agar setiap kontak punya nama unik.',
+            ], 422);
+        }
 
         $resolved = $this->resolver->resolveAndEnsureSession(
             $request->user(),
@@ -266,6 +279,7 @@ class CsGoogleContactsController extends Controller
             'only_promo_leads' => (bool) $validated['only_promo_leads'],
             'reset_per_day' => (bool) $validated['reset_per_day'],
             'name_prefix' => $this->parser->sanitizeNamePrefix($validated['name_prefix'] ?? 'A'),
+            'name_template' => $sanitizedTemplate,
             'start_counter' => (int) $validated['start_counter'],
             'ignore_phones_json' => $normalizedIgnores,
         ]);
@@ -436,6 +450,7 @@ class CsGoogleContactsController extends Controller
             'only_promo_leads' => ['nullable', 'boolean'],
             'reset_per_day' => ['nullable', 'boolean'],
             'name_prefix' => ['nullable', 'string', 'max:12'],
+            'name_template' => ['nullable', 'string', 'max:80'],
             'start_counter' => ['nullable', 'integer', 'min:1', 'max:999999'],
             'ignore_phones' => ['nullable'],
         ]);
@@ -452,6 +467,14 @@ class CsGoogleContactsController extends Controller
             $rawText = (string) file_get_contents($request->file('txt_file')->getRealPath());
         }
 
+        $nameTemplate = null;
+        if (isset($validated['name_template']) && filled($validated['name_template'])) {
+            $candidate = $this->parser->sanitizeNameTemplate((string) $validated['name_template']);
+            if ($this->parser->hasCounterToken($candidate)) {
+                $nameTemplate = $candidate;
+            }
+        }
+
         return [
             'start_date' => isset($validated['start_date']) ? (string) $validated['start_date'] : null,
             'end_date' => isset($validated['end_date']) ? (string) $validated['end_date'] : null,
@@ -459,6 +482,7 @@ class CsGoogleContactsController extends Controller
             'only_promo_leads' => $request->has('only_promo_leads') ? $request->boolean('only_promo_leads') : null,
             'reset_per_day' => $request->has('reset_per_day') ? $request->boolean('reset_per_day') : null,
             'name_prefix' => $validated['name_prefix'] ?? null,
+            'name_template' => $nameTemplate,
             'start_counter' => isset($validated['start_counter']) ? (int) $validated['start_counter'] : null,
             'ignore_phones' => $request->has('ignore_phones')
                 ? $this->normalizeIgnorePhonesInput($validated['ignore_phones'])
@@ -486,13 +510,15 @@ class CsGoogleContactsController extends Controller
         return array_keys($normalized);
     }
 
-    protected function redirectBackToWorkspace(string $returnRoute): RedirectResponse
+    protected function redirectBackToWorkspace(string $returnRoute, ?int $csUserId = null): RedirectResponse
     {
+        $query = $csUserId !== null && $csUserId > 0 ? ['cs_id' => $csUserId] : [];
+
         if ($returnRoute === 'cs-activity.index') {
-            return redirect()->route('cs-activity.index', ['tab' => 'whatsapp']);
+            return redirect()->route('cs-activity.index', array_merge(['tab' => 'whatsapp'], $query));
         }
 
-        return redirect()->route('cs-activity.wa.workspace');
+        return redirect()->route('cs-activity.wa.workspace', $query);
     }
 }
 

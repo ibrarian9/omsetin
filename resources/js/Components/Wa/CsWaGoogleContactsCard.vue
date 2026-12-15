@@ -28,6 +28,8 @@ import {
     ChevronUp,
     Clock,
     ShieldCheck,
+    Copy,
+    Sparkles,
 } from 'lucide-vue-next';
 
 export interface GoogleContactAccountInfo {
@@ -44,6 +46,7 @@ export interface GoogleContactAccountInfo {
     only_promo_leads: boolean;
     reset_per_day: boolean;
     name_prefix: string;
+    name_template?: string;
     start_counter: number;
     ignore_phones: string[];
     last_synced_at: string | null;
@@ -52,6 +55,13 @@ export interface GoogleContactAccountInfo {
     last_sync_saved_count: number;
     total_saved_contacts: number;
     last_error: string | null;
+}
+
+export interface NameTemplatePreset {
+    key: string;
+    label: string;
+    template: string;
+    example: string;
 }
 
 export interface GoogleContactSyncItemInfo {
@@ -80,10 +90,40 @@ const props = defineProps<{
     waRouteName?: string;
     googleContactsConfig: {
         configured: boolean;
+        redirect_uri?: string;
+        name_presets?: NameTemplatePreset[];
         accounts: Record<string, GoogleContactAccountInfo>;
         recentItems: GoogleContactSyncItemInfo[];
     };
 }>();
+
+const DEFAULT_NAME_TEMPLATE = '{PREFIX}{NO}-{D}{MMM}{YY}';
+const BULAN_ID = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+const DEFAULT_PRESETS: NameTemplatePreset[] = [
+    { key: 'indonesian_short', label: 'Tanggal + Bulan Indonesia', template: '{PREFIX}{NO}-{D}{MMM}{YY}', example: 'A1-12Des26' },
+    { key: 'slash_short', label: 'Tanggal Garis Miring', template: '{PREFIX}{NO}-{DD}/{MM}/{YY}', example: 'K1-15/12/26' },
+    { key: 'dash_short', label: 'Tanggal Strip', template: '{PREFIX}{NO}-{DD}-{MM}-{YY}', example: 'K1-15-12-26' },
+    { key: 'padded_slash', label: 'Nomor 2 Digit', template: '{PREFIX}{NO2}-{DD}/{MM}/{YY}', example: 'K01-15/12/26' },
+    { key: 'slash_full_year', label: 'Tahun 4 Digit', template: '{PREFIX}{NO}-{DD}/{MM}/{YYYY}', example: 'K1-15/12/2026' },
+    { key: 'date_first_slash', label: 'Tanggal di Depan', template: '{DD}/{MM}/{YY}-{PREFIX}{NO}', example: '15/12/26-K1' },
+    { key: 'slash_with_id', label: 'Sertakan ID Chat', template: '{PREFIX}{NO}-{DD}/{MM}/{YY} [{ID}]', example: 'K1-15/12/26 [8900]' },
+];
+
+const TEMPLATE_TOKENS: Array<{ token: string; hint: string }> = [
+    { token: '{PREFIX}', hint: 'Prefix kode (A, K, dll)' },
+    { token: '{NO}', hint: 'Urut 1, 2, 3' },
+    { token: '{NO2}', hint: 'Urut 01, 02' },
+    { token: '{D}', hint: 'Tgl 5, 15' },
+    { token: '{DD}', hint: 'Tgl 05, 15' },
+    { token: '{M}', hint: 'Bln 5, 12' },
+    { token: '{MM}', hint: 'Bln 05, 12' },
+    { token: '{MMM}', hint: 'Bulan Des, Jan' },
+    { token: '{YY}', hint: 'Tahun 26' },
+    { token: '{YYYY}', hint: 'Tahun 2026' },
+    { token: '{ID}', hint: 'ID chat terdeteksi' },
+    { token: '{WA}', hint: 'Nama WA asal' },
+];
 
 const page = usePage();
 const oauthError = computed<string | null>(() => {
@@ -123,11 +163,13 @@ const autoSyncInterval = ref<number>(1440);
 const onlyPromoLeads = ref<boolean>(true);
 const resetPerDay = ref<boolean>(true);
 const namePrefix = ref<string>('A');
+const nameTemplate = ref<string>(DEFAULT_NAME_TEMPLATE);
 const startCounter = ref<number>(1);
 const ignorePhonesText = ref<string>('');
 
 const showSettings = ref<boolean>(false);
 const showHistory = ref<boolean>(false);
+const showSetupGuide = ref<boolean>(false);
 const inputSource = ref<'wa_bridge' | 'txt_upload'>('wa_bridge');
 const uploadedTxtFile = ref<File | null>(null);
 
@@ -149,6 +191,7 @@ watch(
         onlyPromoLeads.value = acct ? Boolean(acct.only_promo_leads) : true;
         resetPerDay.value = acct ? Boolean(acct.reset_per_day) : true;
         namePrefix.value = acct?.name_prefix || 'A';
+        nameTemplate.value = acct?.name_template || DEFAULT_NAME_TEMPLATE;
         startCounter.value = acct ? Number(acct.start_counter || 1) : 1;
         ignorePhonesText.value = (acct?.ignore_phones || []).join('\n');
         previewResult.value = null;
@@ -156,6 +199,125 @@ watch(
     },
     { immediate: true }
 );
+
+const availablePresets = computed<NameTemplatePreset[]>(() =>
+    props.googleContactsConfig?.name_presets?.length
+        ? props.googleContactsConfig.name_presets
+        : DEFAULT_PRESETS
+);
+
+const resolvedRedirectUri = computed<string>(() => {
+    if (props.googleContactsConfig?.redirect_uri) {
+        return props.googleContactsConfig.redirect_uri;
+    }
+    if (typeof window !== 'undefined') {
+        return `${window.location.origin}/auth/google/callback`;
+    }
+    return '/auth/google/callback';
+});
+
+function sanitizeClientPrefix(raw: string): string {
+    const cleaned = raw.trim().replace(/[^A-Za-z0-9]/g, '');
+    return cleaned ? cleaned.slice(0, 12) : 'A';
+}
+
+function normalizeClientTemplate(raw: string): string {
+    const cleaned = raw
+        .trim()
+        .replace(/[\r\n\t]+/g, ' ')
+        .replace(/[^A-Za-z0-9\s\-_/.()[\]#:|{}]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .replace(/\{(prefix|no|no2|no3|dd|d|mmm|mm|m|yyyy|yy|id|wa)\}/gi, (_, tok: string) => `{${tok.toUpperCase()}}`)
+        .slice(0, 80);
+    return cleaned || DEFAULT_NAME_TEMPLATE;
+}
+
+const templateHasCounter = computed<boolean>(() =>
+    /\{NO(?:2|3)?\}/i.test(nameTemplate.value.trim())
+);
+
+function renderTemplateSample(templateStr: string, prefixStr: string, num: number, ymdDate: string, leadId = '8900', waName = 'Budi'): string {
+    const tpl = normalizeClientTemplate(templateStr);
+    const prefix = sanitizeClientPrefix(prefixStr);
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymdDate);
+    const year = match ? Number(match[1]) : 2026;
+    const month = match ? Number(match[2]) : 12;
+    const day = match ? Number(match[3]) : 15;
+    const dd = String(day).padStart(2, '0');
+    const mm = String(month).padStart(2, '0');
+    const yy = String(year).slice(-2);
+    const mmm = BULAN_ID[month] || mm;
+
+    const map: Record<string, string> = {
+        '{PREFIX}': prefix,
+        '{NO}': String(num),
+        '{NO2}': String(num).padStart(2, '0'),
+        '{NO3}': String(num).padStart(3, '0'),
+        '{D}': String(day),
+        '{DD}': dd,
+        '{M}': String(month),
+        '{MM}': mm,
+        '{MMM}': mmm,
+        '{YY}': yy,
+        '{YYYY}': String(year),
+        '{ID}': leadId,
+        '{WA}': waName,
+    };
+
+    const rendered = tpl.replace(/\{(PREFIX|NO|NO2|NO3|DD|D|MMM|MM|M|YYYY|YY|ID|WA)\}/g, (token) => map[token] ?? token);
+    return rendered.replace(/\[\s*\]|\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || `${prefix}${num}`;
+}
+
+const sampleBaseDate = computed<string>(() => props.captureEndDate || props.captureStartDate || '2026-12-15');
+
+const liveFormatSamples = computed<string[]>(() => {
+    const start = resetPerDay.value ? 1 : Math.max(1, Number(startCounter.value || 1));
+    return [start, start + 1, start + 2].map((n, idx) =>
+        renderTemplateSample(
+            nameTemplate.value || DEFAULT_NAME_TEMPLATE,
+            namePrefix.value || 'A',
+            n,
+            sampleBaseDate.value,
+            idx === 0 ? '8900' : idx === 1 ? '4512' : '0000',
+            idx === 0 ? 'Budi' : idx === 1 ? 'Siti' : 'Rina'
+        )
+    );
+});
+
+const activeFormatBadge = computed<string>(() => liveFormatSamples.value[0] || 'A1-15Des26');
+
+const hasUnsavedSettings = computed<boolean>(() => {
+    const acct = activeAccount.value;
+    if (!acct) return false;
+    const savedIgnores = (acct.ignore_phones || []).join('\n').trim();
+    return (
+        Boolean(acct.auto_sync_enabled) !== autoSyncEnabled.value
+        || Number(acct.auto_sync_interval_minutes || 1440) !== Number(autoSyncInterval.value)
+        || Boolean(acct.only_promo_leads) !== onlyPromoLeads.value
+        || Boolean(acct.reset_per_day) !== resetPerDay.value
+        || (acct.name_prefix || 'A') !== sanitizeClientPrefix(namePrefix.value || 'A')
+        || (acct.name_template || DEFAULT_NAME_TEMPLATE) !== normalizeClientTemplate(nameTemplate.value || DEFAULT_NAME_TEMPLATE)
+        || Number(acct.start_counter || 1) !== Math.max(1, Number(startCounter.value || 1))
+        || savedIgnores !== ignorePhonesText.value.trim()
+    );
+});
+
+function selectPresetTemplate(template: string) {
+    nameTemplate.value = template;
+}
+
+function appendToken(token: string) {
+    nameTemplate.value = `${nameTemplate.value}${token}`.slice(0, 80);
+}
+
+async function copyRedirectUri() {
+    try {
+        await navigator.clipboard.writeText(resolvedRedirectUri.value);
+        notifySuccess('Redirect URI berhasil disalin.', 'Tersalin');
+    } catch {
+        notifyInfo(resolvedRedirectUri.value, 'Redirect URI');
+    }
+}
 
 function formatIntervalLabel(minutes: number): string {
     if (minutes === 10080) return '1 Minggu';
@@ -207,6 +369,7 @@ function buildRequestPayload(): FormData | Record<string, any> {
         only_promo_leads: onlyPromoLeads.value ? 1 : 0,
         reset_per_day: resetPerDay.value ? 1 : 0,
         name_prefix: namePrefix.value.trim() || 'A',
+        name_template: normalizeClientTemplate(nameTemplate.value || DEFAULT_NAME_TEMPLATE),
         start_counter: Math.max(1, Number(startCounter.value || 1)),
         ignore_phones: ignorePhonesText.value,
     };
@@ -223,6 +386,10 @@ function buildRequestPayload(): FormData | Record<string, any> {
 
 async function saveSettings() {
     if (!activeAccount.value || savingSettings.value) return;
+    if (!templateHasCounter.value) {
+        notifyWarning('Format nama kontak wajib menyertakan {NO}, {NO2}, atau {NO3}.', 'Format Belum Lengkap');
+        return;
+    }
     savingSettings.value = true;
     try {
         const { data } = await axios.patch(route('cs-activity.wa.google-contacts.settings'), {
@@ -233,6 +400,7 @@ async function saveSettings() {
             only_promo_leads: onlyPromoLeads.value,
             reset_per_day: resetPerDay.value,
             name_prefix: namePrefix.value.trim() || 'A',
+            name_template: normalizeClientTemplate(nameTemplate.value || DEFAULT_NAME_TEMPLATE),
             start_counter: Math.max(1, Number(startCounter.value || 1)),
             ignore_phones: ignorePhonesText.value,
         });
@@ -415,6 +583,14 @@ function formatTriggerLabel(source: string): string {
             </h3>
 
             <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                    type="button"
+                    @click="showSettings = true"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-bold bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-600/20 hover:bg-indigo-100 transition cursor-pointer"
+                    title="Klik untuk mengubah format nama kontak"
+                >
+                    Format: {{ activeFormatBadge }}
+                </button>
                 <span
                     v-if="activeAccount && activeAccount.auto_sync_enabled"
                     class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-600/25 select-none"
@@ -503,9 +679,33 @@ function formatTriggerLabel(source: string): string {
                     <p class="text-xs text-slate-600">
                         Hubungkan Gmail HP CS agar nomor WA baru tersimpan langsung ke Google Contacts.
                     </p>
-                    <p v-if="!googleContactsConfig?.configured" class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                        Isi <code class="font-mono">GOOGLE_CLIENT_ID</code> &amp; <code class="font-mono">GOOGLE_CLIENT_SECRET</code> di <code class="font-mono">.env</code> dan aktifkan Google People API.
-                    </p>
+                    <div v-if="!googleContactsConfig?.configured" class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-bold">Google OAuth belum aktif di server ini.</span>
+                            <button
+                                type="button"
+                                @click="showSetupGuide = !showSetupGuide"
+                                class="text-[11px] font-bold text-amber-800 underline hover:text-amber-950 cursor-pointer"
+                            >
+                                {{ showSetupGuide ? 'Tutup Panduan' : 'Lihat Cara Setup (1x)' }}
+                            </button>
+                        </div>
+                        <div v-if="showSetupGuide" class="space-y-1.5 text-[11px] text-amber-900/90 pt-1 border-t border-amber-200/80">
+                            <p>1. Buka Google Cloud Console &rarr; aktifkan <strong>Google People API</strong>.</p>
+                            <p>2. Buat <strong>OAuth Client ID (Web Application)</strong> dengan Authorized Redirect URI:</p>
+                            <div class="flex items-center gap-1.5 bg-white border border-amber-200 rounded-lg px-2.5 py-1.5">
+                                <code class="font-mono text-[11px] text-slate-800 break-all flex-1">{{ resolvedRedirectUri }}</code>
+                                <button
+                                    type="button"
+                                    @click="copyRedirectUri"
+                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold shrink-0 cursor-pointer"
+                                >
+                                    <Copy class="w-3 h-3" /> Salin
+                                </button>
+                            </div>
+                            <p>3. Isi <code class="font-mono">GOOGLE_CLIENT_ID</code>, <code class="font-mono">GOOGLE_CLIENT_SECRET</code>, dan <code class="font-mono">GOOGLE_REDIRECT_URI</code> di <code class="font-mono">.env</code> lalu jalankan <code class="font-mono">php artisan config:cache</code>.</p>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -558,10 +758,11 @@ function formatTriggerLabel(source: string): string {
                     <button
                         type="button"
                         @click="showSettings = !showSettings"
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border hover:bg-slate-50 text-xs font-semibold transition cursor-pointer"
+                        :class="hasUnsavedSettings ? 'border-amber-400 text-amber-800 bg-amber-50/70' : 'border-slate-300 text-slate-700'"
                     >
-                        <SlidersHorizontal class="w-3.5 h-3.5 text-slate-500" />
-                        {{ showSettings ? 'Tutup Pengaturan' : 'Pengaturan' }}
+                        <SlidersHorizontal class="w-3.5 h-3.5" :class="hasUnsavedSettings ? 'text-amber-600' : 'text-slate-500'" />
+                        {{ showSettings ? 'Tutup Format & Pengaturan' : 'Atur Format & Auto-Save' }}
                     </button>
 
                     <button
@@ -625,8 +826,111 @@ function formatTriggerLabel(source: string): string {
                 />
             </div>
 
-            <!-- 3. Settings Drawer -->
+            <!-- 3. Settings & Flexible Name Format Drawer -->
             <div v-if="showSettings" class="rounded-xl border border-slate-200 bg-slate-50/90 p-4 space-y-4">
+                <!-- Flexible Contact Name Builder -->
+                <div class="rounded-xl border border-indigo-200/80 bg-white p-3.5 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                            <Sparkles class="w-3.5 h-3.5 text-indigo-600" />
+                            <span>Format Nama Kontak Fleksibel</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span class="text-[11px] font-semibold text-slate-500">Contoh hasil:</span>
+                            <span
+                                v-for="(sample, idx) in liveFormatSamples"
+                                :key="idx"
+                                class="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 font-mono text-[11px] font-bold text-indigo-700"
+                            >
+                                {{ sample }}
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- Quick Presets -->
+                    <div class="flex flex-wrap gap-1.5">
+                        <button
+                            v-for="preset in availablePresets"
+                            :key="preset.key"
+                            type="button"
+                            @click="selectPresetTemplate(preset.template)"
+                            class="px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer"
+                            :class="normalizeClientTemplate(nameTemplate) === preset.template
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50'"
+                            :title="preset.label"
+                        >
+                            {{ renderTemplateSample(preset.template, namePrefix || 'A', 1, sampleBaseDate) }}
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+                        <div class="md:col-span-3">
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Prefix Kode</label>
+                            <input
+                                type="text"
+                                v-model="namePrefix"
+                                maxlength="12"
+                                placeholder="A atau K"
+                                class="w-full text-xs font-mono rounded-xl border-slate-300 py-2 bg-white"
+                            />
+                        </div>
+
+                        <div class="md:col-span-6">
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Pola Nama Kontak (Bisa Edit Bebas)</label>
+                            <input
+                                type="text"
+                                v-model="nameTemplate"
+                                maxlength="80"
+                                placeholder="{PREFIX}{NO}-{DD}/{MM}/{YY}"
+                                class="w-full text-xs font-mono rounded-xl py-2 bg-white"
+                                :class="templateHasCounter ? 'border-slate-300' : 'border-rose-400 focus:border-rose-500 focus:ring-rose-500'"
+                            />
+                        </div>
+
+                        <div class="md:col-span-3">
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Nomor Awal</label>
+                            <input
+                                type="number"
+                                min="1"
+                                v-model.number="startCounter"
+                                :disabled="resetPerDay"
+                                class="w-full text-xs font-mono rounded-xl border-slate-300 py-2 bg-white disabled:bg-slate-100"
+                            />
+                        </div>
+                    </div>
+
+                    <!-- Clickable Token Chips -->
+                    <div class="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span class="text-[11px] font-semibold text-slate-500 mr-1">Sisipkan kode:</span>
+                        <button
+                            v-for="item in TEMPLATE_TOKENS"
+                            :key="item.token"
+                            type="button"
+                            @click="appendToken(item.token)"
+                            class="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-800 font-mono text-[11px] font-semibold border border-slate-200 transition cursor-pointer"
+                            :title="item.hint"
+                        >
+                            + {{ item.token }}
+                        </button>
+                    </div>
+
+                    <div
+                        v-if="!templateHasCounter"
+                        class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-center justify-between gap-2"
+                    >
+                        <span>Pola wajib mengandung <code class="font-mono font-bold">{NO}</code>, <code class="font-mono font-bold">{NO2}</code>, atau <code class="font-mono font-bold">{NO3}</code> agar nomor urut bertambah otomatis.</span>
+                        <button
+                            type="button"
+                            @click="appendToken('{NO}')"
+                            class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                        >
+                            Tambah {NO}
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Auto-Save & Filter Rules -->
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
                     <label class="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl p-3 cursor-pointer">
                         <input type="checkbox" v-model="autoSyncEnabled" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
@@ -646,6 +950,7 @@ function formatTriggerLabel(source: string): string {
                     <div>
                         <label class="block text-xs font-bold text-slate-700 mb-1">Interval Auto-Save</label>
                         <select v-model.number="autoSyncInterval" :disabled="!autoSyncEnabled" class="w-full text-xs rounded-xl border-slate-300 py-2 bg-white disabled:bg-slate-100">
+                            <option :value="5">Setiap 5 menit</option>
                             <option :value="15">Setiap 15 menit</option>
                             <option :value="30">Setiap 30 menit</option>
                             <option :value="60">Setiap 1 jam</option>
@@ -655,24 +960,7 @@ function formatTriggerLabel(source: string): string {
                         </select>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-2.5">
-                        <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Prefix Kode</label>
-                            <input type="text" v-model="namePrefix" maxlength="12" placeholder="A" class="w-full text-xs font-mono rounded-xl border-slate-300 py-2 bg-white" />
-                        </div>
-                        <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Start Counter</label>
-                            <input
-                                type="number"
-                                min="1"
-                                v-model.number="startCounter"
-                                :disabled="resetPerDay"
-                                class="w-full text-xs font-mono rounded-xl border-slate-300 py-2 bg-white disabled:bg-slate-100"
-                            />
-                        </div>
-                    </div>
-
-                    <div>
+                    <div class="md:col-span-2">
                         <label class="block text-xs font-bold text-slate-700 mb-1">Nomor Diabaikan (Opsional)</label>
                         <textarea
                             v-model="ignorePhonesText"
@@ -683,11 +971,17 @@ function formatTriggerLabel(source: string): string {
                     </div>
                 </div>
 
-                <div v-if="activeAccount" class="flex justify-end pt-2 border-t border-slate-200">
+                <div v-if="activeAccount" class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                    <span v-if="hasUnsavedSettings" class="text-xs font-semibold text-amber-700">
+                        Ada perubahan yang belum disimpan untuk Auto-Save otomatis.
+                    </span>
+                    <span v-else class="text-xs text-slate-500">
+                        Pengaturan tersimpan otomatis dipakai saat Auto-Save berjalan.
+                    </span>
                     <button
                         type="button"
                         @click="saveSettings"
-                        :disabled="savingSettings"
+                        :disabled="savingSettings || !templateHasCounter"
                         class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
                     >
                         <Loader2 v-if="savingSettings" class="w-3.5 h-3.5 animate-spin" />

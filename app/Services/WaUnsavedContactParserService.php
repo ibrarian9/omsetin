@@ -34,6 +34,58 @@ class WaUnsavedContactParserService
         12 => 'Des',
     ];
 
+    public const DEFAULT_NAME_TEMPLATE = '{PREFIX}{NO}-{D}{MMM}{YY}';
+
+    /**
+     * Curated flexible contact naming presets shown in UI and validated cleanly by the parser.
+     *
+     * @var array<int, array{key: string, label: string, template: string, example: string}>
+     */
+    public const NAME_TEMPLATE_PRESETS = [
+        [
+            'key' => 'indonesian_short',
+            'label' => 'A1-12Des26 (Tanggal + Bulan Indonesia)',
+            'template' => '{PREFIX}{NO}-{D}{MMM}{YY}',
+            'example' => 'A1-12Des26',
+        ],
+        [
+            'key' => 'slash_short',
+            'label' => 'K1-15/12/26 (Garis Miring)',
+            'template' => '{PREFIX}{NO}-{DD}/{MM}/{YY}',
+            'example' => 'K1-15/12/26',
+        ],
+        [
+            'key' => 'dash_short',
+            'label' => 'K1-15-12-26 (Strip)',
+            'template' => '{PREFIX}{NO}-{DD}-{MM}-{YY}',
+            'example' => 'K1-15-12-26',
+        ],
+        [
+            'key' => 'padded_slash',
+            'label' => 'K01-15/12/26 (Nomor 2 Digit)',
+            'template' => '{PREFIX}{NO2}-{DD}/{MM}/{YY}',
+            'example' => 'K01-15/12/26',
+        ],
+        [
+            'key' => 'slash_full_year',
+            'label' => 'K1-15/12/2026 (Tahun 4 Digit)',
+            'template' => '{PREFIX}{NO}-{DD}/{MM}/{YYYY}',
+            'example' => 'K1-15/12/2026',
+        ],
+        [
+            'key' => 'date_first_slash',
+            'label' => '15/12/26-K1 (Tanggal di Depan)',
+            'template' => '{DD}/{MM}/{YY}-{PREFIX}{NO}',
+            'example' => '15/12/26-K1',
+        ],
+        [
+            'key' => 'slash_with_id',
+            'label' => 'K1-15/12/26 [ID] (Sertakan ID Chat)',
+            'template' => '{PREFIX}{NO}-{DD}/{MM}/{YY} [{ID}]',
+            'example' => 'K1-15/12/26 [8900]',
+        ],
+    ];
+
     public const MIN_LEAD_ID_DIGITS = 4;
 
     public const MAX_LEAD_ID_DIGITS = 12;
@@ -138,6 +190,33 @@ class WaUnsavedContactParserService
         return $clean !== '' ? substr($clean, 0, 12) : 'A';
     }
 
+    public function sanitizeNameTemplate(?string $raw): string
+    {
+        $collapsed = preg_replace('/[\r\n\t]+/', ' ', trim((string) $raw)) ?? '';
+        $clean = preg_replace('/[^A-Za-z0-9\s\-_\/.()\[\]#:|{}]/u', '', $collapsed) ?? '';
+        $clean = trim(preg_replace('/\s{2,}/', ' ', $clean) ?? $clean);
+
+        if ($clean === '') {
+            return self::DEFAULT_NAME_TEMPLATE;
+        }
+
+        // Normalize recognized placeholder tokens to uppercase regardless of how user typed them
+        $clean = preg_replace_callback(
+            '/\{(prefix|no|no2|no3|dd|d|mmm|mm|m|yyyy|yy|id|wa)\}/i',
+            static fn (array $m): string => '{' . strtoupper($m[1]) . '}',
+            $clean
+        ) ?? $clean;
+
+        return substr($clean, 0, 80);
+    }
+
+    public function hasCounterToken(?string $template): bool
+    {
+        $sanitized = $this->sanitizeNameTemplate($template);
+
+        return preg_match('/\{NO(?:2|3)?\}/', $sanitized) === 1;
+    }
+
     public function formatDateId(string $ymdDate): string
     {
         $dt = Carbon::createFromFormat('Y-m-d', $ymdDate);
@@ -145,6 +224,184 @@ class WaUnsavedContactParserService
         $yy = substr($dt->format('Y'), -2);
 
         return $dt->day . $month . $yy;
+    }
+
+    /**
+     * Render a contact name from a flexible template (e.g. "K1-15/12/26" or "A1-12Des26").
+     */
+    public function formatContactName(
+        string $template,
+        string $prefix,
+        int $num,
+        string $ymdDate,
+        ?string $detectedLeadId = null,
+        ?string $waName = null
+    ): string {
+        $safeTemplate = $this->sanitizeNameTemplate($template);
+        if (! $this->hasCounterToken($safeTemplate)) {
+            $safeTemplate .= '-{NO}';
+        }
+
+        $safePrefix = $this->sanitizeNamePrefix($prefix);
+        $dt = Carbon::createFromFormat('Y-m-d', $ymdDate);
+        $monthId = self::BULAN_ID[(int) $dt->month] ?? $dt->format('M');
+
+        $cleanId = trim((string) ($detectedLeadId ?? ''));
+        $cleanWa = trim(preg_replace('/[\r\n\t]+/', ' ', (string) ($waName ?? '')) ?? '');
+        $cleanWa = mb_substr($cleanWa, 0, 30);
+
+        $rendered = strtr($safeTemplate, [
+            '{PREFIX}' => $safePrefix,
+            '{NO}' => (string) $num,
+            '{NO2}' => str_pad((string) $num, 2, '0', STR_PAD_LEFT),
+            '{NO3}' => str_pad((string) $num, 3, '0', STR_PAD_LEFT),
+            '{D}' => (string) $dt->day,
+            '{DD}' => $dt->format('d'),
+            '{M}' => (string) $dt->month,
+            '{MM}' => $dt->format('m'),
+            '{MMM}' => $monthId,
+            '{YY}' => $dt->format('y'),
+            '{YYYY}' => $dt->format('Y'),
+            '{ID}' => $cleanId,
+            '{WA}' => $cleanWa,
+        ]);
+
+        // Clean empty wrappers when optional {ID} or {WA} token had no value
+        if ($cleanId === '' || $cleanWa === '') {
+            $rendered = preg_replace('/\[\s*\]|\(\s*\)/', '', $rendered) ?? $rendered;
+            $rendered = trim(preg_replace('/\s{2,}/', ' ', $rendered) ?? $rendered);
+            if (
+                (str_contains($safeTemplate, '{ID}') && $cleanId === '')
+                || (str_contains($safeTemplate, '{WA}') && $cleanWa === '')
+            ) {
+                $rendered = trim($rendered, " \t\n\r\0\x0B");
+                $rendered = preg_replace('/\s*[\-_:|]\s*$/', '', $rendered) ?? $rendered;
+            }
+        } else {
+            $rendered = trim(preg_replace('/\s{2,}/', ' ', $rendered) ?? $rendered);
+        }
+
+        return mb_substr($rendered !== '' ? $rendered : "{$safePrefix}{$num}", 0, 110);
+    }
+
+    /**
+     * Build a regex that extracts the numeric counter for a specific YYYY-MM-DD date from existing contact names.
+     */
+    protected function buildTemplateCounterRegexForDate(string $template, string $prefix, string $ymdDate): ?string
+    {
+        $safeTemplate = $this->sanitizeNameTemplate($template);
+        if (! $this->hasCounterToken($safeTemplate)) {
+            return null;
+        }
+
+        $safePrefix = $this->sanitizeNamePrefix($prefix);
+        $dt = Carbon::createFromFormat('Y-m-d', $ymdDate);
+        $monthId = self::BULAN_ID[(int) $dt->month] ?? $dt->format('M');
+
+        return $this->compileTemplateRegex($safeTemplate, $safePrefix, [
+            '{D}' => preg_quote((string) $dt->day, '/'),
+            '{DD}' => preg_quote($dt->format('d'), '/'),
+            '{M}' => preg_quote((string) $dt->month, '/'),
+            '{MM}' => preg_quote($dt->format('m'), '/'),
+            '{MMM}' => preg_quote($monthId, '/'),
+            '{YY}' => preg_quote($dt->format('y'), '/'),
+            '{YYYY}' => preg_quote($dt->format('Y'), '/'),
+        ], true);
+    }
+
+    /**
+     * Build a generic regex matching any contact name following the chosen template across any date.
+     */
+    protected function buildGenericTemplateRegex(string $template, string $prefix): ?string
+    {
+        $safeTemplate = $this->sanitizeNameTemplate($template);
+        if (! $this->hasCounterToken($safeTemplate)) {
+            return null;
+        }
+
+        return $this->compileTemplateRegex($safeTemplate, $this->sanitizeNamePrefix($prefix), [
+            '{D}' => '\d{1,2}',
+            '{DD}' => '\d{2}',
+            '{M}' => '\d{1,2}',
+            '{MM}' => '\d{2}',
+            '{MMM}' => '[A-Za-z]{3}',
+            '{YY}' => '\d{2}',
+            '{YYYY}' => '\d{4}',
+        ], false);
+    }
+
+    /**
+     * @param array<string, string> $dateTokenPatterns
+     */
+    protected function compileTemplateRegex(
+        string $safeTemplate,
+        string $safePrefix,
+        array $dateTokenPatterns,
+        bool $captureCounter
+    ): string {
+        // Handle optional bracketed {ID} / {WA} segments gracefully so names with or without them both match
+        $normalized = preg_replace('/\s*\[\{(?:ID|WA)\}\]/', '{OPT_BRACKET}', $safeTemplate) ?? $safeTemplate;
+        $normalized = preg_replace('/\s*\(\{(?:ID|WA)\}\)/', '{OPT_PAREN}', $normalized) ?? $normalized;
+
+        $parts = preg_split('/(\{[A-Z0-9_]+\})/', $normalized, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) ?: [];
+        $regex = '';
+        $counterCaptured = false;
+
+        foreach ($parts as $part) {
+            if ($part === '{PREFIX}') {
+                $regex .= preg_quote($safePrefix, '/');
+            } elseif ($part === '{NO}' || $part === '{NO2}' || $part === '{NO3}') {
+                if ($captureCounter && ! $counterCaptured) {
+                    $regex .= '(\d+)';
+                    $counterCaptured = true;
+                } else {
+                    $regex .= '\d+';
+                }
+            } elseif (isset($dateTokenPatterns[$part])) {
+                $regex .= $dateTokenPatterns[$part];
+            } elseif ($part === '{OPT_BRACKET}') {
+                $regex .= '(?:\s*\[[^\]]*\])?';
+            } elseif ($part === '{OPT_PAREN}') {
+                $regex .= '(?:\s*\([^)]*\))?';
+            } elseif ($part === '{ID}') {
+                $regex .= '[A-Za-z0-9\-]*';
+            } elseif ($part === '{WA}') {
+                $regex .= '.*?';
+            } else {
+                $regex .= preg_quote($part, '/');
+            }
+        }
+
+        return '/^' . $regex . '$/iu';
+    }
+
+    /**
+     * Find the highest existing counter number already used on a specific date for the active template.
+     *
+     * @param array<int, string> $knownNames
+     */
+    protected function findMaxCounterForDate(array $knownNames, string $template, string $prefix, string $ymdDate): int
+    {
+        $regex = $this->buildTemplateCounterRegexForDate($template, $prefix, $ymdDate);
+        if ($regex === null) {
+            return 0;
+        }
+
+        $max = 0;
+        foreach ($knownNames as $name) {
+            $trimmed = trim($name);
+            if ($trimmed === '' || $trimmed === '-') {
+                continue;
+            }
+            if (preg_match($regex, $trimmed, $m) === 1 && isset($m[1])) {
+                $num = (int) $m[1];
+                if ($num > $max) {
+                    $max = $num;
+                }
+            }
+        }
+
+        return $max;
     }
 
     /**
@@ -179,6 +436,7 @@ class WaUnsavedContactParserService
      *   reset_per_day?: bool,
      *   start_counter?: int,
      *   name_prefix?: string,
+     *   name_template?: string,
      *   cs_phone?: string|null,
      *   ignore_phones?: array<int, string>,
      *   existing_phones?: array<int, string>,
@@ -194,11 +452,14 @@ class WaUnsavedContactParserService
      *   items: array<int, array{
      *     assigned_name: string,
      *     phone: string,
+     *     country_code: string,
+     *     country_name: string,
      *     chat_date: string,
      *     date_label: string,
      *     first_time: string,
      *     original_wa_name: string,
-     *     is_promo_lead: bool
+     *     is_promo_lead: bool,
+     *     detected_lead_id: string|null
      *   }>
      * }
      */
@@ -208,12 +469,18 @@ class WaUnsavedContactParserService
         $resetPerDay = (bool) ($options['reset_per_day'] ?? true);
         $startCounter = max(1, (int) ($options['start_counter'] ?? 1));
         $prefix = $this->sanitizeNamePrefix($options['name_prefix'] ?? 'A');
+        $template = $this->sanitizeNameTemplate($options['name_template'] ?? self::DEFAULT_NAME_TEMPLATE);
+        if (! $this->hasCounterToken($template)) {
+            $template = self::DEFAULT_NAME_TEMPLATE;
+        }
         $quotedPrefix = preg_quote($prefix, '/');
 
-        $codeRegex = "/^{$quotedPrefix}(\d+)-(\d{1,2}[A-Za-z]{3}\d{2})$/i";
-        $savedFormatRegex = $prefix === 'A'
-            ? '/^(?:A\d+-\d{1,2}[A-Za-z]{3}\d{2}|Buyer-.+)$/i'
-            : "/^(?:{$quotedPrefix}\\d+-\\d{1,2}[A-Za-z]{3}\\d{2}|A\\d+-\\d{1,2}[A-Za-z]{3}\\d{2}|Buyer-.+)$/i";
+        // Recognize previously saved CS contacts in the active template, classic A1-10Des26,
+        // slash/dash numeric dates (K1-15/12/26, A1-15-12-26), or Buyer-* format.
+        $activeTemplateSavedRegex = $this->buildGenericTemplateRegex($template, $prefix);
+        $classicSavedFormatRegex = $prefix === 'A'
+            ? '/^(?:A\d+-\d{1,2}(?:[A-Za-z]{3}\d{2}|[\/\-]\d{1,2}[\/\-]\d{2,4})|Buyer-.+)$/i'
+            : "/^(?:(?:{$quotedPrefix}|A)\\d+-\\d{1,2}(?:[A-Za-z]{3}\\d{2}|[\\/\\-]\\d{1,2}[\\/\\-]\\d{2,4})|Buyer-.+)$/i";
 
         // Strip UTF-8 BOM if present
         $cleanText = preg_replace('/^\xEF\xBB\xBF/', '', $rawText) ?? $rawText;
@@ -251,24 +518,14 @@ class WaUnsavedContactParserService
         }
         $useExistingPhones = ! empty($existingPhoneSet);
 
-        // Seed existing max counter per Indonesian date label from Google Contacts / local sync history
-        $existingMaxByDate = [];
-        $seedMaxCode = static function (string $name) use ($codeRegex, &$existingMaxByDate): void {
-            $trimmed = trim($name);
-            if ($trimmed === '' || $trimmed === '-') {
-                return;
-            }
-            if (preg_match($codeRegex, $trimmed, $m)) {
-                $num = (int) $m[1];
-                $tglKey = strtolower($m[2]);
-                if ($num > ($existingMaxByDate[$tglKey] ?? 0)) {
-                    $existingMaxByDate[$tglKey] = $num;
-                }
-            }
-        };
-
+        // Collect all known contact names (Google Contacts + local sync history + WA phonebook names)
+        // so sequence numbering continues seamlessly without collision under ANY date/name template.
+        $allKnownNames = [];
         foreach ((array) ($options['existing_contact_names'] ?? []) as $existingName) {
-            $seedMaxCode((string) $existingName);
+            $trimmed = trim((string) $existingName);
+            if ($trimmed !== '' && $trimmed !== '-') {
+                $allKnownNames[$trimmed] = true;
+            }
         }
 
         $contacts = [];
@@ -297,9 +554,14 @@ class WaUnsavedContactParserService
                 $firstTime = $timeM[1];
             }
 
-            $seedMaxCode($contactName);
+            if ($contactName !== '') {
+                $allKnownNames[$contactName] = true;
+            }
 
-            $hasCsCode = $contactName !== '' && (bool) preg_match($savedFormatRegex, $contactName);
+            $hasCsCode = $contactName !== '' && (
+                (bool) preg_match($classicSavedFormatRegex, $contactName)
+                || ($activeTemplateSavedRegex !== null && (bool) preg_match($activeTemplateSavedRegex, $contactName))
+            );
             $alreadySaved = $hasCsCode || ($useExistingPhones && isset($existingPhoneSet[$phone]));
             $leadDetection = $this->detectLeadFromBlock($block);
             $isPromoLead = $leadDetection['matched'];
@@ -356,32 +618,43 @@ class WaUnsavedContactParserService
                 <=> [$b['info']['chat_date'], $b['info']['first_time'], $b['info']['order']];
         });
 
-        $dailyCounters = $existingMaxByDate;
+        $knownNamesList = array_keys($allKnownNames);
+        $dailyCounters = [];
         $globalCounter = $startCounter;
         $items = [];
 
         foreach ($unsaved as $entry) {
             $phone = $entry['phone'];
             $info = $entry['info'];
-            $tglStr = $this->formatDateId($info['chat_date']);
-            $tglKey = strtolower($tglStr);
+            $chatDate = $info['chat_date'];
+            $tglStr = $this->formatDateId($chatDate);
 
             if ($resetPerDay) {
-                $num = ($dailyCounters[$tglKey] ?? 0) + 1;
-                $dailyCounters[$tglKey] = $num;
+                if (! array_key_exists($chatDate, $dailyCounters)) {
+                    $dailyCounters[$chatDate] = $this->findMaxCounterForDate($knownNamesList, $template, $prefix, $chatDate);
+                }
+                $num = $dailyCounters[$chatDate] + 1;
+                $dailyCounters[$chatDate] = $num;
             } else {
                 $num = $globalCounter;
                 $globalCounter++;
             }
 
-            $assignedName = "{$prefix}{$num}-{$tglStr}";
+            $assignedName = $this->formatContactName(
+                $template,
+                $prefix,
+                $num,
+                $chatDate,
+                $info['detected_lead_id'] ?? null,
+                $info['contact_name'] !== '' ? $info['contact_name'] : null
+            );
             $country = $this->detectCountry($phone);
             $items[] = [
                 'assigned_name' => $assignedName,
                 'phone' => $phone,
                 'country_code' => $country['code'],
                 'country_name' => $country['name'],
-                'chat_date' => $info['chat_date'],
+                'chat_date' => $chatDate,
                 'date_label' => $tglStr,
                 'first_time' => $info['first_time'] === '99:99' ? '-' : $info['first_time'],
                 'original_wa_name' => $info['contact_name'],

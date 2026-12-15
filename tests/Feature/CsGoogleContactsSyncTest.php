@@ -184,13 +184,14 @@ class CsGoogleContactsSyncTest extends TestCase
 
         $this->actingAs($owner)
             ->get('/auth/google/callback')
-            ->assertRedirect(route('cs-activity.wa.workspace'))
+            ->assertRedirect(route('cs-activity.wa.workspace', ['cs_id' => $cs->id]))
             ->assertSessionHas('success');
 
         $account = CsGoogleContactAccount::where('cs_user_id', $cs->id)->firstOrFail();
         $this->assertSame('cs.viona.hp@gmail.com', $account->google_email);
         $this->assertFalse($account->auto_sync_enabled);
         $this->assertSame(1440, $account->auto_sync_interval_minutes);
+        $this->assertSame(WaUnsavedContactParserService::DEFAULT_NAME_TEMPLATE, $account->name_template);
         $this->assertSame('ya29.secret-access-token-abc', $account->access_token);
         $this->assertSame('1//secret-refresh-token-xyz', $account->refresh_token);
 
@@ -696,6 +697,194 @@ class CsGoogleContactsSyncTest extends TestCase
 
         $this->assertSame('+628111100004', $result['items'][3]['phone']);
         $this->assertSame('4567', $result['items'][3]['detected_lead_id']);
+    }
+
+    public function test_flexible_contact_name_templates_like_k1_slash_date_and_counter_continuation(): void
+    {
+        $parser = app(WaUnsavedContactParserService::class);
+
+        $rawTxt = implode("\n", [
+            '# CS_PHONE: 628216701284',
+            '=== CHAT #1 ===',
+            'CHAT_DATE: 2026-12-15',
+            'CUSTOMER_PHONE: 628120000001',
+            'CONTACT_NAME: K2-15/12/26',
+            'MESSAGES (TEXT ONLY):',
+            '[08:00] Customer: ID [1111] sudah disave format slash',
+            '',
+            '=== CHAT #2 ===',
+            'CHAT_DATE: 2026-12-15',
+            'CUSTOMER_PHONE: 628120000002',
+            'CONTACT_NAME: A3-15Des26',
+            'MESSAGES (TEXT ONLY):',
+            '[08:10] Customer: ID [2222] sudah disave format lama',
+            '',
+            '=== CHAT #3 ===',
+            'CHAT_DATE: 2026-12-15',
+            'CUSTOMER_PHONE: 628120000003',
+            'CONTACT_NAME: Budi',
+            'MESSAGES (TEXT ONLY):',
+            '[08:20] Customer: [8900] halo kak mau tanya harga',
+            '',
+            '=== CHAT #4 ===',
+            'CHAT_DATE: 2026-12-15',
+            'CUSTOMER_PHONE: 628120000004',
+            'CONTACT_NAME: Rina',
+            'MESSAGES (TEXT ONLY):',
+            '[08:30] Customer: info harga dan promonya kak',
+            '',
+            '=== CHAT #5 ===',
+            'CHAT_DATE: 2026-12-16',
+            'CUSTOMER_PHONE: 628120000005',
+            'CONTACT_NAME: Dedi',
+            'MESSAGES (TEXT ONLY):',
+            '[09:00] Customer: ID [4567] mau order',
+        ]);
+
+        // 1. Format K1-15/12/26 with existing Google Contacts already up to K4-15/12/26
+        $slashResult = $parser->parseRawChatText($rawTxt, [
+            'only_promo_leads' => true,
+            'reset_per_day' => true,
+            'name_prefix' => 'K',
+            'name_template' => '{PREFIX}{NO}-{DD}/{MM}/{YY}',
+            'existing_contact_names' => ['K4-15/12/26', 'K9-14/12/26'],
+        ]);
+
+        $this->assertSame(2, $slashResult['skipped_saved']); // K2-15/12/26 + legacy A3-15Des26
+        $this->assertSame(3, $slashResult['unsaved_count']);
+        $this->assertSame('K5-15/12/26', $slashResult['items'][0]['assigned_name']);
+        $this->assertSame('K6-15/12/26', $slashResult['items'][1]['assigned_name']);
+        $this->assertSame('K1-16/12/26', $slashResult['items'][2]['assigned_name']);
+
+        // 2. Padded, date-first, and optional [ID] custom templates
+        $this->assertSame(
+            'K01-15/12/26',
+            $parser->formatContactName('{PREFIX}{NO2}-{DD}/{MM}/{YY}', 'K', 1, '2026-12-15')
+        );
+        $this->assertSame(
+            '15/12/26-K1',
+            $parser->formatContactName('{DD}/{MM}/{YY}-{PREFIX}{NO}', 'K', 1, '2026-12-15')
+        );
+        $this->assertSame(
+            'K1-15/12/26 [8900]',
+            $parser->formatContactName('{PREFIX}{NO}-{DD}/{MM}/{YY} [{ID}]', 'K', 1, '2026-12-15', '8900')
+        );
+        $this->assertSame(
+            'K2-15/12/26',
+            $parser->formatContactName('{PREFIX}{NO}-{DD}/{MM}/{YY} [{ID}]', 'K', 2, '2026-12-15', null)
+        );
+        $this->assertSame(
+            'A1-12Des26',
+            $parser->formatContactName('{PREFIX}{NO}-{D}{MMM}{YY}', 'A', 1, '2026-12-12')
+        );
+
+        // 3. End-to-end settings save, validation, and Google Contacts sync with custom template
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+        config()->set('services.google.client_id', 'test-client');
+        config()->set('services.google.client_secret', 'test-secret');
+        config()->set('services.whatsapp_bridge.enabled', true);
+        config()->set('services.whatsapp_bridge.url', 'http://127.0.0.1:3100');
+
+        $owner = User::where('global_role', 'owner')->firstOrFail();
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+
+        CsWhatsappSession::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $cs->id,
+            'session_key' => "cs-{$cs->id}",
+            'cs_phone' => '628216701284',
+            'status' => 'connected',
+        ]);
+
+        $account = CsGoogleContactAccount::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $cs->id,
+            'connected_by_user_id' => $owner->id,
+            'google_email' => 'cs.flex@gmail.com',
+            'access_token' => 'valid-access-token',
+            'refresh_token' => 'valid-refresh-token',
+            'token_expires_at' => now()->addHour(),
+        ]);
+
+        // Reject template missing counter token
+        $this->actingAs($owner)
+            ->patchJson(route('cs-activity.wa.google-contacts.settings'), [
+                'team_id' => $team->id,
+                'cs_user_id' => $cs->id,
+                'auto_sync_enabled' => true,
+                'auto_sync_interval_minutes' => 15,
+                'only_promo_leads' => true,
+                'reset_per_day' => true,
+                'name_prefix' => 'K',
+                'name_template' => 'K-{DD}/{MM}/{YY}',
+                'start_counter' => 1,
+            ])
+            ->assertStatus(422);
+
+        // Save valid custom slash template
+        $this->actingAs($owner)
+            ->patchJson(route('cs-activity.wa.google-contacts.settings'), [
+                'team_id' => $team->id,
+                'cs_user_id' => $cs->id,
+                'auto_sync_enabled' => true,
+                'auto_sync_interval_minutes' => 15,
+                'only_promo_leads' => true,
+                'reset_per_day' => true,
+                'name_prefix' => 'K',
+                'name_template' => '{prefix}{no}-{dd}/{mm}/{yy}',
+                'start_counter' => 1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('account.name_prefix', 'K')
+            ->assertJsonPath('account.name_template', '{PREFIX}{NO}-{DD}/{MM}/{YY}');
+
+        Http::fake([
+            '127.0.0.1:3100/sessions/*/export-txt*' => Http::response([
+                'ok' => true,
+                'chat_count' => 5,
+                'message_count' => 5,
+                'cs_phone' => '628216701284',
+                'txt_content' => $rawTxt,
+            ], 200),
+            'people.googleapis.com/v1/people/me/connections*' => Http::response([
+                'connections' => [
+                    [
+                        'resourceName' => 'people/c1',
+                        'names' => [['displayName' => 'K4-15/12/26']],
+                        'phoneNumbers' => [['value' => '+628199999999']],
+                    ],
+                ],
+            ], 200),
+            'people.googleapis.com/v1/people:batchCreateContacts' => Http::response([
+                'createdPeople' => [
+                    ['status' => [], 'person' => ['resourceName' => 'people/c10']],
+                    ['status' => [], 'person' => ['resourceName' => 'people/c11']],
+                    ['status' => [], 'person' => ['resourceName' => 'people/c12']],
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($owner)
+            ->postJson(route('cs-activity.wa.google-contacts.sync'), [
+                'team_id' => $team->id,
+                'cs_user_id' => $cs->id,
+                'start_date' => '2026-12-15',
+                'end_date' => '2026-12-16',
+            ])
+            ->assertOk()
+            ->assertJsonPath('saved_count', 3)
+            ->assertJsonPath('settings.name_template', '{PREFIX}{NO}-{DD}/{MM}/{YY}')
+            ->assertJsonPath('items.0.assigned_name', 'K5-15/12/26')
+            ->assertJsonPath('items.1.assigned_name', 'K6-15/12/26')
+            ->assertJsonPath('items.2.assigned_name', 'K1-16/12/26');
+
+        $this->assertDatabaseHas('cs_google_contact_sync_items', [
+            'cs_google_contact_account_id' => $account->id,
+            'customer_phone' => '+628120000003',
+            'assigned_name' => 'K5-15/12/26',
+            'status' => 'saved',
+        ]);
     }
 }
 

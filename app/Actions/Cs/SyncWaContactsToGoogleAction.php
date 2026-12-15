@@ -36,6 +36,7 @@ class SyncWaContactsToGoogleAction
      *   only_promo_leads?: bool|null,
      *   reset_per_day?: bool|null,
      *   name_prefix?: string|null,
+     *   name_template?: string|null,
      *   start_counter?: int|null,
      *   ignore_phones?: array<int, string>|null,
      *   check_google_contacts?: bool
@@ -81,6 +82,10 @@ class SyncWaContactsToGoogleAction
         $namePrefix = array_key_exists('name_prefix', $options) && filled($options['name_prefix'])
             ? (string) $options['name_prefix']
             : ($account ? (string) $account->name_prefix : 'A');
+
+        $nameTemplate = array_key_exists('name_template', $options) && filled($options['name_template'])
+            ? (string) $options['name_template']
+            : ($account ? (string) ($account->name_template ?: WaUnsavedContactParserService::DEFAULT_NAME_TEMPLATE) : WaUnsavedContactParserService::DEFAULT_NAME_TEMPLATE);
 
         $startCounter = array_key_exists('start_counter', $options) && $options['start_counter'] !== null
             ? max(1, (int) $options['start_counter'])
@@ -134,6 +139,7 @@ class SyncWaContactsToGoogleAction
             'reset_per_day' => $resetPerDay,
             'start_counter' => $startCounter,
             'name_prefix' => $namePrefix,
+            'name_template' => $nameTemplate,
             'cs_phone' => $bridgeCsPhone,
             'ignore_phones' => $ignorePhones,
             'existing_phones' => array_values(array_unique($existingPhones)),
@@ -153,6 +159,7 @@ class SyncWaContactsToGoogleAction
                 'only_promo_leads' => $onlyPromoLeads,
                 'reset_per_day' => $resetPerDay,
                 'name_prefix' => $this->parser->sanitizeNamePrefix($namePrefix),
+                'name_template' => $this->parser->sanitizeNameTemplate($nameTemplate),
                 'start_counter' => $startCounter,
             ],
             'cs_phone' => $parsed['cs_phone'],

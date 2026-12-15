@@ -39,6 +39,10 @@ class ResolveCsTargetAction
             return true;
         }
 
+        if ($actor->isOwner() && (int) $actor->id === $csUserId) {
+            return true;
+        }
+
         return TeamUser::where('team_id', $teamId)
             ->where('user_id', $csUserId)
             ->where('is_active', true)

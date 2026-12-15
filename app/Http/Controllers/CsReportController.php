@@ -14,6 +14,7 @@ use App\Services\CsWaWorkspaceQueryService;
 use App\Services\GoogleContactsService;
 use App\Services\MenuAccessService;
 use App\Services\NineRouterOrderParserService;
+use App\Services\WaUnsavedContactParserService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -191,14 +192,23 @@ class CsReportController extends Controller
                         ->values()
                         ->all();
 
+                    $redirectCfg = trim((string) config('services.google.redirect', '/auth/google/callback'));
+                    $redirectUri = str_starts_with($redirectCfg, 'http://') || str_starts_with($redirectCfg, 'https://')
+                        ? $redirectCfg
+                        : url($redirectCfg !== '' ? $redirectCfg : '/auth/google/callback');
+
                     return [
                         'configured' => app(GoogleContactsService::class)->isConfigured(),
+                        'redirect_uri' => $redirectUri,
+                        'name_presets' => WaUnsavedContactParserService::NAME_TEMPLATE_PRESETS,
                         'accounts' => $waQuery->getGoogleContactAccountsForCsIds($allScopedCsIds),
                         'recentItems' => $waQuery->getRecentGoogleContactSyncItems($allScopedCsIds, 60),
                     ];
                 })()
                 : [
                     'configured' => false,
+                    'redirect_uri' => url('/auth/google/callback'),
+                    'name_presets' => WaUnsavedContactParserService::NAME_TEMPLATE_PRESETS,
                     'accounts' => [],
                     'recentItems' => [],
                 ],
