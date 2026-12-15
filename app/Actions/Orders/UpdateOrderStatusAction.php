@@ -130,19 +130,32 @@ class UpdateOrderStatusAction
     {
         $beforeSnapshot = [
             'shipping_status' => $order->shipping_status,
+            'payment_fee_amount' => (float) $order->payment_fee_amount,
+            'promo_other_cost' => (float) $order->promo_other_cost,
             'gross_profit' => (float) $order->gross_profit,
             'jd_payout_status' => $order->jd_payout_status,
             'shipping_notes' => $order->shipping_notes,
         ];
+
+        $paymentFee = $this->calculator->calculatePaymentFee(
+            $order->paymentMethod,
+            (float) $order->gross_revenue,
+            $newStatus
+        );
+        $promoOtherCost = $this->calculator->normalizePromoOtherCost(
+            (float) $order->promo_other_cost,
+            $newStatus
+        );
 
         $grossProfit = $this->calculator->calculateGrossProfit(
             $newStatus,
             (float) $order->gross_revenue,
             (float) $order->cogs_total,
             (float) $order->shipping_cost,
-            (float) $order->payment_fee_amount,
-            (float) $order->promo_other_cost,
-            $order->courier
+            $paymentFee,
+            $promoOtherCost,
+            $order->courier,
+            $order->paymentMethod
         );
 
         $pendingPayout = $this->calculator->calculatePendingPayout(
@@ -150,13 +163,15 @@ class UpdateOrderStatusAction
             $newStatus,
             (float) $order->gross_revenue,
             (float) $order->shipping_cost,
-            (float) $order->payment_fee_amount,
+            $paymentFee,
             $order->reconciliation_status
         );
 
         $updatePayload = [
             'shipping_status' => $newStatus,
             'shipping_notes' => $shippingNotes ?? $order->shipping_notes,
+            'payment_fee_amount' => $paymentFee,
+            'promo_other_cost' => $promoOtherCost,
             'gross_profit' => $grossProfit,
             'pending_payout_amount' => $pendingPayout,
             'delivered_date' => $newStatus === ShippingStatus::Terkirim->value ? ($order->delivered_date ?? now()) : null,
@@ -183,6 +198,8 @@ class UpdateOrderStatusAction
             'before' => $beforeSnapshot,
             'after' => [
                 'shipping_status' => $newStatus,
+                'payment_fee_amount' => (float) $paymentFee,
+                'promo_other_cost' => (float) $promoOtherCost,
                 'gross_profit' => (float) $grossProfit,
                 'jd_payout_status' => $updatePayload['jd_payout_status'] ?? $order->jd_payout_status,
                 'shipping_notes' => $updatePayload['shipping_notes'],

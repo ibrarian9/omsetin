@@ -13,7 +13,8 @@ import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import InteractiveChart from '@/Components/InteractiveChart.vue';
 import TeamsComparisonAdvModal from '@/Components/Performance/TeamsComparisonAdvModal.vue';
 import TeamsComparisonTeamModal from '@/Components/Performance/TeamsComparisonTeamModal.vue';
-import { formatBox } from '@/utils/number';
+import BoxStatusPills from '@/Components/BoxStatusPills.vue';
+import { formatBox, formatPv } from '@/utils/number';
 import {
     formatHandlingMode,
     handlingModeBadgeClass,
@@ -43,6 +44,13 @@ const props = defineProps<{
         totalAdvertisers: number;
         totalOrders: number;
         totalBox: number;
+        deliveredBox?: number;
+        inProcessBox?: number;
+        returnBox?: number;
+        totalPv?: number;
+        deliveredPv?: number;
+        inProcessPv?: number;
+        returnPv?: number;
         totalRevenue: number;
         totalAdSpend: number;
         totalChats: number;
@@ -301,8 +309,16 @@ const volumeChartConfig = computed(() => {
                         <span class="text-2xl font-black text-slate-900">{{ summary.totalAdvertisers }}</span>
                         <span class="text-xs text-slate-500 font-semibold">Advertiser</span>
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100 font-medium">
-                        <strong class="text-indigo-600">{{ summary.totalOrders }} Order</strong> ({{ formatBox(summary.totalBox) }} Box)
+                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100 font-medium space-y-1.5">
+                        <div>
+                            <strong class="text-indigo-600">{{ summary.totalOrders }} Order</strong> ({{ formatBox(summary.totalBox) }} Box &bull; <strong class="text-violet-700 font-mono">{{ formatPv(summary.totalPv || 0) }} PV</strong>)
+                        </div>
+                        <BoxStatusPills
+                            :delivered="summary.deliveredBox"
+                            :in-process="summary.inProcessBox"
+                            :returned="summary.returnBox"
+                            compact
+                        />
                     </div>
                 </div>
 
@@ -448,10 +464,10 @@ const volumeChartConfig = computed(() => {
                         >
                             <!-- Colored Top Rank / Profit Accent Bar -->
                             <div
-                                class="h-1.5 w-full"
+                                class="h-1 w-full"
                                 :class="idx === 0 && advPage === 1
-                                    ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-orange-400'
-                                    : (adv.is_profitable ? 'bg-gradient-to-r from-emerald-500 to-teal-500' : 'bg-gradient-to-r from-rose-500 to-pink-500')"
+                                    ? 'bg-amber-400'
+                                    : (adv.is_profitable ? 'bg-emerald-500' : 'bg-rose-500')"
                             ></div>
 
                             <!-- Card Header -->
@@ -468,35 +484,21 @@ const volumeChartConfig = computed(() => {
                                             <span>{{ adv.name }}</span>
                                             <span
                                                 v-if="adv.is_leader || adv.team_role === 'leader'"
-                                                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold uppercase"
+                                                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-bold"
                                             >
-                                                <Crown class="w-2.5 h-2.5" />
+                                                <Crown class="w-3 h-3" />
                                                 <span>Dealer</span>
                                             </span>
+                                            <span
+                                                v-else
+                                                class="px-2 py-0.5 rounded-md text-[11px] font-bold"
+                                                :class="modalRoleBadgeClass(false, adv.is_junior_dealer)"
+                                            >
+                                                {{ modalRoleLabel(false, adv.is_junior_dealer) }}
+                                            </span>
                                         </div>
-                                        <div class="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
-                                            <span
-                                                v-if="!adv.is_leader && adv.team_role !== 'leader'"
-                                                class="px-1.5 py-0.5 rounded font-bold"
-                                                :class="modalRoleBadgeClass(adv.is_leader || adv.team_role === 'leader', adv.is_junior_dealer)"
-                                            >
-                                                {{ modalRoleLabel(adv.is_leader || adv.team_role === 'leader', adv.is_junior_dealer) }}
-                                            </span>
-                                            <span
-                                                class="inline-flex items-center px-2 py-0.5 rounded-full font-bold ring-1 ring-inset"
-                                                :class="handlingModeBadgeClass(adv.handling_mode)"
-                                            >
-                                                {{ formatHandlingLabel(adv.handling_mode) }}
-                                            </span>
-                                            <span
-                                                class="px-1.5 py-0.5 rounded font-bold"
-                                                :class="cogsTierBadgeClass(adv.cogs_tier)"
-                                            >
-                                                {{ cogsTierLabel(adv.cogs_tier) }}
-                                            </span>
-                                            <span class="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700 font-bold">
-                                                {{ adv.cs_details?.length || 0 }} CS
-                                            </span>
+                                        <div class="mt-1 text-xs text-slate-500">
+                                            {{ formatHandlingLabel(adv.handling_mode) }} &bull; {{ adv.cs_details?.length || 0 }} CS
                                         </div>
                                     </div>
                                 </div>
@@ -518,30 +520,38 @@ const volumeChartConfig = computed(() => {
                             <div class="om-card-body">
                                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                                     <div class="om-card-tile">
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Order &amp; Chat</div>
-                                        <div class="text-xs font-extrabold text-slate-900 mt-1">{{ adv.total_orders }} Order</div>
-                                        <div class="text-[11px] text-indigo-600 font-semibold mt-0.5">{{ formatBox(adv.total_box) }} Box &bull; {{ adv.total_chats }} Chat</div>
+                                        <div class="text-[11px] font-bold text-slate-600">Order &amp; Chat</div>
+                                        <div class="text-sm font-extrabold text-slate-900 mt-1">{{ adv.total_orders }} Order</div>
+                                        <div class="text-xs text-indigo-600 font-semibold mt-0.5">{{ formatBox(adv.total_box) }} Box &bull; <span class="text-violet-700 font-mono font-bold">{{ formatPv(adv.total_pv || 0) }} PV</span></div>
+                                        <div class="text-xs text-sky-700 mt-0.5">{{ adv.total_chats }} Chat</div>
+                                        <BoxStatusPills
+                                            :delivered="adv.delivered_box"
+                                            :in-process="adv.in_process_box"
+                                            :returned="adv.return_box"
+                                            compact
+                                            class="mt-1.5"
+                                        />
                                     </div>
                                     <div class="om-card-tile">
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Omset</div>
-                                        <div class="text-xs font-extrabold font-mono text-slate-900 mt-1">{{ formatCurrency(adv.gross_revenue) }}</div>
-                                        <div class="text-[11px] text-slate-500 font-mono mt-0.5">GP: {{ formatCurrency(adv.gross_profit) }}</div>
+                                        <div class="text-[11px] font-bold text-slate-600">Omset</div>
+                                        <div class="text-sm font-extrabold font-mono text-slate-900 mt-1">{{ formatCurrency(adv.gross_revenue) }}</div>
+                                        <div class="text-xs text-slate-500 font-mono mt-0.5">GP {{ formatCurrency(adv.gross_profit) }}</div>
                                     </div>
                                     <div class="om-card-tile">
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Spend + PPN</div>
-                                        <div class="text-xs font-extrabold font-mono text-amber-700 mt-1">{{ formatCurrency(adv.ad_spend) }}</div>
-                                        <div class="text-[11px] text-slate-500 font-mono mt-0.5">CPL: {{ formatCurrency(adv.cpl) }}</div>
+                                        <div class="text-[11px] font-bold text-slate-600">Spend + PPN</div>
+                                        <div class="text-sm font-extrabold font-mono text-amber-700 mt-1">{{ formatCurrency(adv.ad_spend) }}</div>
+                                        <div class="text-xs text-slate-500 font-mono mt-0.5">CPL {{ formatCurrency(adv.cpl) }}</div>
                                     </div>
                                     <div
                                         class="rounded-xl border p-3"
                                         :class="adv.is_profitable ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50/70 border-rose-200'"
                                     >
-                                        <div class="text-[10px] font-bold uppercase tracking-wider" :class="adv.is_profitable ? 'text-emerald-700' : 'text-rose-700'">Net Untung</div>
-                                        <div class="text-xs font-black font-mono mt-1" :class="adv.is_profitable ? 'text-emerald-700' : 'text-rose-700'">
+                                        <div class="text-[11px] font-bold" :class="adv.is_profitable ? 'text-emerald-700' : 'text-rose-700'">Net Profit</div>
+                                        <div class="text-sm font-black font-mono mt-1" :class="adv.is_profitable ? 'text-emerald-700' : 'text-rose-700'">
                                             {{ formatCurrency(adv.net_profit) }}
                                         </div>
-                                        <div class="text-[10px] font-semibold mt-0.5" :class="adv.is_profitable ? 'text-emerald-600' : 'text-rose-600'">
-                                            {{ adv.is_profitable ? 'Profit' : 'Defisit' }}
+                                        <div class="text-xs font-semibold mt-0.5" :class="adv.is_profitable ? 'text-emerald-600' : 'text-rose-600'">
+                                            {{ adv.is_profitable ? 'Untung' : 'Defisit' }}
                                         </div>
                                     </div>
                                 </div>
@@ -580,7 +590,7 @@ const volumeChartConfig = computed(() => {
                                 <th class="px-4 py-3.5 text-right">Omset &amp; Spend + PPN</th>
                                 <th class="px-4 py-3.5 text-center">ROAS &amp; Retur</th>
                                 <th class="px-4 py-3.5 text-right">Gross Profit</th>
-                                <th class="px-4 py-3.5 text-right">Net Untung/Buntung</th>
+                                <th class="px-4 py-3.5 text-right">Net Profit</th>
                                 <th class="px-4 py-3.5 text-center">Aksi</th>
                             </tr>
                         </thead>
@@ -634,7 +644,15 @@ const volumeChartConfig = computed(() => {
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ adv.total_orders }} Order <span class="text-indigo-600">({{ formatBox(adv.total_box) }} Box)</span></div>
-                                    <div class="text-xs text-sky-700 mt-0.5">
+                                    <div class="text-xs font-bold font-mono text-violet-700 mt-0.5">{{ formatPv(adv.total_pv || 0) }} PV</div>
+                                    <BoxStatusPills
+                                        :delivered="adv.delivered_box"
+                                        :in-process="adv.in_process_box"
+                                        :returned="adv.return_box"
+                                        compact
+                                        class="mt-1"
+                                    />
+                                    <div class="text-xs text-sky-700 mt-1">
                                         {{ adv.total_chats }} Chat &bull; <span class="font-mono text-slate-500">CPL {{ formatCurrency(adv.cpl) }}</span>
                                     </div>
                                 </td>
@@ -759,7 +777,14 @@ const volumeChartConfig = computed(() => {
                                     <div class="om-card-tile">
                                         <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Order &amp; Box</div>
                                         <div class="text-xs font-extrabold text-slate-900 mt-1">{{ team.total_orders }} Order</div>
-                                        <div class="text-[11px] font-bold text-indigo-600 mt-0.5">{{ formatBox(team.total_box) }} Box</div>
+                                        <div class="text-[11px] font-bold text-indigo-600 mt-0.5">{{ formatBox(team.total_box) }} Box &bull; <span class="text-violet-700 font-mono">{{ formatPv(team.total_pv || 0) }} PV</span></div>
+                                        <BoxStatusPills
+                                            :delivered="team.delivered_box"
+                                            :in-process="team.in_process_box"
+                                            :returned="team.return_box"
+                                            compact
+                                            class="mt-1.5"
+                                        />
                                     </div>
                                     <div class="om-card-tile">
                                         <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">ROAS &amp; Retur</div>
@@ -811,7 +836,7 @@ const volumeChartConfig = computed(() => {
                                 <th class="px-4 py-3.5 text-right">Spend Iklan</th>
                                 <th class="px-4 py-3.5 text-center">ROAS &amp; Retur</th>
                                 <th class="px-4 py-3.5 text-right">Gross Profit</th>
-                                <th class="px-4 py-3.5 text-right">Net Untung/Buntung</th>
+                                <th class="px-4 py-3.5 text-right">Net Profit</th>
                                 <th class="px-4 py-3.5 text-center">Aksi</th>
                             </tr>
                         </thead>
@@ -831,6 +856,14 @@ const volumeChartConfig = computed(() => {
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ team.total_orders }} Order</div>
                                     <div class="text-xs font-bold text-indigo-600">{{ formatBox(team.total_box) }} Box</div>
+                                    <BoxStatusPills
+                                        :delivered="team.delivered_box"
+                                        :in-process="team.in_process_box"
+                                        :returned="team.return_box"
+                                        compact
+                                        align="center"
+                                        class="mt-1"
+                                    />
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-semibold text-slate-900 font-mono whitespace-nowrap">{{ formatCurrency(team.gross_revenue) }}</td>
                                 <td class="px-4 py-3.5 text-right text-slate-700 font-mono whitespace-nowrap">{{ formatCurrency(team.ad_spend_total) }}</td>

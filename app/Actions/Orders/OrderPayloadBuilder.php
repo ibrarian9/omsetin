@@ -68,10 +68,14 @@ class OrderPayloadBuilder
         $grossRevenue = (float) $bundle->selling_price;
         $cogsTotal = (float) $cogsResolved['cogs'];
         $shippingCost = (float) $row['shipping_cost'];
-        $promoOtherCost = (float) ($row['promo_other_cost'] ?? $bundle->default_promo_cost);
+        $promoOtherCost = $this->calculator->normalizePromoOtherCost(
+            (float) ($row['promo_other_cost'] ?? $bundle->default_promo_cost),
+            $row['shipping_status']
+        );
         $totalBox = (float) $bundle->total_box;
+        $totalPv = $this->calculator->resolveBundlePv($bundle);
 
-        $paymentFee = $this->calculator->calculatePaymentFee($paymentMethod, $grossRevenue);
+        $paymentFee = $this->calculator->calculatePaymentFee($paymentMethod, $grossRevenue, $row['shipping_status']);
         $grossProfit = $this->calculator->calculateGrossProfit(
             $row['shipping_status'],
             $grossRevenue,
@@ -79,7 +83,8 @@ class OrderPayloadBuilder
             $shippingCost,
             $paymentFee,
             $promoOtherCost,
-            $courier
+            $courier,
+            $paymentMethod
         );
         $pendingPayout = $this->calculator->calculatePendingPayout(
             $paymentMethod,
@@ -100,6 +105,7 @@ class OrderPayloadBuilder
             'payment_fee_amount' => $paymentFee,
             'promo_other_cost' => $promoOtherCost,
             'total_box' => $totalBox,
+            'total_pv' => $totalPv,
             'gross_profit' => $grossProfit,
             'pending_payout_amount' => $pendingPayout,
             'is_jd_eligible' => $isJdEligible,

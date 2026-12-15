@@ -14,6 +14,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'item_label',
     'qty',
     'box_qty',
+    'unit_pv',
+    'subtotal_pv',
     'unit_selling_price',
     'unit_cogs_price',
     'subtotal_revenue',
@@ -28,6 +30,8 @@ class OrderItem extends Model
         return [
             'qty' => 'integer',
             'box_qty' => 'decimal:2',
+            'unit_pv' => 'integer',
+            'subtotal_pv' => 'integer',
             'unit_selling_price' => 'decimal:2',
             'unit_cogs_price' => 'decimal:2',
             'subtotal_revenue' => 'decimal:2',

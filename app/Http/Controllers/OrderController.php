@@ -148,7 +148,7 @@ class OrderController extends Controller
         $activeTeamId = $this->resolveScopedTeamId($request);
 
         return Inertia::render('Orders/BatchCreate', [
-            'bundles' => ProductBundle::where('is_active', true)->orderBy('id')->get(['id', 'code', 'name', 'selling_price', 'entry_dealer_cogs', 'junior_dealer_cogs', 'total_box', 'default_promo_cost']),
+            'bundles' => ProductBundle::where('is_active', true)->orderBy('id')->get(['id', 'code', 'name', 'selling_price', 'entry_dealer_cogs', 'junior_dealer_cogs', 'total_box', 'pv', 'default_promo_cost']),
             'couriers' => Courier::where('is_active', true)->get(['id', 'code', 'name']),
             'paymentMethods' => PaymentMethod::all(['id', 'code', 'name', 'fee_percent', 'tax_on_fee_percent']),
             'teams' => $this->teamOptions->accessibleTeams($user, withActiveMembers: true),

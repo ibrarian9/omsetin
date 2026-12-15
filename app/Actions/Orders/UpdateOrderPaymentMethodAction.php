@@ -38,15 +38,17 @@ class UpdateOrderPaymentMethodAction
             ];
 
             $grossRevenue = (float) $lockedOrder->gross_revenue;
-            $paymentFee = $this->calculator->calculatePaymentFee($paymentMethod, $grossRevenue);
+            $paymentFee = $this->calculator->calculatePaymentFee($paymentMethod, $grossRevenue, $lockedOrder->shipping_status);
+            $promoOtherCost = $this->calculator->normalizePromoOtherCost((float) $lockedOrder->promo_other_cost, $lockedOrder->shipping_status);
             $grossProfit = $this->calculator->calculateGrossProfit(
                 $lockedOrder->shipping_status,
                 $grossRevenue,
                 (float) $lockedOrder->cogs_total,
                 (float) $lockedOrder->shipping_cost,
                 $paymentFee,
-                (float) $lockedOrder->promo_other_cost,
-                $lockedOrder->courier
+                $promoOtherCost,
+                $lockedOrder->courier,
+                $paymentMethod
             );
             $pendingPayout = $this->calculator->calculatePendingPayout(
                 $paymentMethod,
@@ -60,6 +62,7 @@ class UpdateOrderPaymentMethodAction
             $lockedOrder->update([
                 'payment_method_id' => $paymentMethod->id,
                 'payment_fee_amount' => $paymentFee,
+                'promo_other_cost' => $promoOtherCost,
                 'gross_profit' => $grossProfit,
                 'pending_payout_amount' => $pendingPayout,
             ]);

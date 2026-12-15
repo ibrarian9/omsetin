@@ -36,7 +36,7 @@ return [
     ],
 
     'nine_router' => [
-        'base_url' => env('NINEROUTER_BASE_URL', 'https://herbalcarebytasya.my.id/v1'),
+        'base_url' => env('NINEROUTER_BASE_URL', ''),
         'api_key' => env('NINEROUTER_API_KEY', ''),
         'model' => env('NINEROUTER_MODEL', 'ag/gemini-2.5-flash'),
         'timeout' => (int) env('NINEROUTER_TIMEOUT', 45),
@@ -59,7 +59,7 @@ return [
     'whatsapp_bridge' => [
         'enabled' => filter_var(env('WA_BRIDGE_ENABLED', true), FILTER_VALIDATE_BOOL),
         'url' => env('WA_BRIDGE_URL', 'http://127.0.0.1:3100'),
-        'secret' => env('WA_BRIDGE_SECRET', 'omsetin-local-wa-bridge-secret'),
+        'secret' => env('WA_BRIDGE_SECRET', ''),
         'timeout' => (int) env('WA_BRIDGE_TIMEOUT', 25),
         'timezone' => env('WA_BRIDGE_TIMEZONE', 'Asia/Jakarta'),
     ],

@@ -113,7 +113,7 @@ const rawText = ref('');
 
 // 9Router & Antigravity IDE Config state
 const showSettings = ref(false);
-const configBaseUrl = ref(props.aiConfig.base_url || 'https://herbalcarebytasya.my.id/v1');
+const configBaseUrl = ref(props.aiConfig.base_url || '');
 const configModel = ref(props.aiConfig.default_model || 'ag/gemini-2.5-flash');
 const configApiKeyInput = ref('');
 const hasApiKey = ref(props.aiConfig.has_api_key);
@@ -215,6 +215,7 @@ function getRowCogsInfo(row: DraftOrder) {
 }
 
 function calculateRowCodFee(row: DraftOrder): number {
+    if (row.shipping_status === 'return') return 0;
     const bundle = getBundle(row.product_bundle_id);
     if (!bundle) return 0;
     const rev = Number(bundle.selling_price || 0);
@@ -384,9 +385,11 @@ const summary = computed(() => {
     for (const r of drafts.value) {
         const b = getBundle(r.product_bundle_id);
         if (b) {
-            totalRevenue += Number(b.selling_price || 0);
-            totalCogs += getRowCogsInfo(r).cogs;
-            totalShipping += Number(r.shipping_cost || 0);
+            if (r.shipping_status !== 'return') {
+                totalRevenue += Number(b.selling_price || 0);
+                totalCogs += getRowCogsInfo(r).cogs;
+                totalShipping += Number(r.shipping_cost || 0);
+            }
             totalCodFee += calculateRowCodFee(r);
             totalProfit += calculateRowProfit(r);
         }
@@ -474,8 +477,8 @@ function saveDraftOrders() {
         </template>
 
         <div class="space-y-4 max-w-6xl mx-auto">
-            <!-- 1. Compact Engine Bar (Settings hidden by default to keep page clean) -->
-            <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <!-- 1. Compact Engine Bar (hanya tampil untuk Owner/Pengelola AI agar ruang kerja CS bersih) -->
+            <div v-if="canManageAiSettings" class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
                 <div class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
                     <div class="flex flex-wrap items-center gap-2.5 text-xs">
                         <span class="inline-flex items-center gap-1.5 font-semibold text-slate-700">
@@ -491,7 +494,7 @@ function saveDraftOrders() {
                             </option>
                         </select>
                         <span
-                            class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                            class="px-2 py-0.5 rounded-full text-[11px] font-bold"
                             :class="hasApiKey ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'"
                         >
                             {{ hasApiKey ? 'API Siap' : 'API Key Belum Diset' }}
@@ -503,20 +506,19 @@ function saveDraftOrders() {
                             type="button"
                             @click="fetchModels"
                             :disabled="fetchingModels"
-                            class="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            class="px-2.5 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
                         >
-                            <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': fetchingModels }" />
+                            <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': fetchingModels }" />
                             <span>{{ fetchingModels ? 'Memuat...' : 'Muat Model' }}</span>
                         </button>
                         <button
-                            v-if="canManageAiSettings"
                             type="button"
                             @click="showSettings = !showSettings"
-                            class="px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition flex items-center gap-1 cursor-pointer"
+                            class="px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition flex items-center gap-1 cursor-pointer"
                             :class="showSettings ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
                         >
-                            <Settings2 class="w-3 h-3" />
-                            <span>{{ showSettings ? 'Tutup Pengaturan' : 'Atur AI / API' }}</span>
+                            <Settings2 class="w-3.5 h-3.5" />
+                            <span>{{ showSettings ? 'Tutup Pengaturan' : 'Pengaturan AI' }}</span>
                         </button>
                     </div>
                 </div>
@@ -532,7 +534,7 @@ function saveDraftOrders() {
                             <input
                                 type="text"
                                 v-model="configBaseUrl"
-                                placeholder="https://herbalcarebytasya.my.id/v1"
+                                placeholder="https://ai-router.domainanda.com/v1"
                                 class="w-full text-xs rounded-xl border-slate-300 py-2 px-3 font-mono"
                             />
                             <p class="text-[10px] text-slate-400 mt-1">
@@ -543,17 +545,14 @@ function saveDraftOrders() {
                         <div>
                             <label class="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-1">
                                 <Cpu class="w-3.5 h-3.5 text-indigo-500" />
-                                <span>ID Model / Combo Antigravity IDE *</span>
+                                <span>ID Model AI *</span>
                             </label>
                             <input
                                 type="text"
                                 v-model="configModel"
-                                placeholder="cth: ag/gemini-2.5-flash atau ag/claude-sonnet-4-5"
+                                placeholder="cth: ag/gemini-2.5-flash"
                                 class="w-full text-xs rounded-xl border-slate-300 py-2 px-3 font-mono"
                             />
-                            <p class="text-[10px] text-slate-400 mt-1">
-                                Klik "Muat Model dari 9Router" atau ketik ID model / nama combo Anda
-                            </p>
                         </div>
 
                         <div>
@@ -667,8 +666,8 @@ function saveDraftOrders() {
                 ></textarea>
 
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="text-[11px] text-slate-500">
-                        <strong>Tips:</strong> Format WA rapi pakai <strong>Ekstrak Otomatis</strong> agar instan &amp; gratis. Chat bebas/acak pakai <strong>Analisa AI</strong>.
+                    <div class="text-xs text-slate-500">
+                        Format rapi pakai <strong>Ekstrak Otomatis</strong>; format bebas pakai <strong>Analisa dengan AI</strong>.
                     </div>
 
                     <div class="flex items-center gap-2">
@@ -686,7 +685,7 @@ function saveDraftOrders() {
                             type="button"
                             @click="runParse('ai')"
                             :disabled="parsing || !rawText.trim()"
-                            class="px-5 py-2 text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            class="px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
                             <Loader2 v-if="parsing" class="w-4 h-4 animate-spin" />
                             <Sparkles v-else class="w-4 h-4" />
@@ -803,7 +802,7 @@ function saveDraftOrders() {
                                     :disabled="lockAdvToSelf"
                                     class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2 disabled:bg-slate-100 disabled:text-slate-700"
                                 >
-                                    <option v-if="!lockAdvToSelf" value="">Umum / Default Tim</option>
+                                    <option v-if="!lockAdvToSelf" value="">Tanpa Advertiser</option>
                                     <option v-for="adv in getAdvertisersForRow(row.team_id)" :key="adv.id" :value="adv.id">
                                         {{ adv.name }} • {{ adv.pivot?.team_role === 'leader' ? 'Dealer' : (adv.pivot?.is_junior_dealer ? 'JD' : 'Modal Tim') }}
                                     </option>
@@ -831,7 +830,7 @@ function saveDraftOrders() {
                                 <input type="text" v-model="row.customer_name" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2 font-semibold" />
                             </div>
                             <div>
-                                <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">No HP / WA *</label>
+                                <label class="block text-[11px] font-bold text-slate-600 mb-1">No WhatsApp *</label>
                                 <input type="text" v-model="row.customer_phone" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2 font-mono" />
                             </div>
                         </div>
@@ -943,7 +942,7 @@ function saveDraftOrders() {
                                 <input type="text" v-model="row.customer_subdistrict" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2" />
                             </div>
                             <div>
-                                <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Kabupaten / Kota</label>
+                                <label class="block text-[11px] font-bold text-slate-600 mb-1">Kabupaten atau Kota</label>
                                 <input type="text" v-model="row.customer_city" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2" />
                             </div>
                             <div>

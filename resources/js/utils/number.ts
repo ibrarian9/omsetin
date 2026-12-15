@@ -10,6 +10,14 @@ export function formatBox(val: number | string | null | undefined): string {
     });
 }
 
+export function formatPv(val: number | string | null | undefined): string {
+    const num = Math.round(Number(val ?? 0));
+    if (!Number.isFinite(num)) {
+        return '0';
+    }
+    return num.toLocaleString('id-ID');
+}
+
 export function roundAmount(val: number): number {
     return Math.round(val * 100) / 100;
 }

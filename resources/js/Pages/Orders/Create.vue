@@ -132,13 +132,14 @@ function getBundleCogsForForm(b: any): number {
 }
 
 // Real-time computations
+const isReturnStatus = computed(() => form.shipping_status === 'return');
 const grossRevenue = computed(() => selectedBundle.value ? Number(selectedBundle.value.selling_price) : 0);
 const cogsTotal = computed(() => getBundleCogsForForm(selectedBundle.value));
 const selectedPaymentCode = computed(() => String(selectedPayment.value?.code || '').toUpperCase());
 const isTransferPayment = computed(() => selectedPaymentCode.value === 'TRANSFER');
 const isCodPayment = computed(() => selectedPaymentCode.value === 'COD');
 const codFee = computed(() => {
-    if (!selectedPayment.value || isTransferPayment.value) {
+    if (isReturnStatus.value || !selectedPayment.value || isTransferPayment.value) {
         return 0;
     }
     if (isCodPayment.value) {
@@ -156,6 +157,9 @@ const codFee = computed(() => {
     return Math.round((base + base * taxPct) * 100) / 100;
 });
 const estimatedProfit = computed(() => {
+    if (isReturnStatus.value) {
+        return -2 * Number(form.shipping_cost || 0);
+    }
     return grossRevenue.value - cogsTotal.value - Number(form.shipping_cost) - codFee.value - Number(form.promo_other_cost);
 });
 
@@ -226,7 +230,7 @@ function submit() {
                                 <input type="text" v-model="form.customer_name" placeholder="cth: Ibu Siti Rahma" class="w-full text-xs rounded-lg border-slate-300 py-2" required />
                             </div>
                             <div>
-                                <label class="block text-xs font-semibold text-slate-700 mb-1">Nomor WhatsApp / HP *</label>
+                                <label class="block text-xs font-semibold text-slate-700 mb-1">Nomor WhatsApp *</label>
                                 <input type="text" v-model="form.customer_phone" placeholder="cth: 08123456789" class="w-full text-xs rounded-lg border-slate-300 py-2" required />
                             </div>
                             <div>
@@ -241,7 +245,7 @@ function submit() {
                                     :disabled="lockAdvToSelf"
                                     class="w-full text-xs rounded-lg border-slate-300 py-2 disabled:bg-slate-100 disabled:text-slate-700"
                                 >
-                                    <option v-if="!lockAdvToSelf" value="">Umum / Tanpa Advertiser</option>
+                                    <option v-if="!lockAdvToSelf" value="">Tanpa Advertiser</option>
                                     <option v-for="adv in availableAdvertisers" :key="adv.id" :value="adv.id">
                                         {{ adv.name }} — {{ modalRoleLabel(adv.pivot?.team_role === 'leader', adv.pivot?.is_junior_dealer) }}
                                     </option>
@@ -378,15 +382,15 @@ function submit() {
                                     </select>
                                 </div>
                                 <div>
-                                    <label class="block text-xs font-semibold text-slate-700 mb-1">ID / Sumber Lead</label>
-                                    <input type="text" v-model="form.lead_source_code" placeholder="IKLAN / DM IG" class="w-full text-xs rounded-lg border-slate-300 py-2" />
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Sumber Lead</label>
+                                    <input type="text" v-model="form.lead_source_code" placeholder="IKLAN META" class="w-full text-xs rounded-lg border-slate-300 py-2" />
                                 </div>
                                 <div>
-                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Nomor Resi • AWB</label>
-                                    <input type="text" v-model="form.tracking_number" placeholder="Opsional..." class="w-full text-xs rounded-lg border-slate-300 py-2" />
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Nomor Resi</label>
+                                    <input type="text" v-model="form.tracking_number" placeholder="Opsional" class="w-full text-xs rounded-lg border-slate-300 py-2" />
                                 </div>
                                 <div>
-                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Biaya Promo / Lain</label>
+                                    <label class="block text-xs font-semibold text-slate-700 mb-1">Biaya Promo &amp; Lainnya</label>
                                     <input type="number" v-model="form.promo_other_cost" min="0" class="w-full text-xs rounded-lg border-slate-300 py-2" />
                                 </div>
                             </div>
@@ -394,9 +398,9 @@ function submit() {
                     </div>
                 </div>
 
-                <!-- Right Col: Financial Real-Time Summary -->
-                <div class="space-y-4">
-                    <div class="bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-6 rounded-2xl shadow-lg space-y-4">
+                <!-- Right Col: Sticky Financial Real-Time Summary -->
+                <div class="space-y-4 md:sticky md:top-6">
+                    <div class="bg-slate-900 text-white p-6 rounded-2xl shadow-lg border border-slate-800 space-y-4">
                         <div class="text-xs uppercase font-extrabold tracking-wider text-indigo-400">
                             Preview Kalkulasi Keuangan
                         </div>
@@ -406,30 +410,52 @@ function submit() {
                                 <span class="text-slate-400">Paket:</span>
                                 <span class="font-semibold">{{ selectedBundle?.name || '-' }}</span>
                             </div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-400">Omset • Harga Jual:</span>
-                                <span class="font-bold text-white">{{ formatCurrency(grossRevenue) }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-400">Tagihan • {{ activeTierShort }}:</span>
-                                <span class="text-slate-300">- {{ formatCurrency(cogsTotal) }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-400">Ongkir:</span>
-                                <span class="text-slate-300">- {{ formatCurrency(Number(form.shipping_cost)) }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-400">
-                                    {{ isCodPayment ? 'Tagihan COD 3,33% Produk:' : isTransferPayment ? 'Tagihan COD Transfer 0%:' : 'Biaya Pembayaran:' }}
-                                </span>
-                                <span :class="isTransferPayment ? 'text-emerald-300 font-semibold' : 'text-slate-300'">
-                                    {{ isTransferPayment ? 'Rp 0 • Gratis' : `- ${formatCurrency(codFee)}` }}
+                            <div v-if="selectedBundle" class="flex justify-between">
+                                <span class="text-slate-400">Point Value (PV):</span>
+                                <span class="font-bold font-mono" :class="isReturnStatus ? 'text-slate-400 line-through' : 'text-violet-300'">
+                                    {{ Number(selectedBundle.pv || 0).toLocaleString('id-ID') }} PV
                                 </span>
                             </div>
-                            <div class="flex justify-between">
-                                <span class="text-slate-400">Promo / Packing:</span>
-                                <span class="text-slate-300">- {{ formatCurrency(Number(form.promo_other_cost)) }}</span>
-                            </div>
+                            <template v-if="isReturnStatus">
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">Omset Diakui:</span>
+                                    <span class="font-semibold text-slate-300">Rp 0 (Paket Return)</span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">Tagihan HPP, COD, &amp; Lainnya:</span>
+                                    <span class="font-semibold text-emerald-300">Rp 0 • Bebas Biaya</span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-rose-300 font-semibold">Biaya Return (2× Ongkir):</span>
+                                    <span class="text-rose-300 font-bold">- {{ formatCurrency(Number(form.shipping_cost || 0) * 2) }}</span>
+                                </div>
+                            </template>
+                            <template v-else>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">Omset • Harga Jual:</span>
+                                    <span class="font-bold text-white">{{ formatCurrency(grossRevenue) }}</span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">Tagihan • {{ activeTierShort }}:</span>
+                                    <span class="text-slate-300">- {{ formatCurrency(cogsTotal) }}</span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">Ongkir:</span>
+                                    <span class="text-slate-300">- {{ formatCurrency(Number(form.shipping_cost)) }}</span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">
+                                        {{ isCodPayment ? 'Tagihan COD 3,33% Produk:' : isTransferPayment ? 'Tagihan COD Transfer 0%:' : 'Biaya Pembayaran:' }}
+                                    </span>
+                                    <span :class="isTransferPayment ? 'text-emerald-300 font-semibold' : 'text-slate-300'">
+                                        {{ isTransferPayment ? 'Rp 0 • Gratis' : `- ${formatCurrency(codFee)}` }}
+                                    </span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">Biaya Promo &amp; Lainnya:</span>
+                                    <span class="text-slate-300">- {{ formatCurrency(Number(form.promo_other_cost)) }}</span>
+                                </div>
+                            </template>
                         </div>
 
                         <div>

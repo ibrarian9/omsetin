@@ -39,6 +39,13 @@ class TeamPerformanceController extends Controller
         $advCollection = collect($advertisers);
         $totalOrders = (int) $advCollection->sum('total_orders');
         $totalBox = round((float) $advCollection->sum('total_box'), 2);
+        $deliveredBox = round((float) $advCollection->sum('delivered_box'), 2);
+        $inProcessBox = round((float) $advCollection->sum('in_process_box'), 2);
+        $returnBox = round((float) $advCollection->sum('return_box'), 2);
+        $totalPv = (int) $advCollection->sum('total_pv');
+        $deliveredPv = (int) $advCollection->sum('delivered_pv');
+        $inProcessPv = (int) $advCollection->sum('in_process_pv');
+        $returnPv = (int) $advCollection->sum('return_pv');
         $totalRevenue = round((float) $advCollection->sum('gross_revenue'), 2);
         $totalAdSpend = (float) $advCollection->sum('ad_spend');
         $totalChats = (int) $advCollection->sum('total_chats');
@@ -68,6 +75,13 @@ class TeamPerformanceController extends Controller
                 'totalAdvertisers' => $advCollection->count(),
                 'totalOrders' => $totalOrders,
                 'totalBox' => $totalBox,
+                'deliveredBox' => $deliveredBox,
+                'inProcessBox' => $inProcessBox,
+                'returnBox' => $returnBox,
+                'totalPv' => $totalPv,
+                'deliveredPv' => $deliveredPv,
+                'inProcessPv' => $inProcessPv,
+                'returnPv' => $returnPv,
                 'totalRevenue' => $totalRevenue,
                 'totalAdSpend' => $totalAdSpend,
                 'totalChats' => $totalChats,
@@ -108,6 +122,13 @@ class TeamPerformanceController extends Controller
 
         $totalOrders = (int) $scorecardCollection->sum('total_orders');
         $totalBox = round((float) $scorecardCollection->sum('total_box'), 2);
+        $deliveredBox = round((float) $scorecardCollection->sum('delivered_box'), 2);
+        $inProcessBox = round((float) $scorecardCollection->sum('in_process_box'), 2);
+        $returnBox = round((float) $scorecardCollection->sum('return_box'), 2);
+        $totalPv = (int) $scorecardCollection->sum('total_pv');
+        $deliveredPv = (int) $scorecardCollection->sum('delivered_pv');
+        $inProcessPv = (int) $scorecardCollection->sum('in_process_pv');
+        $returnPv = (int) $scorecardCollection->sum('return_pv');
         $totalRevenue = round((float) $scorecardCollection->sum('gross_revenue'), 2);
         $totalProfit = (float) $scorecardCollection->sum('gross_profit');
         $totalReturn = (int) $scorecardCollection->sum('return_orders');
@@ -158,6 +179,13 @@ class TeamPerformanceController extends Controller
             'summary' => [
                 'totalOrders' => $totalOrders,
                 'totalBox' => $totalBox,
+                'deliveredBox' => $deliveredBox,
+                'inProcessBox' => $inProcessBox,
+                'returnBox' => $returnBox,
+                'totalPv' => $totalPv,
+                'deliveredPv' => $deliveredPv,
+                'inProcessPv' => $inProcessPv,
+                'returnPv' => $returnPv,
                 'totalRevenue' => $totalRevenue,
                 'totalProfit' => $totalProfit,
                 'totalAdSpend' => $totalAdSpend,

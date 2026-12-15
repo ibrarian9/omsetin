@@ -3,7 +3,7 @@ import { router, usePage } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
 import { ExternalLink, CheckCircle2, Pencil, Trash2, Eye, Banknote } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
-import { formatBox } from '@/utils/number';
+import { formatBox, formatPv } from '@/utils/number';
 import { paymentMethodMeta, shippingStatusMeta } from '@/utils/badges';
 import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
@@ -328,21 +328,39 @@ function disbursementBadge(order: any) {
                         </div>
                         <div class="text-xs text-slate-500 font-medium mt-1">
                             Qty: <strong class="text-slate-800">{{ formatBox(order.total_box) }} Box</strong>
+                            <span
+                                v-if="Number(order.total_pv || 0) > 0"
+                                class="ml-1.5 font-mono text-[11px] font-bold"
+                                :class="order.shipping_status === 'return' ? 'text-slate-400 line-through' : 'text-violet-700'"
+                            >
+                                {{ formatPv(order.total_pv) }} PV
+                            </span>
                         </div>
                     </td>
 
                     <!-- 4. Omset, Tagihan Dealer, Ongkir, Biaya COD 3.33% -->
                     <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap align-top">
-                        <div class="font-bold text-slate-900">{{ formatCurrency(order.gross_revenue) }}</div>
-                        <div class="text-[11px] text-slate-500 font-sans mt-0.5">
-                            Tagihan: <span class="font-mono text-slate-700">{{ formatCurrency(order.cogs_total) }}</span>
-                        </div>
-                        <div class="text-[11px] text-slate-500 font-sans mt-0.5">
-                            Ongkir {{ formatCurrency(order.shipping_cost) }}
-                            <template v-if="Number(order.payment_fee_amount || 0) > 0">
-                                &bull; <span class="text-amber-800 font-semibold">Fee COD: {{ formatCurrency(order.payment_fee_amount) }}</span>
-                            </template>
-                        </div>
+                        <template v-if="order.shipping_status === 'return'">
+                            <div class="font-bold text-slate-400 line-through">{{ formatCurrency(order.gross_revenue) }}</div>
+                            <div class="text-[11px] text-rose-700 font-sans font-bold mt-0.5">
+                                Biaya Return (2&times; Ongkir): <span class="font-mono">{{ formatCurrency(Math.abs(Number(order.gross_profit || 0))) }}</span>
+                            </div>
+                            <div class="text-[10px] text-slate-500 font-sans mt-0.5">
+                                Ongkir {{ formatCurrency(order.shipping_cost) }} &bull; Bebas biaya COD &amp; lainnya
+                            </div>
+                        </template>
+                        <template v-else>
+                            <div class="font-bold text-slate-900">{{ formatCurrency(order.gross_revenue) }}</div>
+                            <div class="text-[11px] text-slate-500 font-sans mt-0.5">
+                                Tagihan: <span class="font-mono text-slate-700">{{ formatCurrency(order.cogs_total) }}</span>
+                            </div>
+                            <div class="text-[11px] text-slate-500 font-sans mt-0.5">
+                                Ongkir {{ formatCurrency(order.shipping_cost) }}
+                                <template v-if="Number(order.payment_fee_amount || 0) > 0">
+                                    &bull; <span class="text-amber-800 font-semibold">Fee COD: {{ formatCurrency(order.payment_fee_amount) }}</span>
+                                </template>
+                            </div>
+                        </template>
                     </td>
 
                     <!-- 5. Gross Profit -->

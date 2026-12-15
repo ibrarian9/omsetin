@@ -7,6 +7,7 @@ import { shippingStatusMeta } from '@/utils/badges';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import PaymentMethodBadge from '@/Components/PaymentMethodBadge.vue';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
+import BoxStatusPills from '@/Components/BoxStatusPills.vue';
 import { useEscapeKey } from '@/composables/useEscapeKey';
 import { useClientPagination } from '@/composables/useClientPagination';
 
@@ -79,6 +80,13 @@ useEscapeKey(() => {
                         <div class="text-[10px] text-slate-500 mt-0.5">
                             {{ detailPayload.sales_detail?.summary?.total_orders || 0 }} Order ({{ formatBox(detailPayload.sales_detail?.summary?.total_box) }} Box)
                         </div>
+                        <BoxStatusPills
+                            :delivered="detailPayload.sales_detail?.summary?.delivered_box"
+                            :in-process="detailPayload.sales_detail?.summary?.in_process_box"
+                            :returned="detailPayload.sales_detail?.summary?.return_box"
+                            compact
+                            class="mt-1.5"
+                        />
                     </div>
 
                     <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
@@ -231,11 +239,18 @@ useEscapeKey(() => {
                                         <div class="text-[11px] font-mono font-semibold text-slate-500">Margin {{ ord.order_margin_percent }}%</div>
                                     </td>
                                     <td class="px-4 py-3 text-right whitespace-nowrap">
-                                        <div class="font-mono text-slate-700">{{ formatCurrency(ord.cogs_total) }}</div>
-                                        <div v-if="ord.cogs_tier" class="text-[10px] font-bold" :class="ord.cogs_tier === 'entry_dealer' ? 'text-amber-700' : 'text-indigo-600'">
-                                            {{ ord.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer (JD)' }}
-                                        </div>
-                                        <div class="text-[11px] font-mono text-slate-500">Biaya: {{ formatCurrency(ord.other_costs) }}</div>
+                                        <template v-if="ord.shipping_status === 'return'">
+                                            <div class="font-mono text-rose-700 font-bold">Return 2× Ongkir</div>
+                                            <div class="text-[11px] font-mono text-rose-600">{{ formatCurrency(ord.other_costs) }}</div>
+                                            <div class="text-[10px] text-slate-400">Bebas biaya COD &amp; lainnya</div>
+                                        </template>
+                                        <template v-else>
+                                            <div class="font-mono text-slate-700">{{ formatCurrency(ord.cogs_total) }}</div>
+                                            <div v-if="ord.cogs_tier" class="text-[10px] font-bold" :class="ord.cogs_tier === 'entry_dealer' ? 'text-amber-700' : 'text-indigo-600'">
+                                                {{ ord.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer (JD)' }}
+                                            </div>
+                                            <div class="text-[11px] font-mono text-slate-500">Biaya: {{ formatCurrency(ord.other_costs) }}</div>
+                                        </template>
                                     </td>
                                     <td class="px-4 py-3 text-right font-mono font-bold whitespace-nowrap" :class="ord.gross_profit >= 0 ? 'text-emerald-600' : 'text-rose-600'">
                                         {{ formatCurrency(ord.gross_profit) }}

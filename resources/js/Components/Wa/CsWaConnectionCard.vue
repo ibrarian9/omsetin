@@ -8,7 +8,6 @@ import {
     RefreshCw,
     WifiOff,
 } from 'lucide-vue-next';
-import { formatDateTime } from '@/utils/date';
 
 defineProps<{
     teams: any[];
@@ -52,15 +51,10 @@ const emit = defineEmits<{
 <template>
     <div class="om-panel xl:col-span-5">
         <div class="om-panel-header border-l-4 border-l-emerald-600">
-            <div>
-                <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                    <QrCode class="w-4 h-4 text-emerald-600" />
-                    Langkah 1: Hubungkan WA Business
-                </h3>
-                <p class="text-xs text-slate-500 mt-0.5">
-                    Scan QR dari WA Business di HP Anda.
-                </p>
-            </div>
+            <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
+                <QrCode class="w-4 h-4 text-emerald-600" />
+                Langkah 1: Hubungkan WA Business
+            </h3>
         </div>
 
         <div class="p-5 space-y-4">
@@ -130,31 +124,24 @@ const emit = defineEmits<{
                         <div class="text-xs font-mono text-emerald-700 font-bold mt-0.5">
                             {{ liveSession.cs_phone || '-' }}
                         </div>
-                        <div v-if="liveSession.database_file" class="mt-1 inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-mono font-semibold text-emerald-800">
-                            DB Nomor Ini: {{ liveSession.database_file }}
-                        </div>
-                        <div class="text-[11px] text-slate-500 mt-1">
-                            <strong>{{ liveSession.message_count_today }}</strong> pesan terekam hari ini
+                        <div class="text-xs text-slate-500 mt-1.5">
+                            <strong>{{ liveSession.message_count_today }}</strong> pesan hari ini
                             <template v-if="liveSession.last_message_time_today">
-                                &bull; Pesan terakhir terekam pukul
-                                <strong class="font-mono text-slate-800">{{ liveSession.last_message_time_today }} WIB</strong>
+                                &bull; Terakhir <strong class="font-mono text-slate-800">{{ liveSession.last_message_time_today }} WIB</strong>
                             </template>
-                        </div>
-                        <div v-if="liveSession.last_connected_at" class="text-[10px] text-slate-500 mt-0.5">
-                            Tersambung: <span class="font-mono text-slate-700">{{ formatDateTime(liveSession.last_connected_at) }}</span>
                         </div>
                         <div
                             v-if="liveSession.syncing_history"
-                            class="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[10px] font-semibold text-sky-800"
+                            class="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800"
                         >
                             <Loader2 class="w-3 h-3 animate-spin" />
-                            Sedang menyinkronkan riwayat chat terbaru dari HP...
+                            Menyinkronkan riwayat chat...
                         </div>
                         <div
                             v-if="liveSession.socket_open === false"
-                            class="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800"
+                            class="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800"
                         >
-                            Koneksi sempat tertahan &mdash; klik Cek Status untuk menyambung ulang.
+                            Koneksi tertahan. Klik Cek Status.
                         </div>
                     </div>
                 </template>

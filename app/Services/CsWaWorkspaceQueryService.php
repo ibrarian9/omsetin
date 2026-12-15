@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\CsGoogleContactAccount;
+use App\Models\CsGoogleContactSyncItem;
 use App\Models\CsWaChatExport;
 use App\Models\CsWaChatLead;
 use App\Models\CsWhatsappSession;
@@ -51,6 +53,72 @@ class CsWaWorkspaceQueryService
                 'last_connected_at' => $s->last_connected_at?->toIso8601String(),
                 'last_synced_at' => $s->last_synced_at?->toIso8601String(),
                 'last_error' => $s->last_error,
+            ])
+            ->all();
+    }
+
+    /**
+     * Load connected Google Contacts accounts for the scoped CS roster (tokens stay hidden).
+     *
+     * @param array<int> $csUserIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function getGoogleContactAccountsForCsIds(array $csUserIds): array
+    {
+        if (empty($csUserIds)) {
+            return [];
+        }
+
+        return CsGoogleContactAccount::query()
+            ->whereIn('cs_user_id', $csUserIds)
+            ->get()
+            ->keyBy('cs_user_id')
+            ->map(fn (CsGoogleContactAccount $account) => $account->toFrontendArray())
+            ->all();
+    }
+
+    /**
+     * Load recent Google Contacts auto-save items for the scoped CS roster.
+     *
+     * @param array<int> $csUserIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function getRecentGoogleContactSyncItems(array $csUserIds, int $limit = 60): array
+    {
+        if (empty($csUserIds)) {
+            return [];
+        }
+
+        return CsGoogleContactSyncItem::query()
+            ->whereIn('cs_user_id', $csUserIds)
+            ->orderByDesc('synced_at')
+            ->orderByDesc('id')
+            ->limit($limit)
+            ->get([
+                'id',
+                'cs_user_id',
+                'chat_date',
+                'customer_phone',
+                'assigned_name',
+                'original_wa_name',
+                'google_resource_name',
+                'trigger_source',
+                'status',
+                'error_message',
+                'synced_at',
+            ])
+            ->map(fn (CsGoogleContactSyncItem $item) => [
+                'id' => $item->id,
+                'cs_user_id' => $item->cs_user_id,
+                'chat_date' => $item->chat_date?->toDateString(),
+                'customer_phone' => $item->customer_phone,
+                'assigned_name' => $item->assigned_name,
+                'original_wa_name' => $item->original_wa_name,
+                'google_resource_name' => $item->google_resource_name,
+                'trigger_source' => $item->trigger_source,
+                'status' => $item->status,
+                'error_message' => $item->error_message,
+                'synced_at' => $item->synced_at?->toIso8601String(),
             ])
             ->all();
     }

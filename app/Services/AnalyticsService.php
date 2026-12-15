@@ -133,6 +133,13 @@ class AnalyticsService
         $orders = new Collection();
         $totalOrders = 0;
         $totalBoxSum = 0.0;
+        $deliveredBoxSum = 0.0;
+        $inProcessBoxSum = 0.0;
+        $returnBoxSum = 0.0;
+        $totalPvSum = 0;
+        $deliveredPvSum = 0;
+        $inProcessPvSum = 0;
+        $returnPvSum = 0;
         $grossRevenueSum = 0.0;
         $grossProfitSum = 0.0;
         $returnOrders = 0;
@@ -145,6 +152,13 @@ class AnalyticsService
             &$orders,
             &$totalOrders,
             &$totalBoxSum,
+            &$deliveredBoxSum,
+            &$inProcessBoxSum,
+            &$returnBoxSum,
+            &$totalPvSum,
+            &$deliveredPvSum,
+            &$inProcessPvSum,
+            &$returnPvSum,
             &$grossRevenueSum,
             &$grossProfitSum,
             &$returnOrders,
@@ -160,9 +174,19 @@ class AnalyticsService
 
                 if ($order->shipping_status === 'return') {
                     $returnOrders++;
+                    $returnBoxSum += (float) $order->total_box;
+                    $returnPvSum += (int) $order->total_pv;
                 } else {
                     $totalBoxSum += (float) $order->total_box;
+                    $totalPvSum += (int) $order->total_pv;
                     $grossRevenueSum += (float) $order->gross_revenue;
+                    if ($order->shipping_status === 'terkirim') {
+                        $deliveredBoxSum += (float) $order->total_box;
+                        $deliveredPvSum += (int) $order->total_pv;
+                    } else {
+                        $inProcessBoxSum += (float) $order->total_box;
+                        $inProcessPvSum += (int) $order->total_pv;
+                    }
                 }
 
                 if ($order->closing_type === 'O') {
@@ -201,6 +225,13 @@ class AnalyticsService
             'summary' => [
                 'total_orders' => $totalOrders,
                 'total_box' => round($totalBoxSum, 2),
+                'delivered_box' => round($deliveredBoxSum, 2),
+                'in_process_box' => round($inProcessBoxSum, 2),
+                'return_box' => round($returnBoxSum, 2),
+                'total_pv' => $totalPvSum,
+                'delivered_pv' => $deliveredPvSum,
+                'in_process_pv' => $inProcessPvSum,
+                'return_pv' => $returnPvSum,
                 'gross_revenue' => round($grossRevenueSum, 2),
                 'gross_profit' => round($grossProfitSum, 2),
                 'new_orders' => $newOrders,
@@ -284,12 +315,12 @@ class AnalyticsService
         $query = Order::withoutGlobalScope(TeamScope::class)
             ->select([
                 'id', 'customer_id', 'shipping_status', 'closing_type',
-                'total_box', 'gross_revenue', 'cogs_total', 'gross_profit',
+                'total_box', 'total_pv', 'gross_revenue', 'cogs_total', 'gross_profit',
             ])
             ->with([
                 'customer:id,name,province,city,subdistrict',
-                'items:id,order_id,product_bundle_id,item_label,box_qty,subtotal_revenue,subtotal_cogs',
-                'items.bundle:id,code,name',
+                'items:id,order_id,product_bundle_id,item_label,box_qty,unit_pv,subtotal_pv,subtotal_revenue,subtotal_cogs',
+                'items.bundle:id,code,name,pv',
             ])
             ->whereBetween('order_date', [$startDate, $endDate]);
 
@@ -356,6 +387,14 @@ class AnalyticsService
                     'is_fu' => $isFu,
                     'is_repeat' => $isRepeat,
                     'box_qty' => $isReturn ? 0.0 : (float) $order->total_box,
+                    'delivered_box' => $isDelivered ? (float) $order->total_box : 0.0,
+                    'in_process_box' => (!$isReturn && !$isDelivered) ? (float) $order->total_box : 0.0,
+                    'return_box' => $isReturn ? (float) $order->total_box : 0.0,
+                    'total_pv' => $isReturn ? 0 : (int) $order->total_pv,
+                    'delivered_pv' => $isDelivered ? (int) $order->total_pv : 0,
+                    'in_process_pv' => (!$isReturn && !$isDelivered) ? (int) $order->total_pv : 0,
+                    'return_pv' => $isReturn ? (int) $order->total_pv : 0,
+                    'unit_pv' => (int) $order->total_pv,
                     'revenue' => $isReturn ? 0.0 : (float) $order->gross_revenue,
                     'cogs' => $isReturn ? 0.0 : (float) $order->cogs_total,
                     'profit' => (float) $order->gross_profit,
@@ -377,6 +416,9 @@ class AnalyticsService
                     ? ((float) $item->subtotal_revenue / $itemsRevSum)
                     : (1 / max(1, $itemsCount));
 
+                $itemPv = (int) ($item->subtotal_pv ?: ($item->bundle?->pv ?? $order->total_pv));
+                $unitPv = (int) ($item->unit_pv ?: ($item->bundle?->pv ?? $itemPv));
+
                 $this->accumulateProductRow($map, $label, $item->product_bundle_id, [
                     'new_order_row' => $countOrderOnce,
                     'is_return' => $isReturn,
@@ -385,6 +427,14 @@ class AnalyticsService
                     'is_fu' => $isFu,
                     'is_repeat' => $isRepeat,
                     'box_qty' => $isReturn ? 0.0 : (float) $item->box_qty,
+                    'delivered_box' => $isDelivered ? (float) $item->box_qty : 0.0,
+                    'in_process_box' => (!$isReturn && !$isDelivered) ? (float) $item->box_qty : 0.0,
+                    'return_box' => $isReturn ? (float) $item->box_qty : 0.0,
+                    'total_pv' => $isReturn ? 0 : $itemPv,
+                    'delivered_pv' => $isDelivered ? $itemPv : 0,
+                    'in_process_pv' => (!$isReturn && !$isDelivered) ? $itemPv : 0,
+                    'return_pv' => $isReturn ? $itemPv : 0,
+                    'unit_pv' => $unitPv,
                     'revenue' => $isReturn ? 0.0 : (float) $item->subtotal_revenue,
                     'cogs' => $isReturn ? 0.0 : (float) $item->subtotal_cogs,
                     'profit' => (float) $order->gross_profit * $share,
@@ -406,6 +456,14 @@ class AnalyticsService
                 'orders_count' => $row['orders_count'],
                 'order_share' => round(($row['orders_count'] / $totalAllOrders) * 100, 1),
                 'box_qty' => round($row['box_qty'], 2),
+                'delivered_box' => round($row['delivered_box'], 2),
+                'in_process_box' => round($row['in_process_box'], 2),
+                'return_box' => round($row['return_box'], 2),
+                'unit_pv' => (int) $row['unit_pv'],
+                'total_pv' => (int) $row['total_pv'],
+                'delivered_pv' => (int) $row['delivered_pv'],
+                'in_process_pv' => (int) $row['in_process_pv'],
+                'return_pv' => (int) $row['return_pv'],
                 'closing_O' => $row['closing_O'],
                 'closing_F' => $row['closing_F'],
                 'closing_R' => $row['closing_R'],
@@ -439,6 +497,14 @@ class AnalyticsService
                 'product_bundle_id' => $bundleId,
                 'orders_count' => 0,
                 'box_qty' => 0.0,
+                'delivered_box' => 0.0,
+                'in_process_box' => 0.0,
+                'return_box' => 0.0,
+                'unit_pv' => (int) ($delta['unit_pv'] ?? 0),
+                'total_pv' => 0,
+                'delivered_pv' => 0,
+                'in_process_pv' => 0,
+                'return_pv' => 0,
                 'closing_O' => 0,
                 'closing_F' => 0,
                 'closing_R' => 0,
@@ -470,6 +536,16 @@ class AnalyticsService
         }
 
         $map[$key]['box_qty'] += $delta['box_qty'];
+        $map[$key]['delivered_box'] += $delta['delivered_box'];
+        $map[$key]['in_process_box'] += $delta['in_process_box'];
+        $map[$key]['return_box'] += $delta['return_box'];
+        $map[$key]['total_pv'] += (int) ($delta['total_pv'] ?? 0);
+        $map[$key]['delivered_pv'] += (int) ($delta['delivered_pv'] ?? 0);
+        $map[$key]['in_process_pv'] += (int) ($delta['in_process_pv'] ?? 0);
+        $map[$key]['return_pv'] += (int) ($delta['return_pv'] ?? 0);
+        if ($map[$key]['unit_pv'] === 0 && ! empty($delta['unit_pv'])) {
+            $map[$key]['unit_pv'] = (int) $delta['unit_pv'];
+        }
         $map[$key]['revenue'] += $delta['revenue'];
         $map[$key]['cogs'] += $delta['cogs'];
         $map[$key]['profit'] += $delta['profit'];
@@ -511,6 +587,9 @@ class AnalyticsService
                     'orders_count' => 0,
                     'customer_ids' => [],
                     'box_qty' => 0.0,
+                    'delivered_box' => 0.0,
+                    'in_process_box' => 0.0,
+                    'return_box' => 0.0,
                     'closing_O' => 0,
                     'closing_F' => 0,
                     'closing_R' => 0,
@@ -537,8 +616,12 @@ class AnalyticsService
 
             if ($order->shipping_status === 'terkirim') {
                 $map[$key]['delivered_orders']++;
+                $map[$key]['delivered_box'] += (float) $order->total_box;
             } elseif ($isReturn) {
                 $map[$key]['return_orders']++;
+                $map[$key]['return_box'] += (float) $order->total_box;
+            } else {
+                $map[$key]['in_process_box'] += (float) $order->total_box;
             }
 
             if (!$isReturn) {
@@ -569,6 +652,9 @@ class AnalyticsService
                 'order_share' => round(($row['orders_count'] / $totalOrders) * 100, 1),
                 'unique_customers' => count($row['customer_ids']),
                 'box_qty' => round($row['box_qty'], 2),
+                'delivered_box' => round($row['delivered_box'], 2),
+                'in_process_box' => round($row['in_process_box'], 2),
+                'return_box' => round($row['return_box'], 2),
                 'closing_O' => $row['closing_O'],
                 'closing_F' => $row['closing_F'],
                 'closing_R' => $row['closing_R'],
@@ -634,6 +720,13 @@ class AnalyticsService
             'summary' => [
                 'total_orders' => 0,
                 'total_box' => 0,
+                'delivered_box' => 0,
+                'in_process_box' => 0,
+                'return_box' => 0,
+                'total_pv' => 0,
+                'delivered_pv' => 0,
+                'in_process_pv' => 0,
+                'return_pv' => 0,
                 'gross_revenue' => 0,
                 'gross_profit' => 0,
                 'new_orders' => 0,

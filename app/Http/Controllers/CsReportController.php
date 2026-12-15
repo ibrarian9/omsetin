@@ -11,6 +11,7 @@ use App\Models\TeamUser;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\CsWaWorkspaceQueryService;
+use App\Services\GoogleContactsService;
 use App\Services\MenuAccessService;
 use App\Services\NineRouterOrderParserService;
 use Carbon\Carbon;
@@ -148,6 +149,9 @@ class CsReportController extends Controller
                     'closing_F' => $dayOrders->whereIn('closing_type', ['F', 'F_DB'])->count(),
                     'closing_R' => $dayOrders->whereIn('closing_type', ['R', 'R_DB'])->count(),
                     'total_box' => round((float) $validOrders->sum('total_box'), 2),
+                    'delivered_box' => round((float) $dayOrders->where('shipping_status', 'terkirim')->sum('total_box'), 2),
+                    'in_process_box' => round((float) $dayOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_box'), 2),
+                    'return_box' => round((float) $dayOrders->where('shipping_status', 'return')->sum('total_box'), 2),
                     'gross_revenue' => round((float) $validOrders->sum('gross_revenue'), 2),
                     'closing_rate' => $incoming > 0 ? round(($ordersCount / $incoming) * 100, 1) : 0.0,
                 ];
@@ -177,6 +181,27 @@ class CsReportController extends Controller
             ],
             'permissions' => $permissions,
             'waSessions' => fn () => $canAccessWa ? $waQuery->getSessionsForCsIds($csList->pluck('id')->all()) : [],
+            'waGoogleContacts' => fn () => $canAccessWa
+                ? (function () use ($waQuery, $csList, $teams, $user) {
+                    $allScopedCsIds = $csList->pluck('id')
+                        ->merge($teams->flatMap(fn ($t) => $t->activeMembers->pluck('id')))
+                        ->push($user->id)
+                        ->map(fn ($id) => (int) $id)
+                        ->unique()
+                        ->values()
+                        ->all();
+
+                    return [
+                        'configured' => app(GoogleContactsService::class)->isConfigured(),
+                        'accounts' => $waQuery->getGoogleContactAccountsForCsIds($allScopedCsIds),
+                        'recentItems' => $waQuery->getRecentGoogleContactSyncItems($allScopedCsIds, 60),
+                    ];
+                })()
+                : [
+                    'configured' => false,
+                    'accounts' => [],
+                    'recentItems' => [],
+                ],
             'waCsPhones' => fn () => $canAccessWa ? $waQuery->getAvailableCsPhones($user, $teamId, $csFilter) : [],
             'waSummary' => fn () => $canAccessWa
                 ? $waQuery->buildWaSummaryFromFilters($user, $teamId, $waLeadFilters)

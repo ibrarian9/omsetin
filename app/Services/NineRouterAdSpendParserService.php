@@ -50,6 +50,7 @@ class NineRouterAdSpendParserService
 
         try {
             $request = Http::timeout((int) ($config['timeout'] ?? 45))
+                ->withOptions(['allow_redirects' => false])
                 ->acceptJson()
                 ->asJson();
 

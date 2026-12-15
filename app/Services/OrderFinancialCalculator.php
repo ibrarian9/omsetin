@@ -71,12 +71,39 @@ class OrderFinancialCalculator
     }
 
     /**
-     * Calculate payment fee amount based on payment method and product selling price (gross revenue).
+     * Resolve total PV for a product bundle:
+     * 1) Uses explicit bundle PV when populated (> 0)
+     * 2) Falls back to summing component product PVs (product.pv * qty)
+     */
+    public function resolveBundlePv(ProductBundle $bundle): int
+    {
+        if ($bundle->pv !== null && (int) $bundle->pv > 0) {
+            return (int) $bundle->pv;
+        }
+
+        $bundle->loadMissing('items.product');
+
+        $sum = 0;
+        foreach ($bundle->items as $item) {
+            $unitPv = (int) ($item->product?->pv ?? 0);
+            $sum += $unitPv * max(1, (int) $item->qty);
+        }
+
+        return max(0, $sum);
+    }
+
+    /**
+     * Calculate payment fee amount based on payment method, product selling price (gross revenue), and shipping status.
+     * - RETURN: Rp 0 (tidak ada tambahan biaya COD maupun biaya lainnya saat return).
      * - COD: otomatis 3,33% (3% fee + 11% PPN atas fee) dari harga produk.
      * - TRANSFER: Rp 0 (tidak dikenakan tagihan COD).
      */
-    public function calculatePaymentFee(PaymentMethod $paymentMethod, float $grossRevenue): float
+    public function calculatePaymentFee(?PaymentMethod $paymentMethod, float $grossRevenue, ?string $shippingStatus = null): float
     {
+        if (!$paymentMethod || $shippingStatus === 'return') {
+            return 0.00;
+        }
+
         $code = strtoupper((string) $paymentMethod->code);
 
         if ($code === 'TRANSFER') {
@@ -102,7 +129,20 @@ class OrderFinancialCalculator
     }
 
     /**
+     * Normalize promo / other costs: return orders carry zero additional promo/other charges.
+     */
+    public function normalizePromoOtherCost(float $promoOtherCost, ?string $shippingStatus = null): float
+    {
+        if ($shippingStatus === 'return') {
+            return 0.00;
+        }
+
+        return round(max(0.00, $promoOtherCost), 2);
+    }
+
+    /**
      * Calculate gross profit per order.
+     * - Return COD: selalu tepat 2x ongkir (-2 * shipping_cost), tanpa biaya COD dan tanpa biaya lainnya.
      */
     public function calculateGrossProfit(
         string $shippingStatus,
@@ -111,10 +151,15 @@ class OrderFinancialCalculator
         float $shippingCost,
         float $paymentFeeAmount,
         float $promoOtherCost,
-        ?Courier $courier = null
+        ?Courier $courier = null,
+        ?PaymentMethod $paymentMethod = null
     ): float {
         if ($shippingStatus === 'return') {
-            $multiplier = $courier ? (float) $courier->default_return_shipping_multiplier : 2.00;
+            $isCod = $paymentMethod !== null && strtoupper((string) $paymentMethod->code) === 'COD';
+            $multiplier = $isCod
+                ? 2.00
+                : ($courier ? (float) $courier->default_return_shipping_multiplier : 2.00);
+
             return -1 * round($shippingCost * $multiplier, 2);
         }
 

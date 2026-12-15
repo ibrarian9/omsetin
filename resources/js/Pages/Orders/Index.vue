@@ -5,10 +5,10 @@ import { ref, computed, watch } from 'vue';
 import {
     Plus, ShoppingBag, TrendingUp, DollarSign,
     Truck, Wallet, Banknote, BarChart3, PieChart, ChevronDown, ChevronRight, Calendar,
-    CheckCircle2, List, Lock, Trash2, RefreshCw
+    CheckCircle2, List, Lock, Trash2, RefreshCw, RotateCcw
 } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
-import { formatBox } from '@/utils/number';
+import { formatBox, formatPv } from '@/utils/number';
 import {
     formatFullCurrency,
     chartLegendOptions,
@@ -27,6 +27,7 @@ import ConfirmModal from '@/Components/ConfirmModal.vue';
 import OrderEditModal from '@/Components/Orders/OrderEditModal.vue';
 import OrderDetailModal from '@/Components/Orders/OrderDetailModal.vue';
 import OrderTransferModal from '@/Components/Orders/OrderTransferModal.vue';
+import BoxStatusPills from '@/Components/BoxStatusPills.vue';
 import { useServerTableSort } from '@/composables/useServerTableSort';
 import { useDebouncedCallback } from '@/composables/useDebounce';
 
@@ -45,6 +46,14 @@ const props = defineProps<{
     stats?: {
         totalOrders: number;
         totalBox: number;
+        deliveredBox: number;
+        inProcessBox: number;
+        returnBox: number;
+        totalBoxAll?: number;
+        totalPv?: number;
+        deliveredPv?: number;
+        inProcessPv?: number;
+        returnPv?: number;
         totalRevenue: number;
         totalGrossProfit: number;
         avgOrderValue: number;
@@ -53,6 +62,7 @@ const props = defineProps<{
         statusCounts: Record<string, number>;
         deliveredCount: number;
         inProcessCount: number;
+        allInProcessCount?: number;
         returnCount: number;
         deliverySuccessRate: number;
         returnRate: number;
@@ -308,6 +318,32 @@ watch(() => [props.orders?.data, props.dailyGroups], () => {
 
 // Expand More state per hari (default tidak expand; auto-open bila pencarian aktif)
 const expandedDates = ref<Record<string, boolean>>({});
+const showOrderCharts = ref(false);
+
+const hasActiveOrderFilters = computed(() =>
+    Boolean(
+        search.value.trim() ||
+        status.value ||
+        payoutStatus.value ||
+        csId.value ||
+        (advertiserId.value && advertiserId.value !== 'all' && (!isAutoSelfFilteredRole.value || advertiserId.value !== String(currentUserId.value)))
+    )
+);
+
+function applyQuickStatus(nextStatus: string, nextPayout = '') {
+    status.value = nextStatus;
+    payoutStatus.value = nextPayout;
+    applyFilter();
+}
+
+function resetAllOrderFilters() {
+    search.value = '';
+    status.value = '';
+    payoutStatus.value = '';
+    csId.value = '';
+    advertiserId.value = isAutoSelfFilteredRole.value ? String(currentUserId.value) : 'all';
+    applyFilter();
+}
 
 const allDaysExpanded = computed(() => {
     const list = props.dailyGroups || [];
@@ -507,7 +543,7 @@ function handlePerPageChange(nextPerPage: number) {
                         Pencatatan Paket &amp; Orderan
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Pilih tab <strong>Semua Daftar Order</strong> atau <strong>Rekap Harian</strong> per tanggal, lengkap dengan status cair JD, biaya COD 3,33%, dan checklist CRM
+                        Kelola daftar order dan rekap harian beserta status kirim, rincian box, dan pencairan.
                     </p>
                 </div>
 
@@ -533,25 +569,25 @@ function handlePerPageChange(nextPerPage: number) {
                 <Lock class="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 <span>
                     Peran aktif: <strong class="text-slate-800">{{ effectivePermissions?.role_summary || 'Anggota Tim' }}</strong>.
-                    Anda dapat menginput order sesuai porsi akun Anda. Pengubahan dan penghapusan data order hanya dapat dilakukan oleh <strong>Finance Tim</strong> atau <strong>Ketua Tim / Dealer</strong>.
+                    Pengubahan dan penghapusan data order hanya dapat dilakukan oleh <strong>Finance Tim</strong> atau <strong>Ketua Tim</strong>.
                 </span>
             </div>
 
-            <!-- Filter Bar -->
-            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-3">
-                <div class="flex-1 min-w-[200px]">
-                    <input
-                        type="text"
-                        v-model="search"
-                        placeholder="Cari Resi, Nama Pelanggan, No HP..."
-                        @input="debouncedSearchFilter"
-                        @keyup.enter="applyFilter"
-                        class="w-full text-xs rounded-lg border-slate-300 py-2 px-3"
-                    />
-                </div>
+            <!-- Filter Bar + Quick Status Pills -->
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
+                <div class="flex flex-wrap items-center gap-2.5">
+                    <div class="flex-1 min-w-[200px]">
+                        <input
+                            type="text"
+                            v-model="search"
+                            placeholder="Cari resi, nama pelanggan, atau nomor HP..."
+                            @input="debouncedSearchFilter"
+                            @keyup.enter="applyFilter"
+                            class="w-full text-xs rounded-xl border-slate-300 py-2 px-3"
+                        />
+                    </div>
 
-                <div>
-                    <select v-model="status" @change="applyFilter" class="text-xs rounded-lg border-slate-300 py-2 px-3">
+                    <select v-model="status" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
                         <option value="">Semua Status</option>
                         <option value="dalam_proses">Dalam Proses</option>
                         <option value="terkirim">Terkirim</option>
@@ -559,52 +595,93 @@ function handlePerPageChange(nextPerPage: number) {
                         <option value="bermasalah">Bermasalah</option>
                         <option value="proses_cair">Proses Cair</option>
                     </select>
-                </div>
 
-                <div>
-                    <select v-model="payoutStatus" @change="applyFilter" class="text-xs rounded-lg border-slate-300 py-2 px-3">
+                    <select v-model="payoutStatus" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
                         <option value="">Semua Pencairan</option>
-                        <option value="sudah_tf">Sudah Dicairkan • JD</option>
-                        <option value="siap_cair">Siap Cair / Terkirim • JD</option>
-                        <option value="belum_sampai">Belum Sampai • JD</option>
-                        <option value="non_jd">Advertiser / Tim • Non-JD</option>
-                        <option value="cod_matched">COD Sudah Cair Kurir</option>
+                        <option value="sudah_tf">Sudah Dicairkan (JD)</option>
+                        <option value="siap_cair">Siap Cair (JD)</option>
+                        <option value="belum_sampai">Belum Sampai (JD)</option>
+                        <option value="non_jd">Non-JD (Tim)</option>
+                        <option value="cod_matched">COD Sudah Cair</option>
                     </select>
-                </div>
 
-                <div>
-                    <select v-model="advertiserId" @change="applyFilter" class="text-xs rounded-lg border-slate-300 py-2 px-3">
+                    <select v-model="advertiserId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
                         <option value="all">Semua Pengiklan</option>
                         <option v-for="adv in (advertiserList || [])" :key="adv.id" :value="String(adv.id)">
                             {{ adv.name }}
                         </option>
                     </select>
-                </div>
 
-                <div>
-                    <select v-model="csId" @change="applyFilter" class="text-xs rounded-lg border-slate-300 py-2 px-3">
+                    <select v-model="csId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
                         <option value="">Semua CS</option>
                         <option v-for="cs in csList" :key="cs.id" :value="cs.id">
-                            CS: {{ cs.name }} • {{ cs.cs_code }}
+                            {{ cs.name }} ({{ cs.cs_code || 'CS' }})
                         </option>
                     </select>
+
+                    <MetaDateRangePicker
+                        v-model:start-date="startDate"
+                        v-model:end-date="endDate"
+                        allow-clear
+                        empty-label="Semua Tanggal"
+                        align="right"
+                        @apply="applyFilter"
+                    />
+
+                    <button
+                        v-if="hasActiveOrderFilters"
+                        type="button"
+                        @click="resetAllOrderFilters"
+                        class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                    >
+                        <RotateCcw class="w-3.5 h-3.5" />
+                        <span>Reset</span>
+                    </button>
                 </div>
 
-                <MetaDateRangePicker
-                    v-model:start-date="startDate"
-                    v-model:end-date="endDate"
-                    allow-clear
-                    empty-label="Semua Tanggal"
-                    align="right"
-                    @apply="applyFilter"
-                />
-
-                <button
-                    @click="applyFilter"
-                    class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer"
-                >
-                    Filter
-                </button>
+                <!-- 1-Click Quick Status Pills -->
+                <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                    <button
+                        type="button"
+                        @click="applyQuickStatus('', '')"
+                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="!status && !payoutStatus ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'"
+                    >
+                        Semua
+                    </button>
+                    <button
+                        type="button"
+                        @click="applyQuickStatus('dalam_proses', '')"
+                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="status === 'dalam_proses' && !payoutStatus ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800 hover:bg-amber-100'"
+                    >
+                        Dalam Proses
+                    </button>
+                    <button
+                        type="button"
+                        @click="applyQuickStatus('terkirim', '')"
+                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="status === 'terkirim' && !payoutStatus ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'"
+                    >
+                        Terkirim
+                    </button>
+                    <button
+                        type="button"
+                        @click="applyQuickStatus('return', '')"
+                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="status === 'return' && !payoutStatus ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-800 hover:bg-rose-100'"
+                    >
+                        Return
+                    </button>
+                    <button
+                        type="button"
+                        @click="applyQuickStatus('', 'siap_cair')"
+                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="payoutStatus === 'siap_cair' ? 'bg-teal-600 text-white' : 'bg-teal-50 text-teal-800 hover:bg-teal-100'"
+                    >
+                        Siap Cair JD
+                    </button>
+                </div>
             </div>
 
             <!-- Auto-Filter Notice for JD / Advertiser -->
@@ -649,9 +726,16 @@ function handlePerPageChange(nextPerPage: number) {
                         <div class="text-xl font-bold text-slate-900 font-mono">
                             {{ stats.totalOrders.toLocaleString('id-ID') }} <span class="text-xs font-semibold text-slate-500 font-sans">Paket</span>
                         </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            Total: {{ formatBox(stats.totalBox) }} Box &bull; Rata-rata {{ formatBox(stats.avgBoxPerOrder) }} box
+                        <div class="text-[11px] text-slate-500 mt-0.5">
+                            Aktif: {{ formatBox(stats.totalBox) }} Box &bull; <strong class="text-violet-700 font-mono">{{ formatPv(stats.totalPv || 0) }} PV</strong>
                         </div>
+                        <BoxStatusPills
+                            class="mt-1.5"
+                            :delivered="stats.deliveredBox"
+                            :in-process="stats.inProcessBox"
+                            :returned="stats.returnBox"
+                            compact
+                        />
                     </div>
                 </div>
 
@@ -666,8 +750,8 @@ function handlePerPageChange(nextPerPage: number) {
                         <div class="text-xl font-bold text-violet-700 font-mono">
                             {{ formatCurrency(stats.totalRevenue) }}
                         </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            AOV: {{ formatCurrency(stats.avgOrderValue) }}/order
+                        <div class="text-xs text-slate-600 mt-1">
+                            Rata-rata {{ formatCurrency(stats.avgOrderValue) }} per order
                         </div>
                     </div>
                 </div>
@@ -707,7 +791,7 @@ function handlePerPageChange(nextPerPage: number) {
                             {{ stats.deliverySuccessRate }}%
                         </div>
                         <div class="text-[11px] text-slate-400 mt-0.5">
-                            {{ stats.deliveredCount }} Terkirim | {{ stats.returnCount }} Return ({{ stats.returnRate }}%)
+                            {{ stats.deliveredCount }} Terkirim ({{ formatBox(stats.deliveredBox) }} Box) | {{ stats.returnCount }} Return ({{ formatBox(stats.returnBox) }} Box)
                         </div>
                     </div>
                 </div>
@@ -730,8 +814,8 @@ function handlePerPageChange(nextPerPage: number) {
                 </div>
             </div>
 
-            <!-- 2. Interactive Charts Section (Deferred load + Async Chart bundle) -->
-            <Deferred data="chartData">
+            <!-- 2. Interactive Charts Section (Collapsible so orders table appears immediately on first screen) -->
+            <Deferred v-if="showOrderCharts" data="chartData">
                 <template #fallback>
                     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
                         <div class="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm h-96 animate-pulse flex items-center justify-center text-xs text-slate-400">
@@ -836,7 +920,7 @@ function handlePerPageChange(nextPerPage: number) {
                         <Calendar class="w-4 h-4 shrink-0" />
                         <span>Rekap Harian</span>
                         <span
-                            class="px-2 py-0.5 rounded-full text-[10px] font-extrabold"
+                            class="px-2 py-0.5 rounded-full text-[11px] font-extrabold"
                             :class="currentTab === 'daily' ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-200 text-slate-700'"
                         >
                             {{ daysPagination?.total ?? dailyGroups?.length ?? 0 }} Hari
@@ -844,9 +928,17 @@ function handlePerPageChange(nextPerPage: number) {
                     </button>
                 </div>
 
-                <div class="px-2 text-[11px] text-slate-500">
-                    Klik baris tabel mana saja untuk detail &amp; alamat lengkap
-                </div>
+                <button
+                    type="button"
+                    @click="showOrderCharts = !showOrderCharts"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer"
+                    :class="showOrderCharts
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
+                >
+                    <BarChart3 class="w-3.5 h-3.5" />
+                    <span>{{ showOrderCharts ? 'Tutup Grafik' : 'Lihat Grafik Tren' }}</span>
+                </button>
             </div>
 
             <!-- Bulk Action Toolbar (Managers & Self-Service JD / Advertiser Accounts) -->
@@ -983,18 +1075,26 @@ function handlePerPageChange(nextPerPage: number) {
                                     </td>
                                     <td class="px-4 py-3.5 text-center">
                                         <div class="font-bold text-slate-900">{{ day.total_orders }} Order</div>
-                                        <div class="text-xs font-bold text-indigo-600">{{ formatBox(day.total_box) }} Box</div>
+                                        <div class="text-xs font-bold text-indigo-600">{{ formatBox(day.total_box) }} Box Aktif</div>
+                                        <BoxStatusPills
+                                            class="mt-1"
+                                            :delivered="day.delivered_box"
+                                            :in-process="day.in_process_box"
+                                            :returned="day.return_box"
+                                            compact
+                                            align="center"
+                                        />
                                     </td>
                                     <td class="px-4 py-3.5 text-center">
                                         <div class="inline-flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-bold">
                                             <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-                                                {{ day.delivered_count }} Terkirim
+                                                {{ day.delivered_count }} Terkirim ({{ formatBox(day.delivered_box) }} Box)
                                             </span>
                                             <span v-if="day.in_process_count > 0" class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20">
-                                                {{ day.in_process_count }} Proses
+                                                {{ day.in_process_count }} Proses ({{ formatBox(day.in_process_box) }} Box)
                                             </span>
                                             <span v-if="day.return_count > 0" class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20">
-                                                {{ day.return_count }} Retur
+                                                {{ day.return_count }} Retur ({{ formatBox(day.return_box) }} Box)
                                             </span>
                                             <span v-if="(day.jd_disbursed_count || 0) > 0" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white shadow-2xs">
                                                 <CheckCircle2 class="w-3 h-3 shrink-0" />

@@ -35,7 +35,7 @@ class AiSetting extends Model
         $record = static::query()->latest('id')->first();
         $envConfig = config('services.nine_router', []);
 
-        $baseUrl = $record?->base_url ?: ($envConfig['base_url'] ?? 'https://herbalcarebytasya.my.id/v1');
+        $baseUrl = $record?->base_url ?: ($envConfig['base_url'] ?? '');
         $apiKey = $record?->api_key ?: ($envConfig['api_key'] ?? '');
         $defaultModel = $record?->default_model ?: ($envConfig['model'] ?? 'ag/gemini-2.5-flash');
 

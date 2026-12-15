@@ -31,8 +31,17 @@ class TeamPerformanceService
             ->selectRaw("
                 team_id,
                 COUNT(*) as total_orders,
+                SUM(CASE WHEN shipping_status = 'terkirim' THEN 1 ELSE 0 END) as delivered_orders,
+                SUM(CASE WHEN shipping_status NOT IN ('terkirim', 'return') THEN 1 ELSE 0 END) as in_process_orders,
                 SUM(CASE WHEN shipping_status = 'return' THEN 1 ELSE 0 END) as return_orders,
                 COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN total_box ELSE 0 END), 0) as total_box,
+                COALESCE(SUM(CASE WHEN shipping_status = 'terkirim' THEN total_box ELSE 0 END), 0) as delivered_box,
+                COALESCE(SUM(CASE WHEN shipping_status NOT IN ('terkirim', 'return') THEN total_box ELSE 0 END), 0) as in_process_box,
+                COALESCE(SUM(CASE WHEN shipping_status = 'return' THEN total_box ELSE 0 END), 0) as return_box,
+                COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN total_pv ELSE 0 END), 0) as total_pv,
+                COALESCE(SUM(CASE WHEN shipping_status = 'terkirim' THEN total_pv ELSE 0 END), 0) as delivered_pv,
+                COALESCE(SUM(CASE WHEN shipping_status NOT IN ('terkirim', 'return') THEN total_pv ELSE 0 END), 0) as in_process_pv,
+                COALESCE(SUM(CASE WHEN shipping_status = 'return' THEN total_pv ELSE 0 END), 0) as return_pv,
                 COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN gross_revenue ELSE 0 END), 0) as gross_revenue,
                 COALESCE(SUM(gross_profit), 0) as gross_profit
             ")
@@ -53,8 +62,17 @@ class TeamPerformanceService
             $ad = $adsByTeam->get($team->id);
 
             $totalOrders = (int) ($ord?->total_orders ?? 0);
+            $deliveredOrders = (int) ($ord?->delivered_orders ?? 0);
+            $inProcessOrders = (int) ($ord?->in_process_orders ?? 0);
             $returnOrders = (int) ($ord?->return_orders ?? 0);
             $totalBox = round((float) ($ord?->total_box ?? 0), 2);
+            $deliveredBox = round((float) ($ord?->delivered_box ?? 0), 2);
+            $inProcessBox = round((float) ($ord?->in_process_box ?? 0), 2);
+            $returnBox = round((float) ($ord?->return_box ?? 0), 2);
+            $totalPv = (int) ($ord?->total_pv ?? 0);
+            $deliveredPv = (int) ($ord?->delivered_pv ?? 0);
+            $inProcessPv = (int) ($ord?->in_process_pv ?? 0);
+            $returnPv = (int) ($ord?->return_pv ?? 0);
             $grossRevenue = round((float) ($ord?->gross_revenue ?? 0), 2);
             $grossProfit = round((float) ($ord?->gross_profit ?? 0), 2);
             $adSpendTotal = (float) ($ad?->ad_spend_total ?? 0);
@@ -71,7 +89,17 @@ class TeamPerformanceService
                 'team_name' => $team->name,
                 'leader_name' => $team->leader?->name ?? '-',
                 'total_orders' => $totalOrders,
+                'delivered_orders' => $deliveredOrders,
+                'in_process_orders' => $inProcessOrders,
+                'return_orders' => $returnOrders,
                 'total_box' => $totalBox,
+                'delivered_box' => $deliveredBox,
+                'in_process_box' => $inProcessBox,
+                'return_box' => $returnBox,
+                'total_pv' => $totalPv,
+                'delivered_pv' => $deliveredPv,
+                'in_process_pv' => $inProcessPv,
+                'return_pv' => $returnPv,
                 'gross_revenue' => $grossRevenue,
                 'ad_spend_total' => $adSpendTotal,
                 'roas' => $roas,
@@ -97,6 +125,7 @@ class TeamPerformanceService
             ->with([
                 'cs:id,name,cs_code',
                 'advertiser:id,name,cs_code',
+                'items:id,order_id,product_bundle_id,item_label,box_qty,unit_pv,subtotal_pv',
                 'checklist:id,order_id,fu_week_1_at,fu_week_2_at,fu_week_3_at,fu_week_4_at,crm_order_at,crm_repeat_at,crm_fu_at,crm_fu_db_at',
             ])
             ->whereBetween('order_date', [$startDate, $endDate]);
@@ -107,7 +136,7 @@ class TeamPerformanceService
 
         $orders = $query->get([
             'id', 'team_id', 'cs_user_id', 'advertiser_user_id', 'closing_type',
-            'shipping_status', 'total_box', 'gross_revenue', 'gross_profit',
+            'shipping_status', 'total_box', 'total_pv', 'gross_revenue', 'gross_profit',
         ]);
         $groupedByCs = $orders->groupBy('cs_user_id');
 
@@ -139,10 +168,20 @@ class TeamPerformanceService
             $totalCount = $csOrders->count();
             $returnCount = $csOrders->where('shipping_status', 'return')->count();
             $deliveredCount = $csOrders->where('shipping_status', 'terkirim')->count();
+            $inProcessCount = $csOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->count();
             $validOrders = $csOrders->where('shipping_status', '!=', 'return');
 
             $totalRevenue = round((float) $validOrders->sum('gross_revenue'), 2);
             $totalBox = round((float) $validOrders->sum('total_box'), 2);
+            $deliveredBox = round((float) $csOrders->where('shipping_status', 'terkirim')->sum('total_box'), 2);
+            $inProcessBox = round((float) $csOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_box'), 2);
+            $returnBox = round((float) $csOrders->where('shipping_status', 'return')->sum('total_box'), 2);
+            $totalPv = (int) $validOrders->sum('total_pv');
+            $deliveredPv = (int) $csOrders->where('shipping_status', 'terkirim')->sum('total_pv');
+            $inProcessPv = (int) $csOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_pv');
+            $returnPv = (int) $csOrders->where('shipping_status', 'return')->sum('total_pv');
+            $avgPvPerOrder = $validOrders->count() > 0 ? round($totalPv / $validOrders->count(), 1) : 0.0;
+            $pvByProduct = $this->summarizePvByProduct($validOrders);
             $grossProfit = round((float) $csOrders->sum('gross_profit'), 2);
 
             $incomingChats = (int) $csReports->sum('incoming_chats');
@@ -183,9 +222,19 @@ class TeamPerformanceService
                 'by_advertiser' => $byAdvertiser,
                 'total_orders' => $totalCount,
                 'delivered_orders' => $deliveredCount,
+                'in_process_orders' => $inProcessCount,
                 'return_orders' => $returnCount,
                 'return_rate' => $totalCount > 0 ? round(($returnCount / $totalCount) * 100, 2) : 0,
                 'total_box' => $totalBox,
+                'delivered_box' => $deliveredBox,
+                'in_process_box' => $inProcessBox,
+                'return_box' => $returnBox,
+                'total_pv' => $totalPv,
+                'delivered_pv' => $deliveredPv,
+                'in_process_pv' => $inProcessPv,
+                'return_pv' => $returnPv,
+                'avg_pv_per_order' => $avgPvPerOrder,
+                'pv_by_product' => $pvByProduct,
                 'gross_revenue' => $totalRevenue,
                 'gross_profit' => $grossProfit,
                 'incoming_chats' => $incomingChats,
@@ -241,14 +290,17 @@ class TeamPerformanceService
         ])->groupBy('advertiser_user_id');
 
         $ordersQuery = Order::withoutGlobalScope(TeamScope::class)
-            ->with('cs:id,name,cs_code')
+            ->with([
+                'cs:id,name,cs_code',
+                'items:id,order_id,product_bundle_id,item_label,box_qty,unit_pv,subtotal_pv',
+            ])
             ->whereBetween('order_date', [$startDate, $endDate]);
         if ($teamId) {
             $ordersQuery->where('team_id', $teamId);
         }
         $ordersByAdv = $ordersQuery->get([
             'id', 'team_id', 'advertiser_user_id', 'cs_user_id', 'shipping_status',
-            'total_box', 'gross_revenue', 'cogs_total', 'gross_profit',
+            'total_box', 'total_pv', 'gross_revenue', 'cogs_total', 'gross_profit',
         ])->groupBy('advertiser_user_id');
 
         $result = [];
@@ -267,9 +319,20 @@ class TeamPerformanceService
             $cpl = $totalChats > 0 ? round($adSpend / $totalChats, 2) : 0.00;
 
             $totalOrders = $advOrders->count();
+            $deliveredOrders = $advOrders->where('shipping_status', 'terkirim')->count();
+            $inProcessOrders = $advOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->count();
             $returnOrders = $advOrders->where('shipping_status', 'return')->count();
             $validOrders = $advOrders->where('shipping_status', '!=', 'return');
             $totalBox = round((float) $validOrders->sum('total_box'), 2);
+            $deliveredBox = round((float) $advOrders->where('shipping_status', 'terkirim')->sum('total_box'), 2);
+            $inProcessBox = round((float) $advOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_box'), 2);
+            $returnBox = round((float) $advOrders->where('shipping_status', 'return')->sum('total_box'), 2);
+            $totalPv = (int) $validOrders->sum('total_pv');
+            $deliveredPv = (int) $advOrders->where('shipping_status', 'terkirim')->sum('total_pv');
+            $inProcessPv = (int) $advOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_pv');
+            $returnPv = (int) $advOrders->where('shipping_status', 'return')->sum('total_pv');
+            $avgPvPerOrder = $validOrders->count() > 0 ? round($totalPv / $validOrders->count(), 1) : 0.0;
+            $pvByProduct = $this->summarizePvByProduct($validOrders);
             $grossRevenue = round((float) $validOrders->sum('gross_revenue'), 2);
             $grossProfit = round((float) $advOrders->sum('gross_profit'), 2);
             $netProfit = round($grossProfit - $adSpend, 2);
@@ -296,8 +359,16 @@ class TeamPerformanceService
                     'cs_code' => $csUser?->cs_code ?? '-',
                     'is_self_cs' => $csUser && ((int) $user->id === (int) $csUser->id),
                     'total_orders' => $csOrders->count(),
+                    'delivered_orders' => $csOrders->where('shipping_status', 'terkirim')->count(),
+                    'in_process_orders' => $csOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->count(),
                     'return_orders' => $csOrders->where('shipping_status', 'return')->count(),
                     'total_box' => round((float) $validCsOrders->sum('total_box'), 2),
+                    'delivered_box' => round((float) $csOrders->where('shipping_status', 'terkirim')->sum('total_box'), 2),
+                    'in_process_box' => round((float) $csOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_box'), 2),
+                    'return_box' => round((float) $csOrders->where('shipping_status', 'return')->sum('total_box'), 2),
+                    'total_pv' => (int) $validCsOrders->sum('total_pv'),
+                    'delivered_pv' => (int) $csOrders->where('shipping_status', 'terkirim')->sum('total_pv'),
+                    'in_process_pv' => (int) $csOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_pv'),
                     'gross_revenue' => round($csRev, 2),
                     'gross_profit' => round($csGp, 2),
                     'product_margin_percent' => $csMarginPct,
@@ -325,9 +396,20 @@ class TeamPerformanceService
                 'cpl' => $cpl,
                 'closing_rate' => $closingRate,
                 'total_orders' => $totalOrders,
+                'delivered_orders' => $deliveredOrders,
+                'in_process_orders' => $inProcessOrders,
                 'return_orders' => $returnOrders,
                 'return_rate' => $returnRate,
                 'total_box' => $totalBox,
+                'delivered_box' => $deliveredBox,
+                'in_process_box' => $inProcessBox,
+                'return_box' => $returnBox,
+                'total_pv' => $totalPv,
+                'delivered_pv' => $deliveredPv,
+                'in_process_pv' => $inProcessPv,
+                'return_pv' => $returnPv,
+                'avg_pv_per_order' => $avgPvPerOrder,
+                'pv_by_product' => $pvByProduct,
                 'gross_revenue' => $grossRevenue,
                 'gross_profit' => $grossProfit,
                 'net_profit' => $netProfit,
@@ -341,5 +423,56 @@ class TeamPerformanceService
         usort($result, fn($a, $b) => $b['net_profit'] <=> $a['net_profit']);
 
         return $result;
+    }
+
+    /**
+     * Breakdown active (non-return) PV per product/bundle sold by a specific seller.
+     *
+     * @param \Illuminate\Support\Collection<int, Order> $validOrders
+     * @return array<int, array{label: string, orders: int, box: float, total_pv: int, unit_pv: int}>
+     */
+    protected function summarizePvByProduct($validOrders): array
+    {
+        $map = [];
+
+        foreach ($validOrders as $order) {
+            $items = $order->items;
+            if ($items->isEmpty()) {
+                $key = '__other__';
+                if (! isset($map[$key])) {
+                    $map[$key] = ['label' => 'Paket Lainnya', 'orders' => 0, 'box' => 0.0, 'total_pv' => 0, 'unit_pv' => (int) $order->total_pv];
+                }
+                $map[$key]['orders']++;
+                $map[$key]['box'] += (float) $order->total_box;
+                $map[$key]['total_pv'] += (int) $order->total_pv;
+                continue;
+            }
+
+            foreach ($items as $item) {
+                $label = trim((string) ($item->item_label ?: 'Produk Lainnya'));
+                $key = mb_strtolower($label);
+                $itemPv = (int) ($item->subtotal_pv ?: $order->total_pv);
+                $unitPv = (int) ($item->unit_pv ?: $itemPv);
+
+                if (! isset($map[$key])) {
+                    $map[$key] = [
+                        'label' => $label,
+                        'orders' => 0,
+                        'box' => 0.0,
+                        'total_pv' => 0,
+                        'unit_pv' => $unitPv,
+                    ];
+                }
+
+                $map[$key]['orders']++;
+                $map[$key]['box'] = round($map[$key]['box'] + (float) $item->box_qty, 2);
+                $map[$key]['total_pv'] += $itemPv;
+            }
+        }
+
+        $rows = array_values($map);
+        usort($rows, fn ($a, $b) => $b['total_pv'] <=> $a['total_pv'] ?: $b['orders'] <=> $a['orders']);
+
+        return $rows;
     }
 }

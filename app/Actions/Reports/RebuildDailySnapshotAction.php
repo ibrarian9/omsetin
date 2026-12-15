@@ -30,9 +30,13 @@ class RebuildDailySnapshotAction
                     SUM(CASE WHEN shipping_status = 'terkirim' THEN 1 ELSE 0 END) as delivered_orders,
                     SUM(CASE WHEN shipping_status = 'return' THEN 1 ELSE 0 END) as return_orders,
                     COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN total_box ELSE 0 END), 0) as total_box,
+                    COALESCE(SUM(CASE WHEN shipping_status = 'terkirim' THEN total_box ELSE 0 END), 0) as delivered_box,
+                    COALESCE(SUM(CASE WHEN shipping_status NOT IN ('terkirim', 'return') THEN total_box ELSE 0 END), 0) as in_process_box,
+                    COALESCE(SUM(CASE WHEN shipping_status = 'return' THEN total_box ELSE 0 END), 0) as return_box,
+                    COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN total_pv ELSE 0 END), 0) as total_pv,
                     COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN gross_revenue ELSE 0 END), 0) as gross_revenue,
                     COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN cogs_total ELSE 0 END), 0) as cogs_total,
-                    COALESCE(SUM(shipping_cost), 0) as shipping_total,
+                    COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN shipping_cost ELSE 0 END), 0) as shipping_total,
                     COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN payment_fee_amount ELSE 0 END), 0) as cod_cc_fee_total,
                     COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN promo_other_cost ELSE 0 END), 0) as promo_cost_total,
                     COALESCE(SUM(CASE WHEN shipping_status = 'return' THEN gross_profit ELSE 0 END), 0) as return_profit_raw,
@@ -44,6 +48,10 @@ class RebuildDailySnapshotAction
             $deliveredOrders = (int) ($orderAgg?->delivered_orders ?? 0);
             $returnOrders = (int) ($orderAgg?->return_orders ?? 0);
             $totalBox = round((float) ($orderAgg?->total_box ?? 0), 2);
+            $deliveredBox = round((float) ($orderAgg?->delivered_box ?? 0), 2);
+            $inProcessBox = round((float) ($orderAgg?->in_process_box ?? 0), 2);
+            $returnBox = round((float) ($orderAgg?->return_box ?? 0), 2);
+            $totalPv = (int) ($orderAgg?->total_pv ?? 0);
             $grossRevenue = round((float) ($orderAgg?->gross_revenue ?? 0), 2);
             $cogsTotal = (float) ($orderAgg?->cogs_total ?? 0);
             $shippingTotal = (float) ($orderAgg?->shipping_total ?? 0);
@@ -81,6 +89,10 @@ class RebuildDailySnapshotAction
                     'delivered_orders' => $deliveredOrders,
                     'return_orders' => $returnOrders,
                     'total_box' => $totalBox,
+                    'delivered_box' => $deliveredBox,
+                    'in_process_box' => $inProcessBox,
+                    'return_box' => $returnBox,
+                    'total_pv' => $totalPv,
                     'gross_revenue' => $grossRevenue,
                     'cogs_total' => $cogsTotal,
                     'shipping_total' => $shippingTotal,

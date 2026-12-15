@@ -32,7 +32,7 @@ class SuperAdminMenuAccessTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Admin/MenuAccess')
-                ->has('menus', 15)
+                ->has('menus', 16)
                 ->has('roles', 6)
             );
 

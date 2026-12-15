@@ -36,7 +36,7 @@ class NineRouterOrderParserService
         $apiKey = $apiKeyOverride !== null && $apiKeyOverride !== '' ? $apiKeyOverride : ($config['api_key'] ?? '');
 
         try {
-            $request = Http::timeout(15)->acceptJson();
+            $request = Http::timeout(15)->withOptions(['allow_redirects' => false])->acceptJson();
             if (!empty($apiKey)) {
                 $request = $request->withToken($apiKey);
             }
@@ -121,6 +121,7 @@ class NineRouterOrderParserService
 
         try {
             $request = Http::timeout((int) ($config['timeout'] ?? 45))
+                ->withOptions(['allow_redirects' => false])
                 ->acceptJson()
                 ->asJson();
 

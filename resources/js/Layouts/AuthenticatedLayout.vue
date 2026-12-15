@@ -20,6 +20,7 @@ import {
     Users,
     Building2,
     Package,
+    PackageX,
     Menu,
     PanelLeftClose,
     PanelLeftOpen,
@@ -190,10 +191,18 @@ const navGroups: SidebarNavGroup[] = [
                 icon: FilePlus,
             },
             {
+                menuKey: 'return_tracker',
+                label: 'Tracker Return',
+                routeName: 'returns.index',
+                title: 'Pantau posisi paket return, box, sachet, ongkir balik, dan rekap per PIC',
+                active: () => route().current('returns.*'),
+                icon: PackageX,
+            },
+            {
                 menuKey: 'cs_activity',
                 label: 'Report Chat CS',
                 routeName: 'cs-activity.index',
-                title: 'Input/pantau report chat harian & Closing Rate CS',
+                title: 'Input dan pantau report chat harian serta Closing Rate CS',
                 active: () =>
                     route().current('cs-activity.index')
                     && (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('tab') !== 'whatsapp'),
@@ -201,9 +210,9 @@ const navGroups: SidebarNavGroup[] = [
             },
             {
                 menuKey: 'cs_wa_ai',
-                label: 'WA Business & ID Chat AI',
+                label: 'WA Business',
                 routeName: 'cs-activity.wa.workspace',
-                title: 'Koneksi QR WA Business, tarik chat & ekstrak ID Chat AI (.txt)',
+                title: 'Koneksi QR WA Business, tarik chat, dan ekstrak ID Chat AI',
                 active: () =>
                     route().current('cs-activity.wa.workspace')
                     || (route().current('cs-activity.index')
@@ -365,9 +374,9 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
     const editItems: SidebarNavItem[] = [
         {
             menuKey: 'cs_wa_ai',
-            label: 'WA Business & ID Chat AI',
+            label: 'WA Business',
             routeName: 'cs-activity.wa.workspace',
-            title: 'Hubungkan QR WA Business & ekstrak ID Chat AI (.txt)',
+            title: 'Hubungkan QR WA Business dan ekstrak ID Chat AI',
             active: () =>
                 route().current('cs-activity.wa.workspace')
                 || (route().current('cs-activity.index')
@@ -381,7 +390,7 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
             menuKey: 'cs_activity',
             label: 'Report Chat CS',
             routeName: 'cs-activity.index',
-            title: 'Input/ubah report chat harian CS',
+            title: 'Input dan ubah report chat harian CS',
             active: () =>
                 route().current('cs-activity.index')
                 && (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('tab') !== 'whatsapp'),
@@ -426,6 +435,16 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
             badgeTone: 'info' as const,
         },
         {
+            menuKey: 'return_tracker',
+            label: 'Tracker Return',
+            routeName: 'returns.index',
+            title: 'Pantau posisi paket return dan rekap bulanan',
+            active: () => route().current('returns.*'),
+            icon: PackageX,
+            badgeText: 'Pantau',
+            badgeTone: 'info' as const,
+        },
+        {
             menuKey: 'dashboard',
             label: 'Dashboard',
             routeName: 'dashboard',
@@ -445,7 +464,7 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
         },
     ].filter((item) => canSeeMenu(item.menuKey));
 
-    const baseCsKeys = new Set(['cs_wa_ai', 'cs_activity', 'orders_input', 'profile', 'orders_list', 'dashboard', 'guide_tutorial']);
+    const baseCsKeys = new Set(['cs_wa_ai', 'cs_activity', 'orders_input', 'return_tracker', 'profile', 'orders_list', 'dashboard', 'guide_tutorial']);
     const extraGrantedItems: SidebarNavItem[] = [];
     for (const grp of navGroups) {
         for (const item of grp.items) {
@@ -468,6 +487,91 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
 
     return groups;
 });
+
+interface MobileBottomNavItem {
+    menuKey: string;
+    label: string;
+    routeName: string;
+    active: () => boolean;
+    icon: any;
+}
+
+const mobileBottomNavCatalog: Record<string, MobileBottomNavItem> = {
+    dashboard: {
+        menuKey: 'dashboard',
+        label: 'Dashboard',
+        routeName: 'dashboard',
+        active: () => route().current('dashboard'),
+        icon: LayoutGrid,
+    },
+    orders_list: {
+        menuKey: 'orders_list',
+        label: 'Order',
+        routeName: 'orders.index',
+        active: () => route().current('orders.index') || route().current('orders.show'),
+        icon: ClipboardList,
+    },
+    orders_input: {
+        menuKey: 'orders_input',
+        label: 'Input',
+        routeName: 'orders.ai-import',
+        active: () =>
+            route().current('orders.ai-import*')
+            || route().current('orders.batch-create')
+            || route().current('orders.create'),
+        icon: FilePlus,
+    },
+    cs_wa_ai: {
+        menuKey: 'cs_wa_ai',
+        label: 'WA',
+        routeName: 'cs-activity.wa.workspace',
+        active: () =>
+            route().current('cs-activity.wa.workspace')
+            || (route().current('cs-activity.index')
+                && typeof window !== 'undefined'
+                && new URLSearchParams(window.location.search).get('tab') === 'whatsapp'),
+        icon: QrCode,
+    },
+    cs_activity: {
+        menuKey: 'cs_activity',
+        label: 'Chat CS',
+        routeName: 'cs-activity.index',
+        active: () =>
+            route().current('cs-activity.index')
+            && (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('tab') !== 'whatsapp'),
+        icon: MessageSquareCheck,
+    },
+    ads_spend: {
+        menuKey: 'ads_spend',
+        label: 'Iklan',
+        routeName: 'ads.daily-analysis',
+        active: () => route().current('ads.*'),
+        icon: PieChart,
+    },
+    finance_cod: {
+        menuKey: 'finance_cod',
+        label: 'COD',
+        routeName: 'finance.cod-reconciliation',
+        active: () => route().current('finance.cod-reconciliation') || route().current('finance.bonus-shipments'),
+        icon: Wallet,
+    },
+};
+
+const mobileBottomNavItems = computed<MobileBottomNavItem[]>(() => {
+    const priorityKeys = isPureCs.value
+        ? ['cs_wa_ai', 'orders_input', 'cs_activity', 'orders_list', 'dashboard']
+        : ['dashboard', 'orders_list', 'orders_input', 'cs_wa_ai', 'ads_spend', 'finance_cod'];
+
+    return priorityKeys
+        .filter((key) => canSeeMenu(key) && Boolean(mobileBottomNavCatalog[key]))
+        .slice(0, 4)
+        .map((key) => mobileBottomNavCatalog[key]);
+});
+
+const isMobileMenuShortcutActive = computed(() =>
+    isMobileMenuOpen.value
+    || !mobileBottomNavItems.value.some((item) => item.active())
+);
 </script>
 
 <template>
@@ -518,7 +622,7 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
                 <div v-for="group in visibleNavGroups" :key="group.label" class="space-y-1">
                     <div
                         v-if="isSidebarOpen"
-                        class="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500"
+                        class="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400"
                     >
                         {{ group.label }}
                     </div>
@@ -771,7 +875,7 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
             </div>
 
             <!-- Page Body -->
-            <main class="relative flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 max-w-full">
+            <main class="relative flex-1 w-full px-4 sm:px-6 lg:px-8 pt-5 pb-24 md:py-6 max-w-full">
                 <!-- Global Floating Screen Notifications (selalu terlihat di layar tanpa perlu scroll) -->
                 <div
                     aria-live="polite"
@@ -852,5 +956,48 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
                 <slot />
             </main>
         </div>
+
+        <!-- Mobile Bottom Navigation Bar (respects allowed_menus per role) -->
+        <nav
+            aria-label="Navigasi utama mobile"
+            class="fixed inset-x-0 bottom-0 z-30 md:hidden bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
+        >
+            <div class="flex items-stretch justify-around px-1">
+                <Link
+                    v-for="item in mobileBottomNavItems"
+                    :key="item.menuKey"
+                    :href="route(item.routeName)"
+                    @click="isMobileMenuOpen = false"
+                    class="relative flex-1 min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition"
+                    :class="item.active()
+                        ? 'text-indigo-600'
+                        : 'text-slate-500 hover:text-slate-900'"
+                >
+                    <span
+                        v-if="item.active()"
+                        class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-indigo-600"
+                    ></span>
+                    <component :is="item.icon" class="w-5 h-5 shrink-0" />
+                    <span class="truncate max-w-full leading-tight">{{ item.label }}</span>
+                </Link>
+
+                <button
+                    type="button"
+                    @click="toggleMobileMenu"
+                    aria-label="Buka semua menu navigasi"
+                    class="relative flex-1 min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition cursor-pointer"
+                    :class="isMobileMenuShortcutActive
+                        ? 'text-indigo-600'
+                        : 'text-slate-500 hover:text-slate-900'"
+                >
+                    <span
+                        v-if="isMobileMenuShortcutActive"
+                        class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-indigo-600"
+                    ></span>
+                    <Menu class="w-5 h-5 shrink-0" />
+                    <span class="truncate max-w-full leading-tight">Menu</span>
+                </button>
+            </div>
+        </nav>
     </div>
 </template>

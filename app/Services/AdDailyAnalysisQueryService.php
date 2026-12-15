@@ -149,6 +149,9 @@ class AdDailyAnalysisQueryService
                 'avgCpl' => $avgCpl,
                 'totalOrders' => $overallSales['summary']['total_orders'],
                 'totalBox' => $overallSales['summary']['total_box'],
+                'deliveredBox' => $overallSales['summary']['delivered_box'],
+                'inProcessBox' => $overallSales['summary']['in_process_box'],
+                'returnBox' => $overallSales['summary']['return_box'],
                 'totalGrossRevenue' => $overallSales['summary']['gross_revenue'],
                 'totalCogs' => $overallSales['summary']['cogs_total'],
                 'productMarginPercent' => $overallSales['summary']['product_margin_percent'],
@@ -292,13 +295,17 @@ class AdDailyAnalysisQueryService
         $totalOrders = $orderSlice->count();
         $returnOrders = $orderSlice->where('shipping_status', 'return')->count();
         $totalBox = round((float) $validOrders->sum('total_box'), 2);
+        $deliveredBox = round((float) $orderSlice->where('shipping_status', 'terkirim')->sum('total_box'), 2);
+        $inProcessBox = round((float) $orderSlice->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_box'), 2);
+        $returnBox = round((float) $orderSlice->where('shipping_status', 'return')->sum('total_box'), 2);
 
         $grossRevenue = (float) $validOrders->sum('gross_revenue');
         $cogsTotal = (float) $validOrders->sum('cogs_total');
-        $shippingTotal = (float) $orderSlice->sum('shipping_cost');
+        $shippingTotal = (float) $validOrders->sum('shipping_cost');
         $feeTotal = (float) $validOrders->sum('payment_fee_amount');
         $promoTotal = (float) $validOrders->sum('promo_other_cost');
-        $otherCostTotal = round($shippingTotal + $feeTotal + $promoTotal, 2);
+        $returnLossTotal = round(abs((float) $orderSlice->where('shipping_status', 'return')->sum('gross_profit')), 2);
+        $otherCostTotal = round($shippingTotal + $feeTotal + $promoTotal + $returnLossTotal, 2);
 
         $productMarginRp = round($grossRevenue - $cogsTotal, 2);
         $productMarginPercent = $grossRevenue > 0 ? round(($productMarginRp / $grossRevenue) * 100, 1) : 0.0;
@@ -368,7 +375,9 @@ class AdDailyAnalysisQueryService
                 'gross_revenue' => $rev,
                 'cogs_total' => $cogs,
                 'cogs_tier' => $ord->cogs_tier,
-                'other_costs' => round((float) $ord->shipping_cost + (float) $ord->payment_fee_amount + (float) $ord->promo_other_cost, 2),
+                'other_costs' => $ord->shipping_status === 'return'
+                    ? round(abs($gp), 2)
+                    : round((float) $ord->shipping_cost + (float) $ord->payment_fee_amount + (float) $ord->promo_other_cost, 2),
                 'gross_profit' => $gp,
                 'product_margin_percent' => $rev > 0 ? round((($rev - $cogs) / $rev) * 100, 1) : 0.0,
                 'order_margin_percent' => $rev > 0 ? round(($gp / $rev) * 100, 1) : 0.0,
@@ -383,6 +392,9 @@ class AdDailyAnalysisQueryService
                 'total_orders' => $totalOrders,
                 'return_orders' => $returnOrders,
                 'total_box' => $totalBox,
+                'delivered_box' => $deliveredBox,
+                'in_process_box' => $inProcessBox,
+                'return_box' => $returnBox,
                 'gross_revenue' => round($grossRevenue, 2),
                 'cogs_total' => round($cogsTotal, 2),
                 'other_costs_total' => $otherCostTotal,
@@ -421,6 +433,9 @@ class AdDailyAnalysisQueryService
                 'total_orders' => $csOrders->count(),
                 'return_orders' => $csOrders->where('shipping_status', 'return')->count(),
                 'total_box' => round((float) $validCsOrders->sum('total_box'), 2),
+                'delivered_box' => round((float) $csOrders->where('shipping_status', 'terkirim')->sum('total_box'), 2),
+                'in_process_box' => round((float) $csOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_box'), 2),
+                'return_box' => round((float) $csOrders->where('shipping_status', 'return')->sum('total_box'), 2),
                 'gross_revenue' => round($csRev, 2),
                 'gross_profit' => round($csGp, 2),
                 'product_margin_percent' => $csRev > 0 ? round((($csRev - $csCogs) / $csRev) * 100, 1) : 0.0,

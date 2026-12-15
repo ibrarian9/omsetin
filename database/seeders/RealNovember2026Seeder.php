@@ -134,6 +134,7 @@ class RealNovember2026Seeder extends Seeder
                 $shippingCost = (float) ($row['shipping_cost'] ?? 0);
                 $promoOtherCost = (float) ($row['promo_other_cost'] ?? 0);
                 $totalBox = (float) $bundle->total_box;
+                $totalPv = $calculator->resolveBundlePv($bundle);
 
                 $statusRaw = mb_strtolower(trim((string) ($row['shipping_status'] ?? 'dalam_proses')));
                 $shippingStatus = match (true) {
@@ -194,6 +195,7 @@ class RealNovember2026Seeder extends Seeder
                     'payment_fee_amount' => $paymentFee,
                     'promo_other_cost' => $promoOtherCost,
                     'total_box' => $totalBox,
+                    'total_pv' => $totalPv,
                     'gross_profit' => $grossProfit,
                     'pending_payout_amount' => $pendingPayout,
                     'reconciliation_status' => 'unreconciled',
@@ -207,6 +209,8 @@ class RealNovember2026Seeder extends Seeder
                     'item_label' => $bundle->name,
                     'qty' => 1,
                     'box_qty' => $totalBox,
+                    'unit_pv' => $totalPv,
+                    'subtotal_pv' => $totalPv,
                     'unit_selling_price' => $grossRevenue,
                     'unit_cogs_price' => $cogsTotal,
                     'subtotal_revenue' => $grossRevenue,

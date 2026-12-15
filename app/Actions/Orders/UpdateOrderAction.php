@@ -38,9 +38,13 @@ class UpdateOrderAction
         $advUserId = !empty($validated['advertiser_user_id']) ? (int) $validated['advertiser_user_id'] : null;
         $grossRevenue = (float) $bundle->selling_price;
         $shippingCost = (float) $validated['shipping_cost'];
-        $promoOtherCost = (float) ($validated['promo_other_cost'] ?? $bundle->default_promo_cost);
+        $promoOtherCost = $this->calculator->normalizePromoOtherCost(
+            (float) ($validated['promo_other_cost'] ?? $bundle->default_promo_cost),
+            $validated['shipping_status']
+        );
         $totalBox = (float) $bundle->total_box;
-        $paymentFee = $this->calculator->calculatePaymentFee($paymentMethod, $grossRevenue);
+        $totalPv = $this->calculator->resolveBundlePv($bundle);
+        $paymentFee = $this->calculator->calculatePaymentFee($paymentMethod, $grossRevenue, $validated['shipping_status']);
         $newDate = Carbon::parse($validated['order_date'])->toDateString();
 
         [$lockedOrder, $beforeSnapshot, $grossProfit] = DB::transaction(function () use (
@@ -54,6 +58,7 @@ class UpdateOrderAction
             $shippingCost,
             $promoOtherCost,
             $totalBox,
+            $totalPv,
             $paymentFee,
             $newDate
         ) {
@@ -90,7 +95,8 @@ class UpdateOrderAction
                 $shippingCost,
                 $paymentFee,
                 $promoOtherCost,
-                $courier
+                $courier,
+                $paymentMethod
             );
             $pendingPayout = $this->calculator->calculatePendingPayout(
                 $paymentMethod,
@@ -132,6 +138,7 @@ class UpdateOrderAction
                 'payment_fee_amount' => $paymentFee,
                 'promo_other_cost' => $promoOtherCost,
                 'total_box' => $totalBox,
+                'total_pv' => $totalPv,
                 'gross_profit' => $grossProfit,
                 'pending_payout_amount' => $pendingPayout,
                 'jd_payout_status' => $jdPayoutStatus,
@@ -146,6 +153,8 @@ class UpdateOrderAction
                     'product_bundle_id' => $bundle->id,
                     'item_label' => $bundle->name,
                     'box_qty' => $totalBox,
+                    'unit_pv' => $totalPv,
+                    'subtotal_pv' => $totalPv,
                     'unit_selling_price' => $grossRevenue,
                     'unit_cogs_price' => $cogsTotal,
                     'subtotal_revenue' => $grossRevenue,
@@ -159,6 +168,8 @@ class UpdateOrderAction
                     'item_label' => $bundle->name,
                     'qty' => 1,
                     'box_qty' => $totalBox,
+                    'unit_pv' => $totalPv,
+                    'subtotal_pv' => $totalPv,
                     'unit_selling_price' => $grossRevenue,
                     'unit_cogs_price' => $cogsTotal,
                     'subtotal_revenue' => $grossRevenue,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Link } from '@inertiajs/vue3';
 import { Crown, ExternalLink, ShoppingBag, Users, X } from 'lucide-vue-next';
-import { calcAvgPerOrder, calcRatioPercent, formatBox } from '@/utils/number';
+import { calcAvgPerOrder, calcRatioPercent, formatBox, formatPv } from '@/utils/number';
 import { formatFullCurrency } from '@/utils/chart';
 import {
     cogsTierLabel,
@@ -10,6 +10,7 @@ import {
     roasBadgeClass,
 } from '@/utils/performance';
 import { useEscapeKey } from '@/composables/useEscapeKey';
+import BoxStatusPills from '@/Components/BoxStatusPills.vue';
 
 const props = defineProps<{
     adv: any | null;
@@ -104,6 +105,9 @@ useEscapeKey(() => {
                                     {{ adv.total_orders }} Order
                                     <span class="text-indigo-600">({{ formatBox(adv.total_box) }} Box)</span>
                                 </div>
+                                <div class="text-[11px] font-bold font-mono text-violet-700 mt-0.5">
+                                    {{ formatPv(adv.total_pv || 0) }} PV
+                                </div>
                             </div>
                             <div class="text-right">
                                 <div class="text-[10px] text-slate-400 font-semibold uppercase">Rata-rata / Order</div>
@@ -112,6 +116,12 @@ useEscapeKey(() => {
                                 </div>
                             </div>
                         </div>
+                        <BoxStatusPills
+                            :delivered="adv.delivered_box"
+                            :in-process="adv.in_process_box"
+                            :returned="adv.return_box"
+                            compact
+                        />
                     </div>
 
                     <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
@@ -257,6 +267,14 @@ useEscapeKey(() => {
                                     <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                         <div class="font-bold text-slate-900">{{ cs.total_orders }} Order</div>
                                         <div class="text-xs font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box</div>
+                                        <BoxStatusPills
+                                            :delivered="cs.delivered_box"
+                                            :in-process="cs.in_process_box"
+                                            :returned="cs.return_box"
+                                            compact
+                                            align="center"
+                                            class="mt-1"
+                                        />
                                     </td>
                                     <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                         <span

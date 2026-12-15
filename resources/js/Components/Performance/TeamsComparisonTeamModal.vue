@@ -5,6 +5,7 @@ import { calcAvgPerOrder, calcRatioPercent, formatBox } from '@/utils/number';
 import { formatFullCurrency } from '@/utils/chart';
 import { roasBadgeClass } from '@/utils/performance';
 import { useEscapeKey } from '@/composables/useEscapeKey';
+import BoxStatusPills from '@/Components/BoxStatusPills.vue';
 
 const props = defineProps<{
     team: any | null;
@@ -81,6 +82,12 @@ useEscapeKey(() => {
                             <span class="font-bold text-slate-700">{{ team.total_orders }} Order ({{ formatBox(team.total_box) }} Box)</span>
                             <span class="font-mono text-slate-500">{{ formatFullCurrency(calcAvgPerOrder(team.gross_revenue, team.total_orders)) }}/ord</span>
                         </div>
+                        <BoxStatusPills
+                            :delivered="team.delivered_box"
+                            :in-process="team.in_process_box"
+                            :returned="team.return_box"
+                            compact
+                        />
                     </div>
 
                     <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5">

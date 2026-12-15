@@ -1,6 +1,5 @@
-import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
-import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, type Auth } from 'firebase/auth';
+import type { FirebaseApp } from 'firebase/app';
+import type { Auth } from 'firebase/auth';
 
 const firebaseConfig = {
     apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -16,28 +15,34 @@ const isFirebaseAuthEnabled = Boolean(
     firebaseConfig.apiKey && firebaseConfig.authDomain && firebaseConfig.projectId
 );
 
-let app: FirebaseApp | null = null;
-let auth: Auth | null = null;
-let analytics: Analytics | null = null;
+let cachedApp: FirebaseApp | null = null;
+let cachedAuth: Auth | null = null;
 
-if (isFirebaseAuthEnabled) {
-    app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-    auth = getAuth(app);
-
-    // Initialize Analytics if supported in this browser environment
-    if (typeof window !== 'undefined') {
-        isSupported().then((supported) => {
-            if (supported && app) {
-                analytics = getAnalytics(app);
-            }
-        });
+async function resolveFirebaseAuth(): Promise<Auth> {
+    if (!isFirebaseAuthEnabled) {
+        throw new Error('Konfigurasi Firebase Auth pada frontend belum lengkap.');
     }
+
+    if (cachedAuth) {
+        return cachedAuth;
+    }
+
+    const [{ initializeApp, getApps }, { getAuth }] = await Promise.all([
+        import('firebase/app'),
+        import('firebase/auth'),
+    ]);
+
+    cachedApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+    cachedAuth = getAuth(cachedApp);
+
+    return cachedAuth;
 }
 
 export async function signInWithFirebaseGoogle(): Promise<string> {
-    if (!auth) {
-        throw new Error('Konfigurasi Firebase Auth pada frontend belum lengkap.');
-    }
+    const [auth, { GoogleAuthProvider, signInWithPopup, signOut }] = await Promise.all([
+        resolveFirebaseAuth(),
+        import('firebase/auth'),
+    ]);
 
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
@@ -70,4 +75,4 @@ export async function signInWithFirebaseGoogle(): Promise<string> {
     }
 }
 
-export { app, auth, analytics, firebaseConfig, isFirebaseAuthEnabled };
+export { firebaseConfig, isFirebaseAuthEnabled };

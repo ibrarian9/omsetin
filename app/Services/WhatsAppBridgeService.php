@@ -12,9 +12,29 @@ use Throwable;
  */
 class WhatsAppBridgeService
 {
+    protected const INSECURE_DEFAULT_SECRET = 'omsetin-local-wa-bridge-secret';
+
     public function isEnabled(): bool
     {
         return (bool) config('services.whatsapp_bridge.enabled', true);
+    }
+
+    public function hasUnsafeProductionSecret(): bool
+    {
+        if (! app()->isProduction()) {
+            return false;
+        }
+
+        $secret = trim((string) config('services.whatsapp_bridge.secret', ''));
+
+        return $secret === '' || $secret === self::INSECURE_DEFAULT_SECRET || strlen($secret) < 16;
+    }
+
+    protected function resolveSecret(): string
+    {
+        $secret = trim((string) config('services.whatsapp_bridge.secret', ''));
+
+        return $secret !== '' ? $secret : self::INSECURE_DEFAULT_SECRET;
     }
 
     /**
@@ -56,7 +76,7 @@ class WhatsAppBridgeService
     protected function client(): PendingRequest
     {
         $baseUrl = rtrim((string) config('services.whatsapp_bridge.url', 'http://127.0.0.1:3100'), '/');
-        $secret = (string) config('services.whatsapp_bridge.secret', 'omsetin-local-wa-bridge-secret');
+        $secret = $this->resolveSecret();
         $timeout = max(5, (int) config('services.whatsapp_bridge.timeout', 25));
 
         return Http::baseUrl($baseUrl)
@@ -78,6 +98,14 @@ class WhatsAppBridgeService
                 'ok' => false,
                 'reachable' => false,
                 'error' => 'WA Bridge dinonaktifkan pada konfigurasi server.',
+            ];
+        }
+
+        if ($this->hasUnsafeProductionSecret()) {
+            return [
+                'ok' => false,
+                'reachable' => false,
+                'error' => 'WA_BRIDGE_SECRET di server production belum dikonfigurasi dengan aman (minimal 16 karakter & bukan nilai default).',
             ];
         }
 
@@ -186,6 +214,14 @@ class WhatsAppBridgeService
                 'ok' => false,
                 'reachable' => false,
                 'error' => 'WA Bridge dinonaktifkan pada konfigurasi server.',
+            ];
+        }
+
+        if ($this->hasUnsafeProductionSecret()) {
+            return [
+                'ok' => false,
+                'reachable' => false,
+                'error' => 'WA_BRIDGE_SECRET di server production belum dikonfigurasi dengan aman (minimal 16 karakter & bukan nilai default).',
             ];
         }
 

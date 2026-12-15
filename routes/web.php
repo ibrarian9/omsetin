@@ -6,6 +6,7 @@ use App\Http\Controllers\AdDailyMetricController;
 use App\Http\Controllers\AiOrderImportController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\Auth\GoogleAuthController;
+use App\Http\Controllers\CsGoogleContactsController;
 use App\Http\Controllers\CsReportController;
 use App\Http\Controllers\CsWhatsappChatController;
 use App\Http\Controllers\DashboardController;
@@ -14,6 +15,7 @@ use App\Http\Controllers\GuideController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ReturnTrackerController;
 use App\Http\Controllers\TeamController;
 use App\Http\Controllers\TeamPerformanceController;
 use App\Services\MenuAccessService;
@@ -66,9 +68,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::middleware('menu:cs_wa_ai')->group(function () {
         Route::get('/wa-business', [CsReportController::class, 'waWorkspace'])->name('cs-activity.wa.workspace');
         Route::get('/cs-activity/wa/status', [CsWhatsappChatController::class, 'status'])->name('cs-activity.wa.status');
-        Route::post('/cs-activity/wa/connect', [CsWhatsappChatController::class, 'connect'])->name('cs-activity.wa.connect');
-        Route::post('/cs-activity/wa/disconnect', [CsWhatsappChatController::class, 'disconnect'])->name('cs-activity.wa.disconnect');
-        Route::post('/cs-activity/wa/fetch-history', [CsWhatsappChatController::class, 'fetchHistory'])->name('cs-activity.wa.fetch-history');
+        Route::post('/cs-activity/wa/connect', [CsWhatsappChatController::class, 'connect'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.connect');
+        Route::post('/cs-activity/wa/disconnect', [CsWhatsappChatController::class, 'disconnect'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.disconnect');
+        Route::post('/cs-activity/wa/fetch-history', [CsWhatsappChatController::class, 'fetchHistory'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.fetch-history');
         Route::patch('/cs-activity/wa/cs-phone', [CsWhatsappChatController::class, 'updateCsPhone'])->name('cs-activity.wa.cs-phone.update');
         Route::get('/cs-activity/wa/preview-txt', [CsWhatsappChatController::class, 'previewBridgeTxt'])->name('cs-activity.wa.preview-txt');
         Route::post('/cs-activity/wa/analyze', [CsWhatsappChatController::class, 'analyzeAndStore'])
@@ -79,10 +87,35 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->name('cs-activity.wa.sync-report');
         Route::get('/cs-activity/wa/exports/{export}/download-txt', [CsWhatsappChatController::class, 'downloadTxt'])->name('cs-activity.wa.exports.download-txt');
         Route::get('/cs-activity/wa/leads/export', [CsWhatsappChatController::class, 'exportSpreadsheet'])->name('cs-activity.wa.leads.export');
-        Route::post('/cs-activity/wa/leads/bulk-destroy', [CsWhatsappChatController::class, 'bulkDestroyLeads'])->name('cs-activity.wa.leads.bulk-destroy');
-        Route::post('/cs-activity/wa/leads/destroy-all', [CsWhatsappChatController::class, 'destroyAllLeads'])->name('cs-activity.wa.leads.destroy-all');
+        Route::post('/cs-activity/wa/leads/bulk-destroy', [CsWhatsappChatController::class, 'bulkDestroyLeads'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.leads.bulk-destroy');
+        Route::post('/cs-activity/wa/leads/destroy-all', [CsWhatsappChatController::class, 'destroyAllLeads'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.leads.destroy-all');
         Route::delete('/cs-activity/wa/leads/{lead}', [CsWhatsappChatController::class, 'destroyLead'])->name('cs-activity.wa.leads.destroy');
-        Route::post('/cs-activity/wa/cs-phones/purge', [CsWhatsappChatController::class, 'destroyCsPhone'])->name('cs-activity.wa.cs-phones.purge');
+        Route::post('/cs-activity/wa/cs-phones/purge', [CsWhatsappChatController::class, 'destroyCsPhone'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.cs-phones.purge');
+
+        // Auto-Save Kontak WA ke Google Contacts (OAuth + People API + VCF fallback)
+        Route::get('/cs-activity/wa/google-contacts/connect', [CsGoogleContactsController::class, 'connect'])
+            ->name('cs-activity.wa.google-contacts.connect');
+        Route::post('/cs-activity/wa/google-contacts/disconnect', [CsGoogleContactsController::class, 'disconnect'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.google-contacts.disconnect');
+        Route::patch('/cs-activity/wa/google-contacts/settings', [CsGoogleContactsController::class, 'updateSettings'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.google-contacts.settings');
+        Route::post('/cs-activity/wa/google-contacts/preview', [CsGoogleContactsController::class, 'preview'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.google-contacts.preview');
+        Route::post('/cs-activity/wa/google-contacts/sync', [CsGoogleContactsController::class, 'sync'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.google-contacts.sync');
+        Route::post('/cs-activity/wa/google-contacts/download-vcf', [CsGoogleContactsController::class, 'downloadVcf'])
+            ->middleware('throttle:wa-actions')
+            ->name('cs-activity.wa.google-contacts.download-vcf');
     });
 
     // Input Order (Satuan, Batch & AI Paste Chat) — didefinisikan sebelum wildcard /orders/{order}
@@ -136,10 +169,23 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('/finance/bonus-shipments/{shipment}/status', [FinanceController::class, 'updateBonusStatus'])->name('finance.bonus-shipments.status');
     });
 
+    // Tracker Return (Posisi Paket Return, Box & Sachet, Ongkir Balik, & Rekap Bulanan)
+    Route::middleware('menu:return_tracker')->group(function () {
+        Route::get('/returns', [ReturnTrackerController::class, 'index'])->name('returns.index');
+        Route::post('/returns', [ReturnTrackerController::class, 'store'])->name('returns.store');
+        Route::post('/returns/sync-from-orders', [ReturnTrackerController::class, 'syncFromOrders'])->name('returns.sync-orders');
+        Route::get('/returns/export', [ReturnTrackerController::class, 'exportCsv'])->name('returns.export');
+        Route::patch('/returns/{returnShipment}', [ReturnTrackerController::class, 'update'])->name('returns.update');
+        Route::patch('/returns/{returnShipment}/status', [ReturnTrackerController::class, 'updateStatus'])->name('returns.update-status');
+        Route::delete('/returns/{returnShipment}', [ReturnTrackerController::class, 'destroy'])->name('returns.destroy');
+    });
+
     // Products & Bundles
-    Route::get('/products', [ProductController::class, 'index'])
-        ->middleware('menu:products')
-        ->name('products.index');
+    Route::middleware('menu:products')->group(function () {
+        Route::get('/products', [ProductController::class, 'index'])->name('products.index');
+        Route::patch('/products/{product}/pv', [ProductController::class, 'updateProductPv'])->name('products.update-pv');
+        Route::patch('/product-bundles/{bundle}/pv', [ProductController::class, 'updateBundlePv'])->name('product-bundles.update-pv');
+    });
 
     // Tutorial & FAQ
     Route::get('/tutorial', [GuideController::class, 'index'])

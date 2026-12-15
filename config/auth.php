@@ -126,7 +126,7 @@ return [
     */
 
     'allow_public_registration' => filter_var(
-        env('AUTH_ALLOW_PUBLIC_REGISTRATION', true),
+        env('AUTH_ALLOW_PUBLIC_REGISTRATION', env('APP_ENV', 'production') !== 'production'),
         FILTER_VALIDATE_BOOL
     ),
 

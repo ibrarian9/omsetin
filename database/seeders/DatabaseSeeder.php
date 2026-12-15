@@ -14,7 +14,8 @@ class DatabaseSeeder extends Seeder
         $this->call([
             MasterDataSeeder::class,
             UserAndTeamSeeder::class,
-            RealNovember2026Seeder::class,
+            ReportAkuntanAzizTerbaruSeeder::class,
+            TrackerReturnAzizTeamSeeder::class,
         ]);
 
         if (app()->environment('local')) {

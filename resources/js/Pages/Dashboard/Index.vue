@@ -4,7 +4,7 @@ import { Head, Link, Deferred, router } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import { TrendingUp, TrendingDown, ExternalLink } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
-import { formatBox } from '@/utils/number';
+import { formatBox, formatPv } from '@/utils/number';
 import {
     formatShortChartDate,
     formatFullCurrency,
@@ -208,7 +208,7 @@ const trendChartConfig = computed(() => {
                             <TrendingDown v-else class="w-4 h-4 shrink-0" />
                             <span>{{ summary.is_profitable_after_ads ? 'Performa Untung' : 'Performa Buntung' }}</span>
                         </span>
-                        <span class="text-xs opacity-90">Periode: {{ summary.period.start_date }} s/d {{ summary.period.end_date }}</span>
+                        <span class="text-xs opacity-90">{{ formatDate(summary.period.start_date) }} &ndash; {{ formatDate(summary.period.end_date) }}</span>
                     </div>
                     <div class="mt-2 text-3xl font-black tracking-tight">
                         {{ formatCurrency(summary.net_profit_after_ads) }}
@@ -251,47 +251,81 @@ const trendChartConfig = computed(() => {
                 </div>
 
                 <div class="om-kpi-card border-t-violet-500">
-                    <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Box Terjual</div>
-                    <div class="text-2xl font-extrabold text-indigo-600 mt-2">{{ formatBox(summary.total_box) }} Box</div>
-                    <div class="text-xs text-slate-500 mt-2 pt-2 border-t border-slate-100">{{ summary.total_orders }} Transaksi / <strong class="text-emerald-700">{{ summary.delivered_orders }} Terkirim</strong></div>
+                    <div class="text-xs font-bold text-slate-600 uppercase tracking-wider">Total Box &amp; PV Aktif</div>
+                    <div class="flex items-baseline gap-2 mt-2">
+                        <span class="text-2xl font-extrabold text-indigo-600">{{ formatBox(summary.total_box) }} Box</span>
+                        <span class="text-xs font-extrabold font-mono text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded-full">
+                            {{ formatPv(summary.total_pv || 0) }} PV
+                        </span>
+                    </div>
+                    <div class="text-xs text-slate-600 mt-2 pt-2 border-t border-slate-100">
+                        {{ summary.total_orders }} Transaksi &bull; <strong class="text-emerald-700">{{ summary.delivered_orders }} Terkirim</strong>
+                    </div>
                 </div>
 
                 <div class="om-kpi-card border-t-sky-500">
-                    <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">Leads &amp; Biaya / Chat • CPL</div>
+                    <div class="text-xs font-bold text-slate-600 uppercase tracking-wider">Biaya per Chat (CPL)</div>
                     <div class="text-2xl font-extrabold font-mono text-slate-900 mt-2">{{ formatCurrency(summary.cpl) }}</div>
-                    <div class="text-xs text-slate-500 mt-2 pt-2 border-t border-slate-100">{{ summary.total_chats }} Total Chat • CR: <strong>{{ summary.closing_rate }}%</strong></div>
+                    <div class="text-xs text-slate-600 mt-2 pt-2 border-t border-slate-100">{{ summary.total_chats }} Chat &bull; CR <strong>{{ summary.closing_rate }}%</strong></div>
                 </div>
             </div>
 
-            <!-- Secondary Metrics Row -->
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div class="om-card-tile bg-white shadow-2xs border-slate-300/80">
-                    <div class="text-xs font-semibold text-slate-500">Biaya Ongkir Total</div>
-                    <div class="text-lg font-extrabold font-mono text-slate-800 mt-1">{{ formatCurrency(summary.shipping_total) }}</div>
-                </div>
-                <div class="om-card-tile bg-white shadow-2xs border-slate-300/80">
-                    <div class="text-xs font-semibold text-slate-500">Biaya COD &amp; CC 3,33%</div>
-                    <div class="text-lg font-extrabold font-mono text-slate-800 mt-1">{{ formatCurrency(summary.cod_cc_fee_total) }}</div>
-                </div>
-                <div class="om-card-tile bg-white shadow-2xs border-slate-300/80">
-                    <div class="text-xs font-semibold text-slate-500">Rasio Return &amp; Kerugian</div>
-                    <div class="text-lg font-extrabold font-mono text-rose-600 mt-1">
-                        {{ summary.return_rate }}% ({{ formatCurrency(summary.return_loss_total) }})
+            <!-- Status Box Strip (Terkirim, Dalam Proses, Return) -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div class="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-2xs flex items-center justify-between gap-3">
+                    <div>
+                        <div class="text-xs font-bold text-emerald-800">Box Berhasil Terkirim</div>
+                        <div class="text-2xl font-black font-mono text-emerald-900 mt-1">{{ formatBox(summary.delivered_box) }} <span class="text-xs font-sans font-bold">Box</span></div>
+                        <div class="text-xs text-emerald-800/80 mt-0.5">{{ summary.delivered_orders || 0 }} paket terkirim</div>
                     </div>
+                    <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                        Terkirim
+                    </span>
                 </div>
-                <div class="om-card-tile bg-white shadow-2xs border-slate-300/80">
-                    <div class="text-xs font-semibold text-slate-500">Piutang COD Tertahan</div>
-                    <div class="text-lg font-extrabold font-mono text-amber-600 mt-1">{{ formatCurrency(summary.pending_payout_total) }}</div>
+
+                <div class="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 shadow-2xs flex items-center justify-between gap-3">
+                    <div>
+                        <div class="text-xs font-bold text-amber-900">Box Masih Dalam Proses</div>
+                        <div class="text-2xl font-black font-mono text-amber-950 mt-1">{{ formatBox(summary.in_process_box) }} <span class="text-xs font-sans font-bold">Box</span></div>
+                        <div class="text-xs text-amber-900/80 mt-0.5">{{ summary.in_process_orders || 0 }} paket masih berjalan</div>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900">
+                        Proses
+                    </span>
+                </div>
+
+                <div class="rounded-2xl border border-rose-200 bg-rose-50/60 p-4 shadow-2xs flex items-center justify-between gap-3">
+                    <div>
+                        <div class="text-xs font-bold text-rose-800">Box Return</div>
+                        <div class="text-2xl font-black font-mono text-rose-900 mt-1">{{ formatBox(summary.return_box) }} <span class="text-xs font-sans font-bold">Box</span></div>
+                        <div class="text-xs text-rose-800/80 mt-0.5">{{ summary.return_orders || 0 }} paket ({{ summary.return_rate }}%) &bull; Rugi {{ formatCurrency(summary.return_loss_total) }}</div>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800">
+                        Return
+                    </span>
                 </div>
             </div>
 
-            <!-- 3. Chart: Trend Untung/Buntung Harian -->
+            <!-- Compact Operational Costs Bar (tanpa duplikasi kartu return) -->
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+                <div class="px-5 py-3.5 flex items-center justify-between gap-3">
+                    <span class="text-xs font-semibold text-slate-600">Ongkir Non-Return</span>
+                    <span class="text-base font-extrabold font-mono text-slate-900">{{ formatCurrency(summary.shipping_total) }}</span>
+                </div>
+                <div class="px-5 py-3.5 flex items-center justify-between gap-3">
+                    <span class="text-xs font-semibold text-slate-600">Biaya COD 3,33%</span>
+                    <span class="text-base font-extrabold font-mono text-slate-900">{{ formatCurrency(summary.cod_cc_fee_total) }}</span>
+                </div>
+                <div class="px-5 py-3.5 flex items-center justify-between gap-3">
+                    <span class="text-xs font-semibold text-slate-600">Piutang COD Tertahan</span>
+                    <span class="text-base font-extrabold font-mono text-amber-700">{{ formatCurrency(summary.pending_payout_total) }}</span>
+                </div>
+            </div>
+
+            <!-- 3. Chart: Trend Untung Harian -->
             <div class="om-panel p-6">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4 pb-3 border-b border-slate-200">
-                    <div>
-                        <h3 class="text-base font-bold text-slate-900">Grafik Laba Kotor vs Spend Iklan Harian</h3>
-                        <p class="text-xs text-slate-500 mt-0.5">Arahkan kursor pada titik tanggal untuk melihat rincian nominal Rupiah per hari</p>
-                    </div>
+                    <h3 class="text-base font-bold text-slate-900">Grafik Laba Kotor vs Spend Iklan Harian</h3>
                     <div class="flex flex-wrap items-center gap-2">
                         <span class="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1 rounded-full w-fit">
                             {{ formatDate(summary.period.start_date) }} - {{ formatDate(summary.period.end_date) }}

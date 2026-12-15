@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\CsGoogleContactsController;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\FirebaseTokenVerifier;
@@ -84,7 +85,15 @@ class GoogleAuthController extends Controller
     {
         $mode = session('google_auth_mode', 'login');
         $linkUserId = session('google_link_user_id');
-        session()->forget(['google_auth_mode', 'google_link_user_id']);
+        $waContactsContext = session('google_contacts_connect_context');
+        session()->forget(['google_auth_mode', 'google_link_user_id', 'google_contacts_connect_context']);
+
+        if ($mode === 'wa_contacts') {
+            return app(CsGoogleContactsController::class)->handleOAuthCallback(
+                $request,
+                is_array($waContactsContext) ? $waContactsContext : null
+            );
+        }
 
         if ($mode === 'link') {
             return $this->handleLinkCallback($request, $linkUserId);

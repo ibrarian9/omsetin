@@ -19,7 +19,7 @@ function loadEnvOverrides() {
         const eqIdx = trimmed.indexOf('=');
         if (eqIdx === -1) continue;
         const key = trimmed.slice(0, eqIdx).trim();
-        if (!key.startsWith('WA_BRIDGE_')) continue;
+        if (!key.startsWith('WA_BRIDGE_') && key !== 'APP_ENV') continue;
         if (process.env[key] !== undefined && process.env[key] !== '') continue;
         let val = trimmed.slice(eqIdx + 1).trim();
         if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
@@ -31,9 +31,32 @@ function loadEnvOverrides() {
 
 loadEnvOverrides();
 
+const INSECURE_DEFAULT_SECRET = 'omsetin-local-wa-bridge-secret';
+const IS_PRODUCTION =
+    String(process.env.NODE_ENV || process.env.APP_ENV || '')
+        .trim()
+        .toLowerCase() === 'production';
+
+function resolveBridgeSecret() {
+    const raw = String(process.env.WA_BRIDGE_SECRET || '').trim();
+    if (IS_PRODUCTION) {
+        if (!raw || raw === INSECURE_DEFAULT_SECRET || raw.length < 16) {
+            throw new Error(
+                '[wa-bridge] WA_BRIDGE_SECRET wajib disetel (minimal 16 karakter & bukan nilai default) pada environment production.'
+            );
+        }
+        return raw;
+    }
+    if (!raw) {
+        console.warn('[wa-bridge] WA_BRIDGE_SECRET belum disetel; memakai secret dev lokal.');
+        return INSECURE_DEFAULT_SECRET;
+    }
+    return raw;
+}
+
 export const HOST = process.env.WA_BRIDGE_HOST || '127.0.0.1';
 export const PORT = Number(process.env.WA_BRIDGE_PORT || 3100);
-export const SECRET = process.env.WA_BRIDGE_SECRET || 'omsetin-local-wa-bridge-secret';
+export const SECRET = resolveBridgeSecret();
 export const TIMEZONE = process.env.WA_BRIDGE_TIMEZONE || 'Asia/Jakarta';
 export const RETENTION_DAYS = Math.max(1, Number(process.env.WA_BRIDGE_RETENTION_DAYS || 365));
 export const SYNC_FULL_HISTORY = process.env.WA_BRIDGE_SYNC_FULL_HISTORY !== 'false';

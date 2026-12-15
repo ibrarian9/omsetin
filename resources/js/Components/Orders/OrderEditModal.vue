@@ -109,6 +109,15 @@ function submit() {
             </div>
 
             <form @submit.prevent="submit" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+                <div
+                    v-if="form.shipping_status === 'return'"
+                    class="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[11px] text-rose-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1"
+                >
+                    <span>
+                        <strong>Mode Return:</strong> Biaya return COD otomatis dihitung <strong>2× ongkir ({{ formatFullCurrency(Number(form.shipping_cost || 0) * 2) }})</strong> tanpa biaya COD, HPP, atau biaya lainnya.
+                    </span>
+                    <span class="font-mono font-extrabold text-rose-700 shrink-0">-{{ formatFullCurrency(Number(form.shipping_cost || 0) * 2) }}</span>
+                </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">Tanggal Order *</label>
@@ -170,8 +179,17 @@ function submit() {
                         <input type="number" min="0" v-model.number="form.shipping_cost" class="w-full text-xs rounded-xl border-slate-300 py-2 font-mono" required />
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-700 mb-1">Promo / Biaya Lain (Rp)</label>
-                        <input type="number" min="0" v-model.number="form.promo_other_cost" class="w-full text-xs rounded-xl border-slate-300 py-2 font-mono" />
+                        <label class="block font-bold text-slate-700 mb-1">
+                            Promo / Biaya Lain (Rp)
+                            <span v-if="form.shipping_status === 'return'" class="text-[10px] font-semibold text-rose-600 ml-1">(Rp 0 saat Return)</span>
+                        </label>
+                        <input
+                            type="number"
+                            min="0"
+                            v-model.number="form.promo_other_cost"
+                            :disabled="form.shipping_status === 'return'"
+                            class="w-full text-xs rounded-xl border-slate-300 py-2 font-mono disabled:bg-slate-100 disabled:text-slate-400"
+                        />
                     </div>
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">No. Resi / AWB</label>

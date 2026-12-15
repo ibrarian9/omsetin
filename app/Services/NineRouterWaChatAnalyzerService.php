@@ -241,7 +241,10 @@ class NineRouterWaChatAnalyzerService
         int $timeout
     ): array {
         try {
-            $request = Http::timeout(max(10, $timeout))->acceptJson()->asJson();
+            $request = Http::timeout(max(10, $timeout))
+                ->withOptions(['allow_redirects' => false])
+                ->acceptJson()
+                ->asJson();
             if ($apiKey !== '') {
                 $request = $request->withToken($apiKey);
             }

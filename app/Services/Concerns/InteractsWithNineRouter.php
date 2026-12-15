@@ -25,9 +25,12 @@ trait InteractsWithNineRouter
     ];
 
     /**
-     * Validate that an AI endpoint base URL uses HTTP(S) and never targets metadata or disallowed internal hosts.
+     * Validate that an AI endpoint base URL uses HTTP(S) and never targets metadata or disallowed internal hosts,
+     * including hostnames whose DNS records resolve to private/loopback/link-local addresses.
+     *
+     * @param  (callable(string): array<int, string>)|null  $dnsResolver
      */
-    public static function validateExternalBaseUrl(?string $value, bool $allowPrivate = false): ?string
+    public static function validateExternalBaseUrl(?string $value, bool $allowPrivate = false, ?callable $dnsResolver = null): ?string
     {
         $trimmed = trim((string) $value);
         if ($trimmed === '') {
@@ -67,30 +70,11 @@ trait InteractsWithNineRouter
 
         $long = ip2long($host);
         if ($long !== false) {
-            $normalizedIpv4 = long2ip($long);
-            if (str_starts_with($normalizedIpv4, '169.254.') || $normalizedIpv4 === '0.0.0.0') {
-                return 'Base URL mengarah ke alamat IP terlarang.';
-            }
-            if (!$allowPrivate && filter_var($normalizedIpv4, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-                return 'Base URL internal/private tidak diizinkan kecuali NINEROUTER_ALLOW_PRIVATE_URLS diaktifkan.';
-            }
-
-            return null;
+            return static::validateResolvedIpAddress(long2ip($long), $allowPrivate);
         }
 
         if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-            $packed = @inet_pton($host);
-            if ($packed !== false && strlen($packed) === 16 && str_starts_with($packed, str_repeat("\x00", 10) . "\xff\xff")) {
-                $mappedIpv4 = inet_ntop(substr($packed, 12));
-                if ($mappedIpv4 !== false && (str_starts_with($mappedIpv4, '169.254.') || $mappedIpv4 === '0.0.0.0' || (!$allowPrivate && filter_var($mappedIpv4, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false))) {
-                    return 'Base URL mengarah ke alamat IP lokal/terlarang.';
-                }
-            }
-            if (!$allowPrivate && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-                return 'Base URL IPv6 internal/private tidak diizinkan kecuali NINEROUTER_ALLOW_PRIVATE_URLS diaktifkan.';
-            }
-
-            return null;
+            return static::validateResolvedIpAddress($host, $allowPrivate);
         }
 
         // Reject obfuscated integer/hex/octal IPv4 literals (e.g. 2130706433, 0x7f000001, 0177.0.0.1, 127.1)
@@ -107,6 +91,86 @@ trait InteractsWithNineRouter
             }
         }
 
+        $resolvedIps = $dnsResolver !== null ? $dnsResolver($host) : static::resolveHostIps($host);
+        foreach ($resolvedIps as $ip) {
+            $ipError = static::validateResolvedIpAddress($ip, $allowPrivate);
+            if ($ipError !== null) {
+                return 'Base URL mengarah ke host yang resolve ke alamat IP internal/terlarang.';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    protected static function resolveHostIps(string $host): array
+    {
+        $ips = [];
+
+        if (function_exists('dns_get_record')) {
+            $records = @dns_get_record($host, DNS_A | DNS_AAAA);
+            if (is_array($records)) {
+                foreach ($records as $record) {
+                    if (!empty($record['ip']) && is_string($record['ip'])) {
+                        $ips[] = $record['ip'];
+                    }
+                    if (!empty($record['ipv6']) && is_string($record['ipv6'])) {
+                        $ips[] = $record['ipv6'];
+                    }
+                }
+            }
+        }
+
+        if (empty($ips)) {
+            $v4 = @gethostbynamel($host);
+            if (is_array($v4)) {
+                foreach ($v4 as $ip) {
+                    if (is_string($ip) && $ip !== '') {
+                        $ips[] = $ip;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($ips));
+    }
+
+    protected static function validateResolvedIpAddress(string $ip, bool $allowPrivate): ?string
+    {
+        $normalized = strtolower(trim($ip));
+        if ($normalized === '') {
+            return null;
+        }
+
+        if (filter_var($normalized, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            if (str_starts_with($normalized, '169.254.') || $normalized === '0.0.0.0') {
+                return 'Base URL mengarah ke alamat IP terlarang.';
+            }
+            if (!$allowPrivate && filter_var($normalized, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                return 'Base URL internal/private tidak diizinkan kecuali NINEROUTER_ALLOW_PRIVATE_URLS diaktifkan.';
+            }
+
+            return null;
+        }
+
+        if (filter_var($normalized, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            if ($normalized === '::' || str_starts_with($normalized, 'fe80:')) {
+                return 'Base URL mengarah ke alamat IP lokal/terlarang.';
+            }
+            $packed = @inet_pton($normalized);
+            if ($packed !== false && strlen($packed) === 16 && str_starts_with($packed, str_repeat("\x00", 10) . "\xff\xff")) {
+                $mappedIpv4 = inet_ntop(substr($packed, 12));
+                if ($mappedIpv4 !== false) {
+                    return static::validateResolvedIpAddress($mappedIpv4, $allowPrivate);
+                }
+            }
+            if (!$allowPrivate && filter_var($normalized, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                return 'Base URL IPv6 internal/private tidak diizinkan kecuali NINEROUTER_ALLOW_PRIVATE_URLS diaktifkan.';
+            }
+        }
+
         return null;
     }
 
@@ -115,7 +179,11 @@ trait InteractsWithNineRouter
      */
     public function normalizeBaseUrl(?string $baseUrl): string
     {
-        $url = trim((string) ($baseUrl ?: 'https://herbalcarebytasya.my.id/v1'));
+        $configuredDefault = (string) config('services.nine_router.base_url', '');
+        $url = trim((string) ($baseUrl ?: $configuredDefault));
+        if ($url === '') {
+            return '';
+        }
         $url = rtrim($url, '/');
         $url = preg_replace('#/(chat/completions|models)$#i', '', $url) ?? $url;
         $url = rtrim($url, '/');

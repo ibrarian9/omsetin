@@ -48,5 +48,11 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('public-register', function (Request $request) {
             return Limit::perMinute(10)->by('ip:' . $request->ip());
         });
+
+        RateLimiter::for('wa-actions', function (Request $request) {
+            $key = $request->user()?->id ? 'user:' . $request->user()->id : 'ip:' . $request->ip();
+
+            return Limit::perMinute(60)->by($key);
+        });
     }
 }

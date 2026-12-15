@@ -4,8 +4,8 @@ import { Head, Deferred, router, usePage } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
 import {
     Plus, Layers, CheckCircle2, Clock, Trash2,
-    Wallet, DollarSign, TrendingUp, MessageSquare, BarChart3, Users,
-    Eye, ShoppingBag, Percent, ChevronDown, ChevronRight, Lock,
+    Wallet, DollarSign, MessageSquare, BarChart3, Users,
+    Eye, ShoppingBag, ChevronDown, ChevronRight, Lock,
     Sparkles,
 } from 'lucide-vue-next';
 import { formatDate, formatDayName, todayJakartaYmd } from '@/utils/date';
@@ -19,6 +19,7 @@ import DailyAnalysisDetailModal from '@/Components/Ads/DailyAnalysisDetailModal.
 import DailyAnalysisMetricModal from '@/Components/Ads/DailyAnalysisMetricModal.vue';
 import DailyAnalysisBatchModal from '@/Components/Ads/DailyAnalysisBatchModal.vue';
 import DailyAnalysisAiModal from '@/Components/Ads/DailyAnalysisAiModal.vue';
+import BoxStatusPills from '@/Components/BoxStatusPills.vue';
 import { adPlatformMeta } from '@/utils/badges';
 import { useClientPagination } from '@/composables/useClientPagination';
 import {
@@ -44,6 +45,9 @@ const props = defineProps<{
         avgCpl: number;
         totalOrders?: number;
         totalBox?: number;
+        deliveredBox?: number;
+        inProcessBox?: number;
+        returnBox?: number;
         totalGrossRevenue?: number;
         totalCogs?: number;
         productMarginPercent?: number;
@@ -415,27 +419,27 @@ const trendChartConfig = computed(() => {
 
         <div class="space-y-6">
             <!-- Filter Bar -->
-            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-3">
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-wrap items-end gap-3">
                 <div>
-                    <label class="block text-[10px] uppercase font-bold text-slate-400 mb-0.5">Pilih Tim</label>
-                    <select v-model="selectedTeamId" class="text-xs rounded-lg border-slate-300 py-1.5 px-3">
+                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Tim</label>
+                    <select v-model="selectedTeamId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
                         <option value="">Semua Tim</option>
                         <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
                     </select>
                 </div>
 
                 <div>
-                    <label class="block text-[10px] uppercase font-bold text-slate-400 mb-0.5">Advertiser</label>
-                    <select v-model="selectedAdvertiserId" @change="applyFilter" class="text-xs rounded-lg border-slate-300 py-1.5 px-3">
-                        <option value="">Semua Advertiser &bull; {{ advertisers?.length || 0 }}</option>
+                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Advertiser</label>
+                    <select v-model="selectedAdvertiserId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
+                        <option value="">Semua Advertiser ({{ advertisers?.length || 0 }})</option>
                         <option v-for="adv in (advertisers || [])" :key="adv.id" :value="adv.id">
-                            {{ adv.name }} — {{ adv.team_role === 'leader' ? 'Dealer • Entry Dealer' : (adv.is_junior_dealer ? 'JD Modal Sendiri • Junior Dealer' : 'Adv Modal Tim • Entry Dealer') }}
+                            {{ adv.name }} ({{ adv.team_role === 'leader' ? 'Dealer' : (adv.is_junior_dealer ? 'JD' : 'Tim') }})
                         </option>
                     </select>
                 </div>
 
                 <div>
-                    <label class="block text-[10px] uppercase font-bold text-slate-400 mb-0.5">Periode Tanggal (Meta Style)</label>
+                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Periode Tanggal</label>
                     <MetaDateRangePicker
                         v-model:start-date="startDate"
                         v-model:end-date="endDate"
@@ -443,123 +447,91 @@ const trendChartConfig = computed(() => {
                         @apply="applyFilter"
                     />
                 </div>
-
-                <div class="self-end">
-                    <button
-                        @click="applyFilter"
-                        class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-lg transition"
-                    >
-                        Tampilkan
-                    </button>
-                </div>
             </div>
 
-            <!-- Summary KPI Metric Cards -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
-                <!-- Card 1: Total Budget Harian (Sebelum PPN) -->
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
+            <!-- Summary KPI Metric Cards (4 Kartu Utama yang Lega) -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <!-- Card 1: Total Spend Iklan (+PPN) -->
+                <div class="om-kpi-card border-t-violet-500 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Spend Harian</span>
-                        <div class="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
+                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wider">Total Spend Iklan</span>
+                        <div class="p-2 bg-violet-50 text-violet-600 rounded-xl">
                             <Wallet class="w-4 h-4" />
                         </div>
                     </div>
                     <div class="mt-2.5">
-                        <div class="text-base font-bold text-slate-900 font-mono">
-                            {{ formatCurrency(stats?.totalSpendBeforeTax || 0) }}
-                        </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            {{ stats?.totalDays || 0 }} hari ({{ stats?.totalEntries || 0 }} entri) • Sebelum PPN
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Card 2: Total Iklan (+PPN) -->
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Iklan + PPN</span>
-                        <div class="p-1.5 bg-violet-50 text-violet-600 rounded-lg">
-                            <TrendingUp class="w-4 h-4" />
-                        </div>
-                    </div>
-                    <div class="mt-2.5">
-                        <div class="text-base font-bold text-violet-700 font-mono">
+                        <div class="text-xl font-black text-violet-700 font-mono">
                             {{ formatCurrency(stats?.totalSpendWithTax || 0) }}
                         </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            Total PPN: <span class="font-semibold text-slate-600">{{ formatCurrency(stats?.totalTaxAmount || 0) }}</span>
+                        <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
+                            Dasar {{ formatCurrency(stats?.totalSpendBeforeTax || 0) }} &bull; PPN {{ formatCurrency(stats?.totalTaxAmount || 0) }}
+                        </div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">
+                            {{ stats?.totalDays || 0 }} hari ({{ stats?.totalEntries || 0 }} entri)
                         </div>
                     </div>
                 </div>
 
-                <!-- Card 3: Total Chat Leads & CPL -->
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
+                <!-- Card 2: Omset Penjualan & Box -->
+                <div class="om-kpi-card border-t-indigo-500 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Chat Leads & CPL</span>
-                        <div class="p-1.5 bg-sky-50 text-sky-600 rounded-lg">
-                            <MessageSquare class="w-4 h-4" />
-                        </div>
-                    </div>
-                    <div class="mt-2.5">
-                        <div class="text-base font-bold text-sky-700 font-mono">
-                            {{ (stats?.totalChats || 0).toLocaleString('id-ID') }} Chat
-                        </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            Avg CPL: {{ formatCurrency(stats?.avgCpl || 0) }}/chat
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Card 4: Total Penjualan -->
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Omset Penjualan</span>
-                        <div class="p-1.5 bg-cyan-50 text-cyan-600 rounded-lg">
+                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wider">Omset Penjualan</span>
+                        <div class="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
                             <ShoppingBag class="w-4 h-4" />
                         </div>
                     </div>
                     <div class="mt-2.5">
-                        <div class="text-base font-bold text-slate-900 font-mono">
+                        <div class="text-xl font-black text-slate-900 font-mono">
                             {{ formatCurrency(stats?.totalGrossRevenue || 0) }}
                         </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            {{ stats?.totalOrders || 0 }} Order ({{ formatBox(stats?.totalBox) }} Box) • ROAS {{ stats?.roas || 0 }}x
+                        <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
+                            {{ stats?.totalOrders || 0 }} Order ({{ formatBox(stats?.totalBox) }} Box) &bull; <strong class="text-indigo-700">ROAS {{ stats?.roas || 0 }}x</strong>
                         </div>
+                        <BoxStatusPills
+                            :delivered="stats?.deliveredBox"
+                            :in-process="stats?.inProcessBox"
+                            :returned="stats?.returnBox"
+                            compact
+                            class="mt-1.5"
+                        />
                     </div>
                 </div>
 
-                <!-- Card 5: Margin Produk & Gross Profit -->
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
+                <!-- Card 3: Chat Leads & CPL -->
+                <div class="om-kpi-card border-t-sky-500 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Margin & Laba Kotor</span>
-                        <div class="p-1.5 bg-amber-50 text-amber-600 rounded-lg">
-                            <Percent class="w-4 h-4" />
+                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wider">Chat Leads &amp; CPL</span>
+                        <div class="p-2 bg-sky-50 text-sky-600 rounded-xl">
+                            <MessageSquare class="w-4 h-4" />
                         </div>
                     </div>
                     <div class="mt-2.5">
-                        <div class="text-base font-bold text-slate-900 font-mono">
-                            {{ formatCurrency(stats?.totalGrossProfit || 0) }}
+                        <div class="text-xl font-black text-sky-700 font-mono">
+                            {{ (stats?.totalChats || 0).toLocaleString('id-ID') }} Chat
                         </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            Margin Produk: <span class="font-bold text-emerald-600">{{ stats?.productMarginPercent || 0 }}%</span> (HPP: {{ formatCurrency(stats?.totalCogs || 0) }})
+                        <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
+                            Rata-rata <strong class="font-mono text-slate-800">{{ formatCurrency(stats?.avgCpl || 0) }}</strong> per chat
                         </div>
                     </div>
                 </div>
 
-                <!-- Card 6: Net Profit Finansial -->
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
+                <!-- Card 4: Net Profit & Margin -->
+                <div class="om-kpi-card flex flex-col justify-between" :class="(stats?.totalNetProfit || 0) >= 0 ? 'border-t-emerald-500' : 'border-t-rose-500'">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Net Untung Bersih</span>
-                        <div class="p-1.5 rounded-lg" :class="(stats?.totalNetProfit || 0) >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'">
+                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wider">Net Profit Bersih</span>
+                        <div class="p-2 rounded-xl" :class="(stats?.totalNetProfit || 0) >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'">
                             <DollarSign class="w-4 h-4" />
                         </div>
                     </div>
                     <div class="mt-2.5">
-                        <div class="text-base font-bold font-mono" :class="(stats?.totalNetProfit || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                        <div class="text-xl font-black font-mono" :class="(stats?.totalNetProfit || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600'">
                             {{ formatCurrency(stats?.totalNetProfit || 0) }}
                         </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            {{ stats?.verifiedCount || 0 }}/{{ stats?.totalEntries || 0 }} Terverifikasi
+                        <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
+                            Laba Kotor {{ formatCurrency(stats?.totalGrossProfit || 0) }} &bull; Margin <strong class="text-emerald-700">{{ stats?.productMarginPercent || 0 }}%</strong>
+                        </div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">
+                            Terverifikasi {{ stats?.verifiedCount || 0 }} dari {{ stats?.totalEntries || 0 }} entri
                         </div>
                     </div>
                 </div>
@@ -656,6 +628,14 @@ const trendChartConfig = computed(() => {
                                     <td class="px-3 py-2.5 text-right font-mono">
                                         <div class="font-bold text-slate-900">{{ formatCurrency(adv.sales_summary?.gross_revenue || 0) }}</div>
                                         <div class="text-[10px] text-slate-500 font-sans">{{ adv.sales_summary?.total_orders || 0 }} Order ({{ formatBox(adv.sales_summary?.total_box) }} Box)</div>
+                                        <BoxStatusPills
+                                            :delivered="adv.sales_summary?.delivered_box"
+                                            :in-process="adv.sales_summary?.in_process_box"
+                                            :returned="adv.sales_summary?.return_box"
+                                            compact
+                                            align="right"
+                                            class="mt-1 font-sans"
+                                        />
                                     </td>
                                     <td class="px-3 py-2.5 text-right font-mono">
                                         <div class="font-bold text-emerald-700">{{ adv.sales_summary?.product_margin_percent || 0 }}%</div>
@@ -728,7 +708,17 @@ const trendChartConfig = computed(() => {
                                                         <td class="px-3 py-1.5 text-center" :class="cs.return_orders > 0 ? 'text-rose-600 font-bold' : 'text-slate-400'">
                                                             {{ cs.return_orders }}
                                                         </td>
-                                                        <td class="px-3 py-1.5 text-center font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box</td>
+                                                        <td class="px-3 py-1.5 text-center font-bold text-indigo-600">
+                                                            <div>{{ formatBox(cs.total_box) }} Box</div>
+                                                            <BoxStatusPills
+                                                                :delivered="cs.delivered_box"
+                                                                :in-process="cs.in_process_box"
+                                                                :returned="cs.return_box"
+                                                                compact
+                                                                align="center"
+                                                                class="mt-1"
+                                                            />
+                                                        </td>
                                                         <td class="px-3 py-1.5 text-right font-mono font-semibold text-slate-900">{{ formatCurrency(cs.gross_revenue) }}</td>
                                                         <td class="px-3 py-1.5 text-right font-mono font-bold text-emerald-600">{{ formatCurrency(cs.gross_profit) }}</td>
                                                         <td class="px-3 py-1.5 text-center font-mono font-bold text-emerald-700">{{ cs.product_margin_percent }}%</td>
@@ -875,6 +865,14 @@ const trendChartConfig = computed(() => {
                                         {{ m.sales_summary?.total_orders || 0 }} Order ({{ formatBox(m.sales_summary?.total_box) }} Box)
                                         • <span class="font-bold text-emerald-700">{{ m.sales_summary?.product_margin_percent || 0 }}%</span>
                                     </div>
+                                    <BoxStatusPills
+                                        :delivered="m.sales_summary?.delivered_box"
+                                        :in-process="m.sales_summary?.in_process_box"
+                                        :returned="m.sales_summary?.return_box"
+                                        compact
+                                        align="right"
+                                        class="mt-1 font-sans"
+                                    />
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
                                     <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold ring-1 ring-inset" :class="(m.sales_summary?.net_profit || 0) >= 0 ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' : 'bg-rose-50 text-rose-700 ring-rose-600/20'">

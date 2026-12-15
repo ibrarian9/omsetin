@@ -2,7 +2,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, router, usePage } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
-import { CheckCircle2, AlertTriangle, Clock, Wallet, PieChart, Truck } from 'lucide-vue-next';
+import { CheckCircle2, AlertTriangle, Clock, Wallet, PieChart, Truck, BarChart3, RotateCcw } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import {
     formatFullCurrency,
@@ -68,6 +68,7 @@ const canReconcile = computed(() =>
 );
 
 const selectedOrderIds = ref<number[]>([]);
+const showCodCharts = ref(false);
 const filterStatus = ref(props.filters.status || 'unreconciled');
 const advertiserId = ref(String(props.filters.advertiser_id ?? 'all'));
 const csId = ref(String(props.filters.cs_id ?? ''));
@@ -127,7 +128,46 @@ function applyFilter() {
 function showAllOrders() {
     advertiserId.value = 'all';
     csId.value = '';
+    startDate.value = '';
+    endDate.value = '';
     applyFilter();
+}
+
+function setStatusFilter(nextStatus: string) {
+    if (filterStatus.value === nextStatus) return;
+    filterStatus.value = nextStatus;
+    applyFilter();
+}
+
+const hasActiveFilters = computed(() =>
+    advertiserId.value !== 'all'
+    || csId.value !== ''
+    || Boolean(startDate.value || endDate.value)
+);
+
+const isAllSelected = computed(() => {
+    const rows = props.orders?.data || [];
+    return rows.length > 0 && selectedOrderIds.value.length === rows.length;
+});
+
+const isPartiallySelected = computed(() => {
+    const rows = props.orders?.data || [];
+    return selectedOrderIds.value.length > 0 && selectedOrderIds.value.length < rows.length;
+});
+
+const selectedTotalPayout = computed(() => {
+    const rows = props.orders?.data || [];
+    const selectedSet = new Set(selectedOrderIds.value);
+    return rows.reduce((sum: number, o: any) => (
+        selectedSet.has(o.id) ? sum + Number(o.pending_payout_amount || 0) : sum
+    ), 0);
+});
+
+function reconciliationStatusLabel(status: string): string {
+    if (status === 'matched') return 'Sudah Cair';
+    if (status === 'unreconciled') return 'Belum Cair';
+    if (status === 'discrepancy') return 'Ada Selisih';
+    return status;
 }
 
 function handlePerPageChange(nextPerPage: number) {
@@ -137,7 +177,7 @@ function handlePerPageChange(nextPerPage: number) {
 
 function selectAll(e: Event) {
     const checked = (e.target as HTMLInputElement).checked;
-    selectedOrderIds.value = checked ? props.orders.data.map((o: any) => o.id) : [];
+    selectedOrderIds.value = checked ? (props.orders?.data || []).map((o: any) => o.id) : [];
 }
 
 const showReconcileConfirm = ref(false);
@@ -253,100 +293,127 @@ const courierChartConfig = computed(() => {
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Rekonsiliasi Pencairan Dana COD
+                        Rekonsiliasi Dana COD
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Pencocokan dana cair dari kurir vs ekspektasi sistem, piutang COD tertahan, dan penyesuaian selisih
+                        Cocokkan pencairan dana dari kurir dengan ekspektasi sistem, lalu tandai order yang sudah cair atau berselisih.
                     </p>
                 </div>
 
-                <div class="bg-amber-50 border border-amber-200/90 px-4 py-2 rounded-2xl text-right shadow-2xs">
-                    <div class="text-[10px] uppercase font-bold text-amber-700">Total Piutang COD Tertahan</div>
-                    <div class="text-lg font-black text-amber-900 font-mono">{{ formatCurrency(totalPending) }}</div>
+                <div class="flex items-center gap-2.5">
+                    <button
+                        v-if="stats"
+                        type="button"
+                        @click="showCodCharts = !showCodCharts"
+                        class="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition cursor-pointer"
+                        :class="showCodCharts
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+                    >
+                        <BarChart3 class="w-4 h-4" />
+                        <span>{{ showCodCharts ? 'Tutup Grafik' : 'Lihat Grafik' }}</span>
+                    </button>
                 </div>
             </div>
         </template>
 
-        <div class="space-y-6">
-            <!-- 1. Summary Metric Cards -->
+        <div class="space-y-5">
+            <!-- 1. Summary Metric Cards (clickable quick filter) -->
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" v-if="stats">
-                <div class="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition">
+                <button
+                    type="button"
+                    @click="setStatusFilter('all')"
+                    class="om-kpi-card text-left transition cursor-pointer"
+                    :class="filterStatus === 'all' ? 'ring-2 ring-indigo-500/70 border-indigo-300' : 'hover:border-slate-300'"
+                >
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Ekspektasi Cair COD</span>
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Ekspektasi Cair</span>
                         <div class="p-2 rounded-xl bg-indigo-50 text-indigo-600">
                             <Wallet class="w-4 h-4" />
                         </div>
                     </div>
-                    <div class="mt-2 text-xl font-black text-slate-900 font-mono">
+                    <div class="mt-2 text-xl font-black text-slate-900 font-mono tabular-nums">
                         {{ formatCurrency(stats.totalExpectedPayout) }}
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1">
-                        Dari total {{ stats.totalOrders }} transaksi COD aktif
+                    <div class="text-xs text-slate-500 mt-1">
+                        Total {{ stats.totalOrders }} transaksi COD aktif
                     </div>
-                </div>
+                </button>
 
-                <div class="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition">
+                <button
+                    type="button"
+                    @click="setStatusFilter('matched')"
+                    class="om-kpi-card text-left transition cursor-pointer"
+                    :class="filterStatus === 'matched' ? 'ring-2 ring-emerald-500/70 border-emerald-300' : 'hover:border-slate-300'"
+                >
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Sudah Cair (Matched)</span>
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Sudah Cair</span>
                         <div class="p-2 rounded-xl bg-emerald-50 text-emerald-600">
                             <CheckCircle2 class="w-4 h-4" />
                         </div>
                     </div>
-                    <div class="mt-2 text-xl font-black text-emerald-600 font-mono">
+                    <div class="mt-2 text-xl font-black text-emerald-600 font-mono tabular-nums">
                         {{ formatCurrency(stats.totalMatched) }}
                     </div>
-                    <div class="text-[11px] text-emerald-700 font-semibold mt-1">
-                        {{ stats.statusCounts.matched }} order telah dicocokkan
+                    <div class="text-xs text-emerald-700 font-semibold mt-1">
+                        {{ stats.statusCounts.matched }} order sudah dicocokkan
                     </div>
-                </div>
+                </button>
 
-                <div class="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition">
+                <button
+                    type="button"
+                    @click="setStatusFilter('unreconciled')"
+                    class="om-kpi-card text-left transition cursor-pointer"
+                    :class="filterStatus === 'unreconciled' ? 'ring-2 ring-amber-500/70 border-amber-300' : 'hover:border-slate-300'"
+                >
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Belum Cair • Tertahan</span>
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Belum Cair</span>
                         <div class="p-2 rounded-xl bg-amber-50 text-amber-600">
                             <Clock class="w-4 h-4" />
                         </div>
                     </div>
-                    <div class="mt-2 text-xl font-black text-amber-600 font-mono">
+                    <div class="mt-2 text-xl font-black text-amber-600 font-mono tabular-nums">
                         {{ formatCurrency(stats.totalUnreconciled) }}
                     </div>
-                    <div class="text-[11px] text-amber-700 font-semibold mt-1">
-                        {{ stats.statusCounts.unreconciled }} order menunggu transfer kurir
+                    <div class="text-xs text-amber-700 font-semibold mt-1">
+                        {{ stats.statusCounts.unreconciled }} order menunggu kurir
                     </div>
-                </div>
+                </button>
 
-                <div class="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition">
+                <button
+                    type="button"
+                    @click="setStatusFilter('discrepancy')"
+                    class="om-kpi-card text-left transition cursor-pointer"
+                    :class="filterStatus === 'discrepancy' ? 'ring-2 ring-rose-500/70 border-rose-300' : 'hover:border-slate-300'"
+                >
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Ada Selisih • Koreksi</span>
+                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Ada Selisih</span>
                         <div class="p-2 rounded-xl bg-rose-50 text-rose-600">
                             <AlertTriangle class="w-4 h-4" />
                         </div>
                     </div>
-                    <div class="mt-2 text-xl font-black text-rose-600 font-mono">
+                    <div class="mt-2 text-xl font-black text-rose-600 font-mono tabular-nums">
                         {{ formatCurrency(stats.totalDiscrepancy) }}
                     </div>
-                    <div class="text-[11px] text-rose-700 font-semibold mt-1">
-                        {{ stats.statusCounts.discrepancy }} order perlu investigasi
+                    <div class="text-xs text-rose-700 font-semibold mt-1">
+                        {{ stats.statusCounts.discrepancy }} order perlu pengecekan
                     </div>
-                </div>
+                </button>
             </div>
 
-            <!-- 2. Charts Section -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6" v-if="stats">
-                <div class="om-panel p-6 space-y-3">
+            <!-- 2. Collapsible Charts Section -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6" v-if="stats && showCodCharts">
+                <div class="om-panel p-5 space-y-3">
                     <div class="flex items-center justify-between pb-3 border-b border-slate-200">
                         <div class="flex items-center gap-2">
                             <div class="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">
                                 <PieChart class="w-4 h-4" />
                             </div>
                             <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                                Proporsi Status Pencairan Dana COD
+                                Proporsi Status Pencairan COD
                             </h3>
                         </div>
-                        <div class="flex flex-wrap items-center gap-2">
-                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Berdasarkan Nilai Nominal</span>
-                            <ChartModeToggle />
-                        </div>
+                        <ChartModeToggle />
                     </div>
                     <div class="h-72 w-full flex items-center justify-center">
                         <InteractiveChart
@@ -357,20 +424,17 @@ const courierChartConfig = computed(() => {
                     </div>
                 </div>
 
-                <div class="om-panel p-6 space-y-3">
+                <div class="om-panel p-5 space-y-3">
                     <div class="flex items-center justify-between pb-3 border-b border-slate-200">
                         <div class="flex items-center gap-2">
                             <div class="p-1.5 rounded-lg bg-emerald-50 text-emerald-600">
                                 <Truck class="w-4 h-4" />
                             </div>
                             <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                                Ekspektasi Pencairan per Kurir Ekspedisi
+                                Ekspektasi Pencairan per Ekspedisi
                             </h3>
                         </div>
-                        <div class="flex flex-wrap items-center gap-2">
-                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Total Nominal per Ekspedisi</span>
-                            <ChartModeToggle />
-                        </div>
+                        <ChartModeToggle />
                     </div>
                     <div class="h-72 w-full">
                         <InteractiveChart
@@ -386,62 +450,145 @@ const courierChartConfig = computed(() => {
                 </div>
             </div>
 
-            <!-- 3. Filter & Action Bar -->
-            <div class="om-panel p-4 flex flex-wrap items-center justify-between gap-3">
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-xs font-semibold text-slate-500">Filter:</span>
-                    <select v-model="filterStatus" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
-                        <option value="unreconciled">Belum Rekonsiliasi • Unreconciled</option>
-                        <option value="matched">Cocok • Matched</option>
-                        <option value="discrepancy">Ada Selisih • Discrepancy</option>
-                        <option value="all">Semua Status</option>
-                    </select>
-                    <select v-model="advertiserId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
-                        <option value="all">Semua Pengiklan • Adv / JD / Dealer</option>
-                        <option v-for="adv in (advertiserList || [])" :key="adv.id" :value="String(adv.id)">
-                            {{ adv.name }}
-                        </option>
-                    </select>
-                    <select v-model="csId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
-                        <option value="">Semua CS</option>
-                        <option v-for="cs in (csList || [])" :key="cs.id" :value="String(cs.id)">
-                            CS: {{ cs.name }}
-                        </option>
-                    </select>
-                    <MetaDateRangePicker
-                        v-model:start-date="startDate"
-                        v-model:end-date="endDate"
-                        allow-clear
-                        empty-label="Semua Tanggal"
-                        align="left"
-                        @apply="applyFilter"
-                    />
-                    <button
-                        v-if="advertiserId !== 'all' || csId !== ''"
-                        type="button"
-                        @click="showAllOrders"
-                        class="text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1.5 rounded-xl transition cursor-pointer"
-                    >
-                        Tampilkan Semua
-                    </button>
+            <!-- 3. Filter & Quick Status Pills -->
+            <div class="om-panel p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button
+                            type="button"
+                            @click="setStatusFilter('unreconciled')"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border"
+                            :class="filterStatus === 'unreconciled'
+                                ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+                        >
+                            <span>Belum Cair</span>
+                            <span
+                                v-if="stats"
+                                class="px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums"
+                                :class="filterStatus === 'unreconciled' ? 'bg-white/20 text-white' : 'bg-amber-50 text-amber-700'"
+                            >{{ stats.statusCounts.unreconciled }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            @click="setStatusFilter('matched')"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border"
+                            :class="filterStatus === 'matched'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+                        >
+                            <span>Sudah Cair</span>
+                            <span
+                                v-if="stats"
+                                class="px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums"
+                                :class="filterStatus === 'matched' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'"
+                            >{{ stats.statusCounts.matched }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            @click="setStatusFilter('discrepancy')"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border"
+                            :class="filterStatus === 'discrepancy'
+                                ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+                        >
+                            <span>Ada Selisih</span>
+                            <span
+                                v-if="stats"
+                                class="px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums"
+                                :class="filterStatus === 'discrepancy' ? 'bg-white/20 text-white' : 'bg-rose-50 text-rose-700'"
+                            >{{ stats.statusCounts.discrepancy }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            @click="setStatusFilter('all')"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border"
+                            :class="filterStatus === 'all'
+                                ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
+                        >
+                            <span>Semua</span>
+                            <span
+                                v-if="stats"
+                                class="px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums"
+                                :class="filterStatus === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'"
+                            >{{ stats.totalOrders }}</span>
+                        </button>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <select v-model="advertiserId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
+                            <option value="all">Semua Pengiklan</option>
+                            <option v-for="adv in (advertiserList || [])" :key="adv.id" :value="String(adv.id)">
+                                {{ adv.name }}
+                            </option>
+                        </select>
+                        <select v-model="csId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
+                            <option value="">Semua CS</option>
+                            <option v-for="cs in (csList || [])" :key="cs.id" :value="String(cs.id)">
+                                {{ cs.name }}
+                            </option>
+                        </select>
+                        <MetaDateRangePicker
+                            v-model:start-date="startDate"
+                            v-model:end-date="endDate"
+                            allow-clear
+                            empty-label="Semua Tanggal"
+                            align="right"
+                            @apply="applyFilter"
+                        />
+                        <button
+                            v-if="hasActiveFilters"
+                            type="button"
+                            @click="showAllOrders"
+                            class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-xl transition cursor-pointer"
+                        >
+                            <RotateCcw class="w-3.5 h-3.5" />
+                            <span>Reset</span>
+                        </button>
+                    </div>
                 </div>
 
-                <div class="flex items-center gap-2" v-if="canReconcile && selectedOrderIds.length > 0">
-                    <span class="text-xs text-slate-500 font-semibold">{{ selectedOrderIds.length }} order dipilih:</span>
-                    <button
-                        @click="batchReconcile('matched')"
-                        class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer"
-                    >
-                        <CheckCircle2 class="w-3.5 h-3.5" />
-                        <span>Tandai Cair Cocok</span>
-                    </button>
-                    <button
-                        @click="batchReconcile('discrepancy')"
-                        class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer"
-                    >
-                        <AlertTriangle class="w-3.5 h-3.5" />
-                        <span>Tandai Selisih</span>
-                    </button>
+                <!-- Bulk Action Bar (visible when orders are checked) -->
+                <div
+                    v-if="canReconcile && selectedOrderIds.length > 0"
+                    class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200/80"
+                >
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <span class="font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
+                            {{ selectedOrderIds.length }} order dipilih
+                        </span>
+                        <span class="text-slate-600 font-medium">
+                            Total ekspektasi cair:
+                            <strong class="font-mono text-slate-900">{{ formatCurrency(selectedTotalPayout) }}</strong>
+                        </span>
+                        <button
+                            type="button"
+                            @click="selectedOrderIds = []"
+                            class="text-xs font-semibold text-slate-500 hover:text-slate-800 underline underline-offset-2 cursor-pointer"
+                        >
+                            Batal pilih
+                        </button>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            @click="batchReconcile('matched')"
+                            class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                            <CheckCircle2 class="w-4 h-4" />
+                            <span>Tandai Sudah Cair</span>
+                        </button>
+                        <button
+                            type="button"
+                            @click="batchReconcile('discrepancy')"
+                            class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                            <AlertTriangle class="w-4 h-4" />
+                            <span>Tandai Ada Selisih</span>
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -449,11 +596,11 @@ const courierChartConfig = computed(() => {
             <div class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-indigo-600">
                     <div>
-                        <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                            Daftar Tagihan &amp; Rekonsiliasi Dana COD
+                        <h3 class="text-sm font-extrabold text-slate-900">
+                            Daftar Tagihan COD
                         </h3>
-                        <p class="text-[11px] text-slate-500 mt-0.5">
-                            Centang order untuk menandai pencairan kurir sebagai Cocok atau Selisih
+                        <p v-if="canReconcile" class="text-xs text-slate-500 mt-0.5">
+                            Centang order yang sudah ditransfer kurir untuk menandai Sudah Cair atau Ada Selisih sekaligus.
                         </p>
                     </div>
                 </div>
@@ -462,7 +609,14 @@ const courierChartConfig = computed(() => {
                         <thead>
                             <tr>
                                 <th v-if="canReconcile" class="px-4 py-3.5 w-10 text-center">
-                                    <input type="checkbox" @change="selectAll" aria-label="Pilih semua tagihan COD di halaman ini" class="rounded border-slate-300 text-indigo-600 cursor-pointer" />
+                                    <input
+                                        type="checkbox"
+                                        :checked="isAllSelected"
+                                        :indeterminate.prop="isPartiallySelected"
+                                        @change="selectAll"
+                                        aria-label="Pilih semua tagihan COD di halaman ini"
+                                        class="rounded border-slate-300 text-indigo-600 cursor-pointer"
+                                    />
                                 </th>
                                 <SortableTh label="Hari & Tanggal" column="order_date" :sort-by="sortBy" :sort-dir="sortDir" @sort="handleSort" />
                                 <th class="px-4 py-3.5">Nomor Resi</th>
@@ -470,16 +624,17 @@ const courierChartConfig = computed(() => {
                                 <SortableTh label="Omset & Potongan" column="gross_revenue" :sort-by="sortBy" :sort-dir="sortDir" align="right" @sort="handleSort" />
                                 <SortableTh label="Ekspektasi Cair" column="pending_payout_amount" :sort-by="sortBy" :sort-dir="sortDir" align="right" @sort="handleSort" />
                                 <SortableTh label="Status Kirim" column="shipping_status" :sort-by="sortBy" :sort-dir="sortDir" align="center" @sort="handleSort" />
-                                <SortableTh label="Status Rekon" column="reconciliation_status" :sort-by="sortBy" :sort-dir="sortDir" align="center" @sort="handleSort" />
+                                <SortableTh label="Status Cair" column="reconciliation_status" :sort-by="sortBy" :sort-dir="sortDir" align="center" @sort="handleSort" />
                             </tr>
                         </thead>
                         <tbody>
                             <tr
                                 v-for="order in orders.data"
                                 :key="order.id"
+                                :class="selectedOrderIds.includes(order.id) ? 'bg-indigo-50/40' : ''"
                             >
                                 <td v-if="canReconcile" class="px-4 py-3.5 text-center">
-                                    <input type="checkbox" :value="order.id" v-model="selectedOrderIds" class="rounded border-slate-300 text-indigo-600" />
+                                    <input type="checkbox" :value="order.id" v-model="selectedOrderIds" class="rounded border-slate-300 text-indigo-600 cursor-pointer" />
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
                                     <div class="font-bold text-slate-900 capitalize">{{ formatDayName(order.order_date) }}</div>
@@ -491,7 +646,7 @@ const courierChartConfig = computed(() => {
                                 <td class="px-4 py-3.5 whitespace-nowrap">
                                     <div class="font-medium text-slate-900">{{ order.advertiser?.name || order.team?.name }}</div>
                                     <div class="mt-1 flex flex-wrap items-center gap-1.5">
-                                        <span class="inline-flex items-center justify-center min-w-[44px] uppercase text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
+                                        <span class="inline-flex items-center justify-center min-w-[44px] uppercase text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200/90">
                                             {{ order.courier?.code || '-' }}
                                         </span>
                                         <PaymentMethodBadge
@@ -529,12 +684,12 @@ const courierChartConfig = computed(() => {
                                             'bg-amber-50 text-amber-800 ring-amber-600/30': order.reconciliation_status === 'unreconciled',
                                             'bg-rose-50 text-rose-800 ring-rose-600/30': order.reconciliation_status === 'discrepancy',
                                         }"
-                                        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold ring-1 ring-inset uppercase tracking-wide"
+                                        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ring-1 ring-inset"
                                     >
                                         <CheckCircle2 v-if="order.reconciliation_status === 'matched'" class="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                                         <Clock v-else-if="order.reconciliation_status === 'unreconciled'" class="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                         <AlertTriangle v-else class="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                                        <span>{{ order.reconciliation_status }}</span>
+                                        <span>{{ reconciliationStatusLabel(order.reconciliation_status) }}</span>
                                     </span>
                                 </td>
                             </tr>
@@ -563,11 +718,11 @@ const courierChartConfig = computed(() => {
         <ConfirmModal
             :show="showReconcileConfirm"
             :tone="pendingReconcileStatus === 'matched' ? 'primary' : 'warning'"
-            :title="pendingReconcileStatus === 'matched' ? `Tandai ${selectedOrderIds.length} Order COD Cocok?` : `Tandai ${selectedOrderIds.length} Order COD Selisih?`"
+            :title="pendingReconcileStatus === 'matched' ? `Tandai ${selectedOrderIds.length} Order Sudah Cair?` : `Tandai ${selectedOrderIds.length} Order Ada Selisih?`"
             :message="pendingReconcileStatus === 'matched'
-                ? `Seluruh ${selectedOrderIds.length} order terpilih akan ditandai sebagai Matched (dana COD diterima sesuai ekspektasi cair).`
-                : `Seluruh ${selectedOrderIds.length} order terpilih akan ditandai sebagai Discrepancy (selisih nominal) untuk tindak lanjut selisih kurir.`"
-            :confirm-label="pendingReconcileStatus === 'matched' ? 'Ya, Tandai Cocok' : 'Ya, Tandai Selisih'"
+                ? `Seluruh ${selectedOrderIds.length} order terpilih (${formatCurrency(selectedTotalPayout)}) akan ditandai Sudah Cair karena dana COD diterima sesuai ekspektasi.`
+                : `Seluruh ${selectedOrderIds.length} order terpilih akan ditandai Ada Selisih untuk pengecekan lanjutan bersama kurir.`"
+            :confirm-label="pendingReconcileStatus === 'matched' ? 'Ya, Tandai Sudah Cair' : 'Ya, Tandai Ada Selisih'"
             :busy="reconcileBusy"
             @confirm="confirmBatchReconcile"
             @cancel="showReconcileConfirm = false"

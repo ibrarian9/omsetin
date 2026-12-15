@@ -8,7 +8,8 @@ import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ViewModeToggle from '@/Components/ViewModeToggle.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import InteractiveChart from '@/Components/InteractiveChart.vue';
-import { formatBox } from '@/utils/number';
+import BoxStatusPills from '@/Components/BoxStatusPills.vue';
+import { formatBox, formatPv } from '@/utils/number';
 import {
     formatHandlingMode,
     handlingModeBadgeClass,
@@ -30,6 +31,17 @@ import {
 
 const advViewMode = ref<'card' | 'table'>('card');
 const csViewMode = ref<'card' | 'table'>('card');
+const pvLeaderboardTab = ref<'cs' | 'adv'>('cs');
+const expandedPvSellerKey = ref<string | null>(null);
+const expandedCsCards = ref<Record<number, boolean>>({});
+
+function toggleCsCardDetails(userId: number) {
+    expandedCsCards.value[userId] = !expandedCsCards.value[userId];
+}
+
+function togglePvSellerProducts(key: string) {
+    expandedPvSellerKey.value = expandedPvSellerKey.value === key ? null : key;
+}
 
 const props = defineProps<{
     scorecard: any[];
@@ -37,6 +49,13 @@ const props = defineProps<{
     summary: {
         totalOrders: number;
         totalBox: number;
+        deliveredBox?: number;
+        inProcessBox?: number;
+        returnBox?: number;
+        totalPv?: number;
+        deliveredPv?: number;
+        inProcessPv?: number;
+        returnPv?: number;
         totalRevenue: number;
         totalProfit: number;
         totalAdSpend?: number;
@@ -103,6 +122,18 @@ watch([() => props.scorecard, csPerPage], () => {
 watch([() => props.advertiserScorecard, advPerPage], () => {
     advPage.value = 1;
 });
+
+const pvLeaderboardRows = computed(() => {
+    const source = pvLeaderboardTab.value === 'cs'
+        ? (props.scorecard || [])
+        : (props.advertiserScorecard || []);
+
+    return [...source].sort((a, b) => Number(b.total_pv || 0) - Number(a.total_pv || 0));
+});
+
+const pvLeaderboardTotal = computed(() =>
+    pvLeaderboardRows.value.reduce((sum, item) => sum + Number(item.total_pv || 0), 0)
+);
 
 const formatHandlingLabel = formatHandlingMode;
 
@@ -296,7 +327,7 @@ const breakdownChartConfig = computed(() => {
                         Scorecard Anggota Tim &amp; CS
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Total Order, Total Box, Breakdown Closing O / F / R, Rasio Return, dan Checklist CRM
+                        Ringkasan order, rincian box, rasio return, dan aktivitas closing tiap CS serta advertiser.
                     </p>
                 </div>
 
@@ -336,11 +367,20 @@ const breakdownChartConfig = computed(() => {
                         <span class="text-2xl font-black text-slate-900">{{ summary?.totalOrders || 0 }}</span>
                         <span class="text-xs text-slate-500 font-semibold">Order</span>
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100 font-medium">
-                        Setara <strong class="text-indigo-600">{{ formatBox(summary?.totalBox) }} Box</strong>
-                        <span v-if="summary?.totalIncomingChats" class="ml-1.5 text-sky-700">
-                            • {{ summary.totalIncomingChats }} Chat ({{ summary.avgCsClosingRate || 0 }}% CR)
-                        </span>
+                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100 font-medium space-y-1.5">
+                        <div>
+                            Setara <strong class="text-indigo-600">{{ formatBox(summary?.totalBox) }} Box</strong>
+                            &bull; <strong class="text-violet-700 font-mono">{{ formatPv(summary?.totalPv || 0) }} PV</strong>
+                            <span v-if="summary?.totalIncomingChats" class="ml-1.5 text-sky-700">
+                                • {{ summary.totalIncomingChats }} Chat ({{ summary.avgCsClosingRate || 0 }}% CR)
+                            </span>
+                        </div>
+                        <BoxStatusPills
+                            :delivered="summary?.deliveredBox"
+                            :in-process="summary?.inProcessBox"
+                            :returned="summary?.returnBox"
+                            compact
+                        />
                     </div>
                 </div>
 
@@ -413,6 +453,131 @@ const breakdownChartConfig = computed(() => {
                     <div class="text-[10px] text-slate-500 mt-2 pt-2 border-t border-slate-100 font-mono">
                         Database (F DB / R DB): <strong>{{ (summary?.closingBreakdown?.F_DB || 0) + (summary?.closingBreakdown?.R_DB || 0) }}</strong>
                     </div>
+                </div>
+            </div>
+
+            <!-- 1.5 Rekap PV Penjual (CS & Pengiklan/Dealer) -->
+            <div class="om-panel">
+                <div class="om-panel-header border-l-4 border-l-violet-600">
+                    <div class="flex items-center gap-2.5">
+                        <div class="p-2 rounded-xl bg-violet-100/80 text-violet-700 shrink-0">
+                            <Award class="w-4 h-4" />
+                        </div>
+                        <div>
+                            <h3 class="text-sm font-extrabold text-slate-900">
+                                Rekap PV Penjual &bull; Total {{ formatPv(summary?.totalPv || 0) }} PV Aktif
+                            </h3>
+                            <p class="text-xs text-slate-500 mt-0.5">
+                                Akumulasi Point Value (PV) masing-masing penjual dari produk non-return (Terkirim {{ formatPv(summary?.deliveredPv || 0) }} PV, Proses {{ formatPv(summary?.inProcessPv || 0) }} PV).
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="inline-flex rounded-xl bg-slate-100 p-1">
+                        <button
+                            type="button"
+                            @click="pvLeaderboardTab = 'cs'"
+                            class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                            :class="pvLeaderboardTab === 'cs' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'"
+                        >
+                            Per CS ({{ scorecard.length }})
+                        </button>
+                        <button
+                            type="button"
+                            @click="pvLeaderboardTab = 'adv'"
+                            class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                            :class="pvLeaderboardTab === 'adv' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'"
+                        >
+                            Per Pengiklan ({{ advertiserScorecard?.length || 0 }})
+                        </button>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="om-table text-xs">
+                        <thead>
+                            <tr>
+                                <th class="px-4 py-3 text-center w-12">#</th>
+                                <th class="px-4 py-3">Penjual</th>
+                                <th class="px-4 py-3 text-center">Order &amp; Box</th>
+                                <th class="px-4 py-3 text-right">Total PV Aktif</th>
+                                <th class="px-4 py-3 text-right">PV Terkirim</th>
+                                <th class="px-4 py-3 text-right">PV Proses</th>
+                                <th class="px-4 py-3 text-right">Rata-rata PV</th>
+                                <th class="px-4 py-3 text-center">Rincian Produk</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template v-for="(seller, idx) in pvLeaderboardRows" :key="`${pvLeaderboardTab}:${seller.user_id}`">
+                                <tr>
+                                    <td class="px-4 py-3 text-center font-mono font-bold text-slate-500">{{ idx + 1 }}</td>
+                                    <td class="px-4 py-3">
+                                        <div class="font-bold text-slate-900">{{ seller.name }}</div>
+                                        <div class="text-[11px] text-slate-500">
+                                            {{ seller.cs_code || '-' }}
+                                            <span v-if="pvLeaderboardTotal > 0" class="ml-1.5 text-violet-700 font-semibold">
+                                                ({{ ((Number(seller.total_pv || 0) / pvLeaderboardTotal) * 100).toFixed(1) }}% porsi PV)
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-3 text-center whitespace-nowrap">
+                                        <span class="font-bold text-slate-900">{{ seller.total_orders }} Order</span>
+                                        <span class="text-slate-500 ml-1">({{ formatBox(seller.total_box) }} Box)</span>
+                                    </td>
+                                    <td class="px-4 py-3 text-right font-mono font-black text-violet-700 whitespace-nowrap">
+                                        {{ formatPv(seller.total_pv || 0) }} PV
+                                    </td>
+                                    <td class="px-4 py-3 text-right font-mono font-semibold text-emerald-700 whitespace-nowrap">
+                                        {{ formatPv(seller.delivered_pv || 0) }} PV
+                                    </td>
+                                    <td class="px-4 py-3 text-right font-mono font-semibold text-amber-700 whitespace-nowrap">
+                                        {{ formatPv(seller.in_process_pv || 0) }} PV
+                                    </td>
+                                    <td class="px-4 py-3 text-right font-mono text-slate-600 whitespace-nowrap">
+                                        {{ seller.avg_pv_per_order || 0 }} PV
+                                    </td>
+                                    <td class="px-4 py-3 text-center whitespace-nowrap">
+                                        <button
+                                            v-if="seller.pv_by_product && seller.pv_by_product.length"
+                                            type="button"
+                                            @click="togglePvSellerProducts(`${pvLeaderboardTab}:${seller.user_id}`)"
+                                            class="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100 transition cursor-pointer"
+                                        >
+                                            {{ expandedPvSellerKey === `${pvLeaderboardTab}:${seller.user_id}` ? 'Tutup Produk' : `${seller.pv_by_product.length} Produk` }}
+                                        </button>
+                                        <span v-else class="text-slate-400">-</span>
+                                    </td>
+                                </tr>
+                                <tr v-if="expandedPvSellerKey === `${pvLeaderboardTab}:${seller.user_id}`" class="bg-violet-50/40">
+                                    <td colspan="8" class="px-5 py-3">
+                                        <div class="text-[11px] font-bold text-violet-900 mb-2">
+                                            Rincian PV per Produk — {{ seller.name }}
+                                        </div>
+                                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                            <div
+                                                v-for="prod in seller.pv_by_product"
+                                                :key="prod.label"
+                                                class="flex items-center justify-between rounded-xl bg-white border border-violet-200/80 px-3 py-2 text-xs"
+                                            >
+                                                <div class="min-w-0 pr-2">
+                                                    <div class="font-bold text-slate-900 truncate">{{ prod.label }}</div>
+                                                    <div class="text-[11px] text-slate-500">
+                                                        {{ prod.orders }} order &bull; {{ formatBox(prod.box) }} Box &bull; {{ formatPv(prod.unit_pv) }} PV/paket
+                                                    </div>
+                                                </div>
+                                                <span class="font-mono font-black text-violet-700 shrink-0">{{ formatPv(prod.total_pv) }} PV</span>
+                                            </div>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                            <tr v-if="pvLeaderboardRows.length === 0">
+                                <td colspan="8" class="py-10 text-center text-slate-400">
+                                    Belum ada perolehan PV penjual pada periode ini.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
 
@@ -543,28 +708,17 @@ const breakdownChartConfig = computed(() => {
                                         <div class="min-w-0">
                                             <div class="font-extrabold text-sm text-slate-900 flex flex-wrap items-center gap-1.5">
                                                 <span>{{ adv.name }}</span>
-                                                <span v-if="adv.team_role === 'leader'" class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800">DEALER</span>
+                                                <span v-if="adv.team_role === 'leader'" class="px-2 py-0.5 text-[11px] font-bold rounded-md bg-amber-100 text-amber-800">Dealer</span>
                                                 <span
                                                     v-else
-                                                    class="px-1.5 py-0.5 text-[10px] font-bold rounded"
+                                                    class="px-2 py-0.5 text-[11px] font-bold rounded-md"
                                                     :class="modalRoleBadgeClass(false, adv.is_junior_dealer)"
                                                 >
                                                     {{ modalRoleLabel(false, adv.is_junior_dealer) }}
                                                 </span>
                                             </div>
-                                            <div class="mt-1.5 flex flex-wrap items-center gap-1">
-                                                <span
-                                                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ring-1 ring-inset"
-                                                    :class="handlingModeBadgeClass(adv.handling_mode)"
-                                                >
-                                                    {{ formatHandlingLabel(adv.handling_mode) }}
-                                                </span>
-                                                <span
-                                                    class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold"
-                                                    :class="cogsTierBadgeClass(adv.cogs_tier)"
-                                                >
-                                                    {{ cogsTierLabel(adv.cogs_tier) }}
-                                                </span>
+                                            <div class="mt-1 text-xs text-slate-500">
+                                                {{ formatHandlingLabel(adv.handling_mode) }} &bull; {{ cogsTierLabel(adv.cogs_tier) }}
                                             </div>
                                         </div>
                                     </div>
@@ -582,7 +736,16 @@ const breakdownChartConfig = computed(() => {
                                         <div class="om-card-tile">
                                             <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Omset Closing</div>
                                             <div class="text-xs font-extrabold font-mono text-slate-900 mt-1">{{ formatCurrency(adv.gross_revenue) }}</div>
-                                            <div class="text-[11px] text-slate-500 mt-0.5">{{ adv.total_orders }} Order ({{ formatBox(adv.total_box) }} Box)</div>
+                                            <div class="text-[11px] text-slate-500 mt-0.5">
+                                                {{ adv.total_orders }} Order ({{ formatBox(adv.total_box) }} Box &bull; <strong class="text-violet-700 font-mono">{{ formatPv(adv.total_pv || 0) }} PV</strong>)
+                                            </div>
+                                            <BoxStatusPills
+                                                :delivered="adv.delivered_box"
+                                                :in-process="adv.in_process_box"
+                                                :returned="adv.return_box"
+                                                compact
+                                                class="mt-1.5"
+                                            />
                                         </div>
                                         <div
                                             class="rounded-xl border p-3"
@@ -673,6 +836,15 @@ const breakdownChartConfig = computed(() => {
                                     </td>
                                     <td class="px-4 py-3.5 text-center">
                                         <div class="font-bold text-slate-900">{{ adv.total_orders }} Order ({{ formatBox(adv.total_box) }} Box)</div>
+                                        <div class="text-xs font-bold font-mono text-violet-700 mt-0.5">{{ formatPv(adv.total_pv || 0) }} PV</div>
+                                        <BoxStatusPills
+                                            :delivered="adv.delivered_box"
+                                            :in-process="adv.in_process_box"
+                                            :returned="adv.return_box"
+                                            compact
+                                            align="center"
+                                            class="mt-1"
+                                        />
                                         <div class="flex flex-wrap justify-center gap-1 mt-1">
                                             <span
                                                 v-for="(cnt, csName) in adv.cs_breakdown"
@@ -741,10 +913,10 @@ const breakdownChartConfig = computed(() => {
                             class="om-card"
                         >
                             <div
-                                class="h-1.5 w-full"
+                                class="h-1 w-full"
                                 :class="idx === 0 && csPage === 1
-                                    ? 'bg-gradient-to-r from-amber-400 to-amber-500'
-                                    : (cs.return_rate > 5 ? 'bg-rose-500' : 'bg-gradient-to-r from-sky-500 to-indigo-500')"
+                                    ? 'bg-amber-400'
+                                    : (cs.return_rate > 5 ? 'bg-rose-500' : 'bg-indigo-500')"
                             ></div>
 
                             <!-- Card Header -->
@@ -782,59 +954,86 @@ const breakdownChartConfig = computed(() => {
                             <div class="om-card-body">
                                 <div class="grid grid-cols-3 gap-2">
                                     <div class="om-card-tile">
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Closing</div>
-                                        <div class="text-xs font-extrabold text-slate-900 mt-1">{{ cs.total_orders }} Ord</div>
-                                        <div class="text-[11px] font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box</div>
+                                        <div class="text-[11px] font-bold text-slate-600">Closing</div>
+                                        <div class="text-sm font-extrabold text-slate-900 mt-1">{{ cs.total_orders }} Ord</div>
+                                        <div class="text-xs font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box</div>
+                                        <div class="text-[11px] font-bold font-mono text-violet-700 mt-0.5">{{ formatPv(cs.total_pv || 0) }} PV</div>
                                     </div>
                                     <div class="om-card-tile">
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Omset</div>
+                                        <div class="text-[11px] font-bold text-slate-600">Omset</div>
                                         <div class="text-xs font-extrabold font-mono text-slate-900 mt-1">{{ formatCurrency(cs.gross_revenue) }}</div>
                                     </div>
                                     <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Gross Profit</div>
+                                        <div class="text-[11px] font-bold text-emerald-700">Gross Profit</div>
                                         <div class="text-xs font-black font-mono text-emerald-700 mt-1">{{ formatCurrency(cs.gross_profit) }}</div>
                                     </div>
                                 </div>
 
-                                <div class="space-y-2 pt-1">
-                                    <div v-if="(cs.incoming_chats || 0) > 0" class="flex items-center justify-between gap-2 text-[11px]">
-                                        <span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Chat &amp; CR CS</span>
-                                        <div class="inline-flex items-center gap-1.5 font-mono">
-                                            <span class="bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200 px-2 py-0.5 rounded-full font-bold">{{ cs.incoming_chats || 0 }} Chat</span>
-                                            <span class="bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200 px-2 py-0.5 rounded-full font-bold">CR {{ cs.cs_closing_rate || 0 }}%</span>
-                                        </div>
-                                    </div>
+                                <div class="space-y-2.5 pt-1">
+                                    <BoxStatusPills
+                                        :delivered="cs.delivered_box"
+                                        :in-process="cs.in_process_box"
+                                        :returned="cs.return_box"
+                                        compact
+                                    />
 
-                                    <div class="flex items-center justify-between gap-2 text-[11px]">
-                                        <span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Tipe Closing</span>
-                                        <div class="inline-flex items-center gap-1.5 font-mono">
+                                    <div class="flex items-center justify-between gap-2 text-xs">
+                                        <span class="font-semibold text-slate-600">Tipe Closing</span>
+                                        <div class="inline-flex items-center gap-1.5 font-mono text-[11px]">
                                             <span class="bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20 px-2 py-0.5 rounded-full font-bold">O: {{ cs.closing_breakdown.O }}</span>
                                             <span class="bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20 px-2 py-0.5 rounded-full font-bold">F: {{ cs.closing_breakdown.F }}</span>
                                             <span class="bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20 px-2 py-0.5 rounded-full font-bold">R: {{ cs.closing_breakdown.R }}</span>
                                         </div>
                                     </div>
 
-                                    <div class="flex items-center justify-between gap-2">
-                                        <span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Checklist CRM</span>
-                                        <div class="inline-flex flex-wrap items-center justify-end gap-1 text-[11px] font-mono font-bold text-slate-600 bg-slate-100 px-2 py-1 rounded-xl border border-slate-200">
-                                            <span class="text-blue-700">O:{{ cs.fu_compliance.crm_order ?? 0 }}</span>
-                                            <span class="text-emerald-700">R:{{ cs.fu_compliance.crm_repeat ?? 0 }}</span>
-                                            <span class="text-amber-700">F:{{ cs.fu_compliance.crm_fu ?? 0 }}</span>
-                                            <span class="text-purple-700">DB:{{ cs.fu_compliance.crm_fu_db ?? 0 }}</span>
+                                    <!-- Detail CRM, Chat CR & Sumber Advertiser (dibuka bila perlu agar kartu tetap lega) -->
+                                    <div v-if="expandedCsCards[cs.user_id]" class="space-y-2 pt-2 border-t border-slate-100 text-xs">
+                                        <div v-if="(cs.incoming_chats || 0) > 0" class="flex items-center justify-between gap-2">
+                                            <span class="font-semibold text-slate-600">Chat &amp; CR</span>
+                                            <div class="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                                                <span class="bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200 px-2 py-0.5 rounded-full font-bold">{{ cs.incoming_chats || 0 }} Chat</span>
+                                                <span class="bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200 px-2 py-0.5 rounded-full font-bold">CR {{ cs.cs_closing_rate || 0 }}%</span>
+                                            </div>
+                                        </div>
+
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="font-semibold text-slate-600">Checklist CRM</span>
+                                            <div class="inline-flex flex-wrap items-center justify-end gap-1.5 text-[11px] font-mono font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-xl border border-slate-200">
+                                                <span class="text-blue-700">O:{{ cs.fu_compliance.crm_order ?? 0 }}</span>
+                                                <span class="text-emerald-700">R:{{ cs.fu_compliance.crm_repeat ?? 0 }}</span>
+                                                <span class="text-amber-700">F:{{ cs.fu_compliance.crm_fu ?? 0 }}</span>
+                                                <span class="text-purple-700">DB:{{ cs.fu_compliance.crm_fu_db ?? 0 }}</span>
+                                            </div>
+                                        </div>
+
+                                        <div v-if="cs.by_advertiser && Object.keys(cs.by_advertiser).length" class="flex flex-wrap items-center gap-1.5 pt-1">
+                                            <span class="text-[11px] font-semibold text-slate-500 mr-1">Sumber:</span>
+                                            <span
+                                                v-for="(cnt, advName) in cs.by_advertiser"
+                                                :key="advName"
+                                                class="text-[11px] bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md text-slate-700 font-semibold"
+                                            >
+                                                {{ advName }}: {{ cnt }}
+                                            </span>
                                         </div>
                                     </div>
                                 </div>
                             </div>
 
-                            <div v-if="cs.by_advertiser && Object.keys(cs.by_advertiser).length" class="om-card-footer flex-wrap justify-start gap-1">
-                                <span class="text-[10px] font-bold text-slate-500 uppercase mr-1">Sumber Adv:</span>
-                                <span
-                                    v-for="(cnt, advName) in cs.by_advertiser"
-                                    :key="advName"
-                                    class="text-[10px] bg-white border border-slate-200 px-2 py-0.5 rounded-md text-slate-700 font-semibold"
-                                >
-                                    {{ advName }}: {{ cnt }}
+                            <div class="om-card-footer justify-between">
+                                <span v-if="(cs.incoming_chats || 0) > 0" class="text-xs font-semibold text-sky-700">
+                                    {{ cs.incoming_chats }} Chat &bull; CR {{ cs.cs_closing_rate || 0 }}%
                                 </span>
+                                <span v-else class="text-xs text-slate-500">
+                                    {{ Object.keys(cs.by_advertiser || {}).length }} sumber iklan
+                                </span>
+                                <button
+                                    type="button"
+                                    @click="toggleCsCardDetails(cs.user_id)"
+                                    class="px-3 py-1.5 rounded-lg text-xs font-bold text-indigo-700 bg-white border border-indigo-200 hover:bg-indigo-50 transition cursor-pointer"
+                                >
+                                    {{ expandedCsCards[cs.user_id] ? 'Tutup Detail' : 'Lihat Detail CRM' }}
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -849,10 +1048,10 @@ const breakdownChartConfig = computed(() => {
                     <table class="om-table">
                         <thead>
                             <tr>
-                                <th class="px-4 py-3.5">Nama CS / Inisial</th>
+                                <th class="px-4 py-3.5">Nama CS</th>
                                 <th class="px-4 py-3.5 text-center">Closing, Chat &amp; CR</th>
                                 <th class="px-4 py-3.5 text-right">Omset &amp; Gross Profit</th>
-                                <th class="px-4 py-3.5 text-center">Breakdown O / F / R</th>
+                                <th class="px-4 py-3.5 text-center">Tipe Closing</th>
                                 <th class="px-4 py-3.5 text-center">Rasio Return</th>
                                 <th class="px-4 py-3.5 text-center">Checklist CRM</th>
                             </tr>
@@ -882,8 +1081,16 @@ const breakdownChartConfig = computed(() => {
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ cs.total_orders }} Order</div>
-                                    <div class="text-xs font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box</div>
-                                    <div v-if="(cs.incoming_chats || 0) > 0" class="text-[11px] font-mono text-sky-700 font-bold mt-0.5">
+                                    <div class="text-xs font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box &bull; <span class="text-violet-700 font-mono">{{ formatPv(cs.total_pv || 0) }} PV</span></div>
+                                    <BoxStatusPills
+                                        :delivered="cs.delivered_box"
+                                        :in-process="cs.in_process_box"
+                                        :returned="cs.return_box"
+                                        compact
+                                        align="center"
+                                        class="mt-1"
+                                    />
+                                    <div v-if="(cs.incoming_chats || 0) > 0" class="text-[11px] font-mono text-sky-700 font-bold mt-1">
                                         {{ cs.incoming_chats }} Chat • CR {{ cs.cs_closing_rate || 0 }}%
                                     </div>
                                 </td>

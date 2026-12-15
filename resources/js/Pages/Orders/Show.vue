@@ -194,29 +194,57 @@ const props = defineProps<{
                         <span>Ringkasan Keuangan Order</span>
                     </div>
                     <div class="space-y-2 border-y border-white/10 py-3">
-                        <div class="flex justify-between">
-                            <span class="text-slate-400">Harga Jual / Omset</span>
-                            <span class="font-mono font-bold">{{ formatFullCurrency(order.gross_revenue) }}</span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-400">Tagihan HPP ({{ order.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer' }})</span>
-                            <span class="font-mono text-slate-300">- {{ formatFullCurrency(order.cogs_total) }}</span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-400">Ongkir</span>
-                            <span class="font-mono text-slate-300">- {{ formatFullCurrency(order.shipping_cost) }}</span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-400">Biaya {{ order.payment_method?.code }}</span>
-                            <span class="font-mono text-slate-300">- {{ formatFullCurrency(order.payment_fee_amount) }}</span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-400">Promo / Biaya Lain</span>
-                            <span class="font-mono text-slate-300">- {{ formatFullCurrency(order.promo_other_cost) }}</span>
-                        </div>
+                        <template v-if="order.shipping_status === 'return'">
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Harga Jual / Omset (Return)</span>
+                                <span class="font-mono text-slate-500 line-through">{{ formatFullCurrency(order.gross_revenue) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Tagihan HPP (Barang Kembali)</span>
+                                <span class="font-mono text-emerald-300">Rp 0</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-rose-300 font-semibold">Biaya Return (2&times; Ongkir)</span>
+                                <span class="font-mono font-bold text-rose-300">- {{ formatFullCurrency(Math.abs(Number(order.gross_profit || 0))) }}</span>
+                            </div>
+                            <div class="flex justify-between text-[11px]">
+                                <span class="text-slate-400">Dasar Ongkir Paket</span>
+                                <span class="font-mono text-slate-400">2 &times; {{ formatFullCurrency(order.shipping_cost) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Biaya {{ order.payment_method?.code || 'COD' }}</span>
+                                <span class="font-mono text-emerald-300">Rp 0 (Tidak dikenakan)</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Promo / Biaya Lain</span>
+                                <span class="font-mono text-emerald-300">Rp 0 (Tidak dikenakan)</span>
+                            </div>
+                        </template>
+                        <template v-else>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Harga Jual / Omset</span>
+                                <span class="font-mono font-bold">{{ formatFullCurrency(order.gross_revenue) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Tagihan HPP ({{ order.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer' }})</span>
+                                <span class="font-mono text-slate-300">- {{ formatFullCurrency(order.cogs_total) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Ongkir</span>
+                                <span class="font-mono text-slate-300">- {{ formatFullCurrency(order.shipping_cost) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Biaya {{ order.payment_method?.code }}</span>
+                                <span class="font-mono text-slate-300">- {{ formatFullCurrency(order.payment_fee_amount) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Promo / Biaya Lain</span>
+                                <span class="font-mono text-slate-300">- {{ formatFullCurrency(order.promo_other_cost) }}</span>
+                            </div>
+                        </template>
                     </div>
                     <div>
-                        <div class="text-slate-400">Gross Profit Paket</div>
+                        <div class="text-slate-400">{{ order.shipping_status === 'return' ? 'Kerugian Return (2× Ongkir)' : 'Gross Profit Paket' }}</div>
                         <div class="text-2xl font-black font-mono mt-0.5" :class="order.gross_profit >= 0 ? 'text-emerald-400' : 'text-rose-400'">
                             {{ formatFullCurrency(order.gross_profit) }}
                         </div>

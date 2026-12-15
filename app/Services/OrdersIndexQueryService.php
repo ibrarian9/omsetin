@@ -48,6 +48,7 @@ class OrdersIndexQueryService
         'payment_fee_amount',
         'promo_other_cost',
         'total_box',
+        'total_pv',
         'gross_profit',
         'pending_payout_amount',
         'reconciliation_status',
@@ -69,7 +70,7 @@ class OrdersIndexQueryService
         'paymentMethod:id,code,name',
         'team:id,code,name',
         'checklist:id,order_id,resi_sent_at,delivered_to_cust_at,delivered_in_app_at,crm_order_at,crm_repeat_at,crm_fu_at,crm_fu_db_at,fu_week_1_at,fu_week_2_at,fu_week_3_at,fu_week_4_at,fu_notes',
-        'items:id,order_id,product_bundle_id,item_label',
+        'items:id,order_id,product_bundle_id,item_label,unit_pv,subtotal_pv',
         'jdTransferredBy:id,name',
         'jdPayoutRequest:id,request_code,status',
     ];
@@ -226,11 +227,15 @@ class OrdersIndexQueryService
                 'date' => $dateStr,
                 'total_orders' => $dayOrders->count(),
                 'total_box' => round((float) $validDayOrders->sum('total_box'), 2),
+                'delivered_box' => round((float) $dayOrders->where('shipping_status', 'terkirim')->sum('total_box'), 2),
+                'in_process_box' => round((float) $dayOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_box'), 2),
+                'return_box' => round((float) $dayOrders->where('shipping_status', 'return')->sum('total_box'), 2),
+                'total_pv' => (int) $validDayOrders->sum('total_pv'),
                 'gross_revenue' => round((float) $validDayOrders->sum('gross_revenue'), 2),
                 'cogs_total' => round((float) $validDayOrders->sum('cogs_total'), 2),
                 'gross_profit' => round((float) $dayOrders->sum('gross_profit'), 2),
                 'delivered_count' => $dayOrders->where('shipping_status', 'terkirim')->count(),
-                'in_process_count' => $dayOrders->whereIn('shipping_status', ['dalam_proses', 'proses_cair'])->count(),
+                'in_process_count' => $dayOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->count(),
                 'return_count' => $dayOrders->where('shipping_status', 'return')->count(),
                 'jd_disbursed_count' => $dayOrders->filter($isOrderJd)->where('jd_payout_status', 'sudah_tf')->count(),
                 'jd_ready_count' => $dayOrders->filter($isOrderJd)->where('shipping_status', 'terkirim')->where('jd_payout_status', '!=', 'sudah_tf')->count(),
@@ -282,6 +287,13 @@ class OrdersIndexQueryService
                 SUM(CASE WHEN orders.shipping_status = 'return' THEN 1 ELSE 0 END) as return_count,
                 SUM(CASE WHEN orders.shipping_status = 'bermasalah' THEN 1 ELSE 0 END) as bermasalah_count,
                 COALESCE(SUM(CASE WHEN orders.shipping_status != 'return' THEN orders.total_box ELSE 0 END), 0) as total_box,
+                COALESCE(SUM(CASE WHEN orders.shipping_status = 'terkirim' THEN orders.total_box ELSE 0 END), 0) as delivered_box,
+                COALESCE(SUM(CASE WHEN orders.shipping_status NOT IN ('terkirim', 'return') THEN orders.total_box ELSE 0 END), 0) as in_process_box,
+                COALESCE(SUM(CASE WHEN orders.shipping_status = 'return' THEN orders.total_box ELSE 0 END), 0) as return_box,
+                COALESCE(SUM(CASE WHEN orders.shipping_status != 'return' THEN orders.total_pv ELSE 0 END), 0) as total_pv,
+                COALESCE(SUM(CASE WHEN orders.shipping_status = 'terkirim' THEN orders.total_pv ELSE 0 END), 0) as delivered_pv,
+                COALESCE(SUM(CASE WHEN orders.shipping_status NOT IN ('terkirim', 'return') THEN orders.total_pv ELSE 0 END), 0) as in_process_pv,
+                COALESCE(SUM(CASE WHEN orders.shipping_status = 'return' THEN orders.total_pv ELSE 0 END), 0) as return_pv,
                 COALESCE(SUM(CASE WHEN orders.shipping_status != 'return' THEN orders.gross_revenue ELSE 0 END), 0) as total_revenue,
                 COALESCE(SUM(orders.gross_profit), 0) as total_gross_profit,
                 SUM(CASE WHEN UPPER(COALESCE(pm_stat.code, '')) = 'COD' THEN 1 ELSE 0 END) as cod_count
@@ -290,6 +302,14 @@ class OrdersIndexQueryService
 
         $totalOrders = (int) ($statsRow?->total_orders ?? 0);
         $totalBox = round((float) ($statsRow?->total_box ?? 0), 2);
+        $deliveredBox = round((float) ($statsRow?->delivered_box ?? 0), 2);
+        $inProcessBox = round((float) ($statsRow?->in_process_box ?? 0), 2);
+        $returnBox = round((float) ($statsRow?->return_box ?? 0), 2);
+        $totalBoxAll = round($deliveredBox + $inProcessBox + $returnBox, 2);
+        $totalPv = (int) ($statsRow?->total_pv ?? 0);
+        $deliveredPv = (int) ($statsRow?->delivered_pv ?? 0);
+        $inProcessPv = (int) ($statsRow?->in_process_pv ?? 0);
+        $returnPv = (int) ($statsRow?->return_pv ?? 0);
         $totalRevenue = round((float) ($statsRow?->total_revenue ?? 0), 2);
         $totalGrossProfit = round((float) ($statsRow?->total_gross_profit ?? 0), 2);
 
@@ -316,6 +336,14 @@ class OrdersIndexQueryService
         return [
             'totalOrders' => $totalOrders,
             'totalBox' => $totalBox,
+            'deliveredBox' => $deliveredBox,
+            'inProcessBox' => $inProcessBox,
+            'returnBox' => $returnBox,
+            'totalBoxAll' => $totalBoxAll,
+            'totalPv' => $totalPv,
+            'deliveredPv' => $deliveredPv,
+            'inProcessPv' => $inProcessPv,
+            'returnPv' => $returnPv,
             'totalRevenue' => $totalRevenue,
             'totalGrossProfit' => $totalGrossProfit,
             'avgOrderValue' => $totalOrders > 0 ? round($totalRevenue / $totalOrders, 2) : 0,
@@ -324,6 +352,7 @@ class OrdersIndexQueryService
             'statusCounts' => $statusCounts,
             'deliveredCount' => $deliveredCount,
             'inProcessCount' => $statusCounts['dalam_proses'],
+            'allInProcessCount' => $statusCounts['dalam_proses'] + $statusCounts['proses_cair'] + $statusCounts['bermasalah'],
             'returnCount' => $returnCount,
             'deliverySuccessRate' => $totalOrders > 0 ? round(($deliveredCount / $totalOrders) * 100, 1) : 0,
             'returnRate' => $totalOrders > 0 ? round(($returnCount / $totalOrders) * 100, 1) : 0,
@@ -412,7 +441,7 @@ class OrdersIndexQueryService
             'paymentMethods' => PaymentMethod::all(['id', 'code', 'name', 'fee_percent', 'tax_on_fee_percent']),
             'bundles' => ProductBundle::where('is_active', true)->orderBy('id')->get([
                 'id', 'code', 'name', 'selling_price', 'entry_dealer_cogs',
-                'junior_dealer_cogs', 'total_box', 'default_promo_cost',
+                'junior_dealer_cogs', 'total_box', 'pv', 'default_promo_cost',
             ]),
         ];
     }

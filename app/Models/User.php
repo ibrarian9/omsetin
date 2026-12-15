@@ -70,6 +70,11 @@ class User extends Authenticatable
         return $this->hasOne(CsWhatsappSession::class, 'cs_user_id');
     }
 
+    public function googleContactAccount(): HasOne
+    {
+        return $this->hasOne(CsGoogleContactAccount::class, 'cs_user_id');
+    }
+
     public function waChatLeads(): HasMany
     {
         return $this->hasMany(CsWaChatLead::class, 'cs_user_id');
@@ -475,7 +480,7 @@ class User extends Authenticatable
             'can_manage_jd_payouts' => true,
             'can_update_own_order_status' => true,
             'can_mark_own_jd_payout' => true,
-            'can_manage_ai_settings' => true,
+            'can_manage_ai_settings' => $this->isOwner(),
             'can_input_order' => true,
             'can_input_ads' => true,
             'can_input_cs_report' => true,
@@ -551,7 +556,7 @@ class User extends Authenticatable
                 'can_manage_jd_payouts' => true,
                 'can_update_own_order_status' => true,
                 'can_mark_own_jd_payout' => true,
-                'can_manage_ai_settings' => true,
+                'can_manage_ai_settings' => false,
                 'can_input_order' => true,
                 'can_input_ads' => true,
                 'can_input_cs_report' => true,

@@ -32,12 +32,20 @@ class ProfitLossService
             COUNT(*) as total_orders,
             SUM(CASE WHEN shipping_status = 'return' THEN 1 ELSE 0 END) as return_orders,
             SUM(CASE WHEN shipping_status = 'terkirim' THEN 1 ELSE 0 END) as delivered_orders,
+            SUM(CASE WHEN shipping_status NOT IN ('terkirim', 'return') THEN 1 ELSE 0 END) as in_process_orders,
             COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN gross_revenue ELSE 0 END), 0) as gross_revenue,
             COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN cogs_total ELSE 0 END), 0) as cogs_total,
-            COALESCE(SUM(shipping_cost), 0) as shipping_total,
+            COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN shipping_cost ELSE 0 END), 0) as shipping_total,
             COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN payment_fee_amount ELSE 0 END), 0) as cod_cc_fee_total,
             COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN promo_other_cost ELSE 0 END), 0) as promo_cost_total,
             COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN total_box ELSE 0 END), 0) as total_box,
+            COALESCE(SUM(CASE WHEN shipping_status = 'terkirim' THEN total_box ELSE 0 END), 0) as delivered_box,
+            COALESCE(SUM(CASE WHEN shipping_status NOT IN ('terkirim', 'return') THEN total_box ELSE 0 END), 0) as in_process_box,
+            COALESCE(SUM(CASE WHEN shipping_status = 'return' THEN total_box ELSE 0 END), 0) as return_box,
+            COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN total_pv ELSE 0 END), 0) as total_pv,
+            COALESCE(SUM(CASE WHEN shipping_status = 'terkirim' THEN total_pv ELSE 0 END), 0) as delivered_pv,
+            COALESCE(SUM(CASE WHEN shipping_status NOT IN ('terkirim', 'return') THEN total_pv ELSE 0 END), 0) as in_process_pv,
+            COALESCE(SUM(CASE WHEN shipping_status = 'return' THEN total_pv ELSE 0 END), 0) as return_pv,
             COALESCE(SUM(CASE WHEN shipping_status = 'return' THEN gross_profit ELSE 0 END), 0) as return_profit_raw,
             COALESCE(SUM(gross_profit), 0) as gross_profit,
             COALESCE(SUM(CASE WHEN reconciliation_status = 'unreconciled' THEN pending_payout_amount ELSE 0 END), 0) as pending_payout_total
@@ -46,12 +54,21 @@ class ProfitLossService
         $totalOrders = (int) ($orderAgg?->total_orders ?? 0);
         $returnOrders = (int) ($orderAgg?->return_orders ?? 0);
         $deliveredOrders = (int) ($orderAgg?->delivered_orders ?? 0);
+        $inProcessOrders = (int) ($orderAgg?->in_process_orders ?? 0);
         $grossRevenue = round((float) ($orderAgg?->gross_revenue ?? 0), 2);
         $cogsTotal = round((float) ($orderAgg?->cogs_total ?? 0), 2);
         $shippingTotal = round((float) ($orderAgg?->shipping_total ?? 0), 2);
         $codCcFeeTotal = round((float) ($orderAgg?->cod_cc_fee_total ?? 0), 2);
         $promoCostTotal = round((float) ($orderAgg?->promo_cost_total ?? 0), 2);
         $totalBox = round((float) ($orderAgg?->total_box ?? 0), 2);
+        $deliveredBox = round((float) ($orderAgg?->delivered_box ?? 0), 2);
+        $inProcessBox = round((float) ($orderAgg?->in_process_box ?? 0), 2);
+        $returnBox = round((float) ($orderAgg?->return_box ?? 0), 2);
+        $totalBoxAll = round($deliveredBox + $inProcessBox + $returnBox, 2);
+        $totalPv = (int) ($orderAgg?->total_pv ?? 0);
+        $deliveredPv = (int) ($orderAgg?->delivered_pv ?? 0);
+        $inProcessPv = (int) ($orderAgg?->in_process_pv ?? 0);
+        $returnPv = (int) ($orderAgg?->return_pv ?? 0);
         $returnLossTotal = round((float) abs((float) ($orderAgg?->return_profit_raw ?? 0)), 2);
         $grossProfit = round((float) ($orderAgg?->gross_profit ?? 0), 2);
         $pendingPayoutTotal = (float) ($orderAgg?->pending_payout_total ?? 0);
@@ -101,9 +118,18 @@ class ProfitLossService
             ],
             'total_orders' => $totalOrders,
             'delivered_orders' => $deliveredOrders,
+            'in_process_orders' => $inProcessOrders,
             'return_orders' => $returnOrders,
             'return_rate' => $returnRate,
             'total_box' => $totalBox,
+            'delivered_box' => $deliveredBox,
+            'in_process_box' => $inProcessBox,
+            'return_box' => $returnBox,
+            'total_box_all' => $totalBoxAll,
+            'total_pv' => $totalPv,
+            'delivered_pv' => $deliveredPv,
+            'in_process_pv' => $inProcessPv,
+            'return_pv' => $returnPv,
             'gross_revenue' => $grossRevenue,
             'cogs_total' => $cogsTotal,
             'shipping_total' => $shippingTotal,

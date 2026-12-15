@@ -180,8 +180,8 @@ class AiOrderImportController extends Controller
     public function updateSettings(Request $request): JsonResponse
     {
         $user = $request->user();
-        if (!$user->canManageTeamData($user->currentTeamId())) {
-            abort(403, 'Hanya Owner, Akuntansi, Ketua Tim (Dealer), atau Finance tim yang dapat mengubah pengaturan AI.');
+        if (!$user || !$user->isOwner()) {
+            abort(403, 'Hanya Super Admin (Owner) yang dapat mengubah pengaturan endpoint & API key AI global.');
         }
 
         $validated = $request->validate([

@@ -2,7 +2,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import OrderInputModeTabs from '@/Components/OrderInputModeTabs.vue';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { Plus, Copy, Trash2, AlertTriangle, Sparkles, Save, ArrowLeft, Loader2, X, SlidersHorizontal, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo } from '@/utils/performance';
 import { INDONESIA_PROVINCES } from '@/utils/regions';
@@ -131,7 +131,29 @@ const rows = ref<OrderBatchRow[]>([
 
 const submitting = ref(false);
 const errorMessage = ref('');
-const showDefaultBar = ref(false);
+const showDefaultBar = ref(true);
+const showPerRowAssign = ref(false);
+
+// When per-row Tim & CS columns are hidden, keep all rows automatically synced with the top default bar
+watch(
+    () => [
+        preset.value.team_id,
+        preset.value.order_date,
+        preset.value.advertiser_user_id,
+        preset.value.cs_user_id,
+        preset.value.closing_type,
+    ],
+    () => {
+        if (showPerRowAssign.value) return;
+        for (const r of rows.value) {
+            r.team_id = preset.value.team_id;
+            r.order_date = preset.value.order_date;
+            r.advertiser_user_id = preset.value.advertiser_user_id;
+            r.cs_user_id = preset.value.cs_user_id;
+            r.closing_type = preset.value.closing_type;
+        }
+    }
+);
 
 function addRows(count: number) {
     for (let i = 0; i < count; i++) {
@@ -198,6 +220,7 @@ function getPayment(paymentId: number) {
 }
 
 function calculateRowCodFee(row: OrderBatchRow): number {
+    if (row.shipping_status === 'return') return 0;
     const bundle = getBundle(row.product_bundle_id);
     if (!bundle) return 0;
     const rev = Number(bundle.selling_price || 0);
@@ -256,9 +279,11 @@ const summary = computed(() => {
             validCount++;
             const bundle = getBundle(r.product_bundle_id);
             if (bundle) {
-                totalRevenue += Number(bundle.selling_price || 0);
-                totalCogs += getRowCogsInfo(r).cogs;
-                totalShipping += Number(r.shipping_cost || 0);
+                if (r.shipping_status !== 'return') {
+                    totalRevenue += Number(bundle.selling_price || 0);
+                    totalCogs += getRowCogsInfo(r).cogs;
+                    totalShipping += Number(r.shipping_cost || 0);
+                }
                 totalCodFee += calculateRowCodFee(r);
                 totalProfit += calculateRowProfit(r);
             }
@@ -469,10 +494,17 @@ function submitBatch() {
 
             <!-- Spreadsheet Grid -->
             <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div class="p-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-                    <div class="flex items-center gap-2">
+                <div class="p-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
+                    <div class="flex flex-wrap items-center gap-2.5">
                         <span class="text-xs font-bold text-slate-800">Tabel Baris Order ({{ rows.length }} Baris)</span>
-                        <span class="text-[11px] text-slate-400">• Baris tanpa Nama & HP akan otomatis dilewati</span>
+                        <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
+                            <input
+                                type="checkbox"
+                                v-model="showPerRowAssign"
+                                class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                            />
+                            <span>Beda Tim &amp; CS per baris</span>
+                        </label>
                     </div>
 
                     <div class="flex items-center gap-2">
@@ -507,16 +539,16 @@ function submitBatch() {
                     <table class="w-full text-left text-xs text-slate-600 border-collapse">
                         <thead class="bg-slate-100 text-[11px] font-semibold uppercase text-slate-600 border-b border-slate-200">
                             <tr>
-                                <th class="p-2 text-center w-8">#</th>
-                                <th class="p-2 min-w-[150px]">Tim & Tanggal</th>
-                                <th class="p-2 min-w-[160px]">Advertiser, CS & Tipe</th>
-                                <th class="p-2 min-w-[220px]">Data Pelanggan • Nama & HP</th>
-                                <th class="p-2 min-w-[180px]">Paket Bundling</th>
-                                <th class="p-2 min-w-[180px]">Kurir & No. Resi</th>
-                                <th class="p-2 min-w-[150px]">Pembayaran & Ongkir</th>
-                                <th class="p-2 min-w-[120px]">Status</th>
-                                <th class="p-2 min-w-[120px] text-right">Est. Gross Profit</th>
-                                <th class="p-2 text-center w-16">Aksi</th>
+                                <th class="p-2.5 text-center w-8">#</th>
+                                <th v-if="showPerRowAssign" class="p-2.5 min-w-[140px]">Tim &amp; Tanggal</th>
+                                <th v-if="showPerRowAssign" class="p-2.5 min-w-[155px]">Advertiser &amp; CS</th>
+                                <th class="p-2.5 min-w-[230px]">Pelanggan</th>
+                                <th class="p-2.5 min-w-[190px]">Paket</th>
+                                <th class="p-2.5 min-w-[165px]">Kurir &amp; Resi</th>
+                                <th class="p-2.5 min-w-[155px]">Bayar &amp; Ongkir</th>
+                                <th class="p-2.5 min-w-[125px]">Status</th>
+                                <th class="p-2.5 min-w-[115px] text-right">Est. Profit</th>
+                                <th class="p-2.5 text-center w-16">Aksi</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-100">
@@ -528,67 +560,67 @@ function submitBatch() {
                             >
                                 <td class="p-2 text-center text-slate-400 font-mono">{{ idx + 1 }}</td>
 
-                                <!-- Tim & Tanggal -->
-                                <td class="p-2 space-y-1">
-                                    <select v-model="row.team_id" class="w-full text-[11px] rounded-md border-slate-300 py-1 px-1.5">
+                                <!-- Tim & Tanggal (opsional per baris) -->
+                                <td v-if="showPerRowAssign" class="p-2 space-y-1">
+                                    <select v-model="row.team_id" class="w-full text-xs rounded-md border-slate-300 py-1 px-1.5">
                                         <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
                                     </select>
-                                    <input type="date" v-model="row.order_date" class="w-full text-[11px] rounded-md border-slate-300 py-0.5 px-1.5" />
+                                    <input type="date" v-model="row.order_date" class="w-full text-xs rounded-md border-slate-300 py-1 px-1.5" />
                                 </td>
 
-                                <!-- Advertiser, CS & Tipe -->
-                                <td class="p-2 space-y-1">
-                                    <select v-model="row.advertiser_user_id" @change="onRowAdvertiserChange(row)" :disabled="lockAdvToSelf" class="w-full text-[11px] rounded-md border-indigo-200 bg-indigo-50/40 py-1 px-1.5 font-medium text-indigo-900 disabled:bg-slate-100 disabled:text-slate-700">
-                                        <option v-if="!lockAdvToSelf" value="">Adv: Umum</option>
+                                <!-- Advertiser, CS & Tipe (opsional per baris) -->
+                                <td v-if="showPerRowAssign" class="p-2 space-y-1">
+                                    <select v-model="row.advertiser_user_id" @change="onRowAdvertiserChange(row)" :disabled="lockAdvToSelf" class="w-full text-xs rounded-md border-indigo-200 bg-indigo-50/40 py-1 px-1.5 font-medium text-indigo-900 disabled:bg-slate-100 disabled:text-slate-700">
+                                        <option v-if="!lockAdvToSelf" value="">Tanpa Advertiser</option>
                                         <option v-for="adv in advertiserUsers" :key="adv.id" :value="adv.id">
-                                            Adv: {{ adv.name }} — {{ adv.pivot?.team_role === 'leader' ? 'Dealer' : (adv.pivot?.is_junior_dealer ? 'JD • Modal Sendiri' : 'Modal Tim') }}
+                                            {{ adv.name }} ({{ adv.pivot?.team_role === 'leader' ? 'Dealer' : (adv.pivot?.is_junior_dealer ? 'JD' : 'Tim') }})
                                         </option>
                                     </select>
-                                    <select v-model="row.cs_user_id" :disabled="lockCsToSelf" class="w-full text-[11px] rounded-md border-slate-300 py-1 px-1.5 disabled:bg-slate-100 disabled:text-slate-700">
-                                        <option v-for="cs in availableCsUsers" :key="cs.id" :value="cs.id">CS: {{ cs.name }} • {{ cs.cs_code || 'CS' }}</option>
+                                    <select v-model="row.cs_user_id" :disabled="lockCsToSelf" class="w-full text-xs rounded-md border-slate-300 py-1 px-1.5 disabled:bg-slate-100 disabled:text-slate-700">
+                                        <option v-for="cs in availableCsUsers" :key="cs.id" :value="cs.id">{{ cs.name }}</option>
                                     </select>
-                                    <select v-model="row.closing_type" class="w-full text-[11px] rounded-md border-slate-300 py-0.5 px-1.5">
-                                        <option value="O">Order Baru — O</option>
-                                        <option value="F">Follow Up — F</option>
-                                        <option value="R">Repeat — R</option>
-                                        <option value="F_DB">FU Database — F-DB</option>
-                                        <option value="R_DB">Repeat Database — R-DB</option>
+                                    <select v-model="row.closing_type" class="w-full text-xs rounded-md border-slate-300 py-1 px-1.5">
+                                        <option value="O">Order Baru (O)</option>
+                                        <option value="F">Follow Up (F)</option>
+                                        <option value="R">Repeat (R)</option>
+                                        <option value="F_DB">FU Database</option>
+                                        <option value="R_DB">Repeat Database</option>
                                     </select>
                                 </td>
 
                                 <!-- Pelanggan -->
-                                <td class="p-2 space-y-1">
+                                <td class="p-2 space-y-1.5">
                                     <input
                                         type="text"
                                         v-model="row.customer_name"
-                                        placeholder="Nama Lengkap Pelanggan *"
-                                        class="w-full text-[11px] rounded-md border-slate-300 py-1 px-2 font-medium"
+                                        placeholder="Nama pelanggan *"
+                                        class="w-full text-xs rounded-md border-slate-300 py-1.5 px-2 font-medium"
                                     />
                                     <input
                                         type="text"
                                         v-model="row.customer_phone"
-                                        placeholder="No HP: 08xxx / 628xxx *"
-                                        class="w-full text-[11px] rounded-md border-slate-300 py-0.5 px-2 font-mono"
+                                        placeholder="No WhatsApp (08xxx) *"
+                                        class="w-full text-xs rounded-md border-slate-300 py-1 px-2 font-mono"
                                     />
                                     <input
                                         type="text"
                                         v-model="row.customer_address"
-                                        placeholder="Alamat lengkap..."
-                                        class="w-full text-[10px] rounded-md border-slate-300 py-0.5 px-2 text-slate-600"
+                                        placeholder="Alamat lengkap (opsional)"
+                                        class="w-full text-[11px] rounded-md border-slate-300 py-1 px-2 text-slate-600"
                                     />
-                                    <div class="grid grid-cols-2 gap-1">
+                                    <div class="grid grid-cols-2 gap-1.5">
                                         <input
                                             type="text"
                                             list="batch-province-options"
                                             v-model="row.customer_province"
-                                            placeholder="Provinsi..."
-                                            class="w-full text-[10px] rounded-md border-slate-300 py-0.5 px-1.5 text-slate-600"
+                                            placeholder="Provinsi"
+                                            class="w-full text-[11px] rounded-md border-slate-300 py-1 px-1.5 text-slate-600"
                                         />
                                         <input
                                             type="text"
                                             v-model="row.customer_city"
-                                            placeholder="Kota / Kab..."
-                                            class="w-full text-[10px] rounded-md border-slate-300 py-0.5 px-1.5 text-slate-600"
+                                            placeholder="Kota atau Kab"
+                                            class="w-full text-[11px] rounded-md border-slate-300 py-1 px-1.5 text-slate-600"
                                         />
                                     </div>
                                 </td>

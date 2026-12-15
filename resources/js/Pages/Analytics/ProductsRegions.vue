@@ -7,10 +7,11 @@ import ViewModeToggle from '@/Components/ViewModeToggle.vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import AsyncInteractiveChart from '@/Components/AsyncInteractiveChart.vue';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
+import BoxStatusPills from '@/Components/BoxStatusPills.vue';
 import { primaryProductBrand } from '@/utils/badges';
 import { Deferred, Head, Link, router } from '@inertiajs/vue3';
 import { useClientPagination } from '@/composables/useClientPagination';
-import { formatBox } from '@/utils/number';
+import { formatBox, formatPv } from '@/utils/number';
 import {
     formatFullCurrency,
     chartLegendOptions,
@@ -33,6 +34,13 @@ const props = defineProps<{
     summary: {
         total_orders: number;
         total_box: number;
+        delivered_box?: number;
+        in_process_box?: number;
+        return_box?: number;
+        total_pv?: number;
+        delivered_pv?: number;
+        in_process_pv?: number;
+        return_pv?: number;
         gross_revenue: number;
         gross_profit: number;
         new_orders: number;
@@ -127,7 +135,7 @@ function applyFilter() {
 // Product Search, Sort, View & Pagination
 const productViewMode = ref<'table' | 'card'>('table');
 const productSearch = ref('');
-const productSort = ref<'orders_count' | 'gross_revenue' | 'closing_R' | 'return_orders' | 'gross_profit'>('orders_count');
+const productSort = ref<'orders_count' | 'total_pv' | 'gross_revenue' | 'closing_R' | 'return_orders' | 'gross_profit'>('orders_count');
 
 const filteredProducts = computed(() => {
     const q = productSearch.value.trim().toLowerCase();
@@ -330,7 +338,7 @@ const provinceChartConfig = computed(() => ({
                             <span v-else class="text-base font-black text-slate-900">-</span>
                         </div>
                         <div class="text-xs text-indigo-700 font-bold mt-1.5">
-                            {{ summary.top_product_orders }} order • {{ summary.unique_products_count }} varian
+                            {{ summary.top_product_orders }} order • {{ summary.unique_products_count }} varian • <span class="text-violet-700 font-mono">{{ formatPv(summary.total_pv || 0) }} PV</span>
                         </div>
                     </div>
                     <div class="p-2.5 rounded-xl bg-indigo-50 text-indigo-600 shrink-0">
@@ -379,6 +387,13 @@ const provinceChartConfig = computed(() => ({
                             Retur: {{ summary.return_orders }} paket ({{ summary.return_rate }}%)
                             <span v-if="summary.top_return_product_count > 0"> • Terbanyak: {{ summary.top_return_product_name }}</span>
                         </div>
+                        <BoxStatusPills
+                            :delivered="summary.delivered_box"
+                            :in-process="summary.in_process_box"
+                            :returned="summary.return_box"
+                            compact
+                            class="mt-2"
+                        />
                     </div>
                     <div class="p-2.5 rounded-xl bg-rose-50 text-rose-600 shrink-0">
                         <AlertTriangle class="w-5 h-5" />
@@ -480,6 +495,7 @@ const provinceChartConfig = computed(() => ({
                         </div>
                         <select v-model="productSort" class="text-xs rounded-xl border-slate-300 py-1.5 px-2.5 bg-white font-semibold">
                             <option value="orders_count">Urut: Terlaris (Order)</option>
+                            <option value="total_pv">Urut: Total PV Tertinggi</option>
                             <option value="gross_revenue">Urut: Omset Tertinggi</option>
                             <option value="closing_R">Urut: Repeat Terbanyak</option>
                             <option value="return_orders">Urut: Return Terbanyak</option>
@@ -508,6 +524,7 @@ const provinceChartConfig = computed(() => ({
                                     <div class="text-[10px] font-bold uppercase text-slate-500">Order &amp; Box</div>
                                     <div class="text-xs font-extrabold text-slate-900 mt-1">{{ p.orders_count }} Ord</div>
                                     <div class="text-[11px] font-bold text-indigo-600">{{ formatBox(p.box_qty) }} Box</div>
+                                    <div class="text-[11px] font-bold font-mono text-violet-700">{{ formatPv(p.total_pv || 0) }} PV</div>
                                 </div>
                                 <div class="om-card-tile">
                                     <div class="text-[10px] font-bold uppercase text-slate-500">Repeat Rate</div>
@@ -520,6 +537,12 @@ const provinceChartConfig = computed(() => ({
                                     <div class="text-[11px] font-bold text-slate-500">{{ p.return_rate }}%</div>
                                 </div>
                             </div>
+                            <BoxStatusPills
+                                :delivered="p.delivered_box"
+                                :in-process="p.in_process_box"
+                                :returned="p.return_box"
+                                compact
+                            />
                             <div class="flex items-center justify-between text-xs pt-1">
                                 <span class="text-slate-500">Omset: <strong class="font-mono text-slate-900">{{ formatFullCurrency(p.gross_revenue) }}</strong></span>
                                 <span class="font-mono font-bold text-emerald-700">GP: {{ formatFullCurrency(p.gross_profit) }} ({{ p.margin_percent }}%)</span>
@@ -537,7 +560,7 @@ const provinceChartConfig = computed(() => ({
                             <tr>
                                 <th class="px-4 py-3.5 text-center w-12">#</th>
                                 <th class="px-4 py-3.5">Nama Produk / Paket</th>
-                                <th class="px-4 py-3.5 text-center">Terjual &amp; Porsi</th>
+                                <th class="px-4 py-3.5 text-center">Terjual &amp; PV</th>
                                 <th class="px-4 py-3.5 text-center">Baru (O) / FU (F) / Repeat (R)</th>
                                 <th class="px-4 py-3.5 text-center">Repeat Rate</th>
                                 <th class="px-4 py-3.5 text-center">Terkirim / Return</th>
@@ -560,7 +583,18 @@ const provinceChartConfig = computed(() => ({
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ p.orders_count }} Order <span class="text-xs font-normal text-slate-500">({{ p.order_share }}%)</span></div>
-                                    <div class="text-xs font-bold text-indigo-600">{{ formatBox(p.box_qty) }} Box</div>
+                                    <div class="text-xs font-bold text-indigo-600">
+                                        {{ formatBox(p.box_qty) }} Box &bull; <span class="text-violet-700 font-mono">{{ formatPv(p.total_pv || 0) }} PV</span>
+                                    </div>
+                                    <div v-if="p.unit_pv" class="text-[11px] text-slate-500 font-mono">{{ formatPv(p.unit_pv) }} PV per paket</div>
+                                    <BoxStatusPills
+                                        :delivered="p.delivered_box"
+                                        :in-process="p.in_process_box"
+                                        :returned="p.return_box"
+                                        compact
+                                        align="center"
+                                        class="mt-1"
+                                    />
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="inline-flex items-center gap-1 text-[11px] font-mono">
@@ -711,6 +745,12 @@ const provinceChartConfig = computed(() => ({
                                     <div class="text-[11px] text-slate-500">{{ r.return_rate }}%</div>
                                 </div>
                             </div>
+                            <BoxStatusPills
+                                :delivered="r.delivered_box"
+                                :in-process="r.in_process_box"
+                                :returned="r.return_box"
+                                compact
+                            />
                             <div class="text-xs text-slate-600 flex items-center justify-between gap-2 pt-1">
                                 <span class="flex items-center gap-1.5 min-w-0">
                                     <ProductBrandBadges v-if="r.top_product && r.top_product !== '-'" :label="r.top_product" display="full" size="xs" />
@@ -757,7 +797,15 @@ const provinceChartConfig = computed(() => ({
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="text-xs font-bold text-indigo-600">{{ formatBox(r.box_qty) }} Box</div>
-                                    <div class="inline-flex items-center gap-1 text-[10px] font-mono mt-0.5">
+                                    <BoxStatusPills
+                                        :delivered="r.delivered_box"
+                                        :in-process="r.in_process_box"
+                                        :returned="r.return_box"
+                                        compact
+                                        align="center"
+                                        class="mt-1"
+                                    />
+                                    <div class="inline-flex items-center gap-1 text-[10px] font-mono mt-1">
                                         <span class="px-1.5 py-0 rounded bg-blue-50 text-blue-700 font-bold">O:{{ r.closing_O }}</span>
                                         <span class="px-1.5 py-0 rounded bg-amber-50 text-amber-700 font-bold">F:{{ r.closing_F }}</span>
                                         <span class="px-1.5 py-0 rounded bg-emerald-50 text-emerald-700 font-bold">R:{{ r.closing_R }}</span>

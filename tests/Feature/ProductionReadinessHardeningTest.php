@@ -3,13 +3,16 @@
 namespace Tests\Feature;
 
 use App\Models\AiSetting;
+use App\Models\CsWaChatExport;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\Concerns\InteractsWithNineRouter;
 use Database\Seeders\MasterDataSeeder;
 use Database\Seeders\UserAndTeamSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\User as SocialiteUser;
@@ -247,6 +250,129 @@ class ProductionReadinessHardeningTest extends TestCase
             'mode' => 'local',
             'team_id' => $team->id,
         ])->assertStatus(429);
+    }
+
+    public function test_deactivated_user_is_immediately_logged_out_on_subsequent_requests(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+
+        $this->actingAs($csViona)->get('/dashboard')->assertOk();
+
+        // Admin deactivates account while user still holds an active session
+        $csViona->update(['is_active' => false]);
+
+        $this->actingAs($csViona->fresh())
+            ->get('/dashboard')
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors('email');
+        $this->assertGuest();
+
+        $this->actingAs($csViona->fresh())
+            ->getJson("/cs-activity/wa/status?team_id={$team->id}&cs_user_id={$csViona->id}")
+            ->assertForbidden();
+    }
+
+    public function test_only_owner_can_update_global_ai_settings_and_dns_ssrf_is_blocked(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $owner = User::where('global_role', 'owner')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $accounting = User::factory()->create([
+            'global_role' => 'accounting',
+            'is_active' => true,
+        ]);
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+
+        $this->assertTrue($owner->teamPermissionProfile($team->id)['can_manage_ai_settings']);
+        $this->assertFalse($dealerAziz->teamPermissionProfile($team->id)['can_manage_ai_settings']);
+        $this->assertFalse($accounting->teamPermissionProfile($team->id)['can_manage_ai_settings']);
+
+        foreach ([$dealerAziz, $accounting] as $nonOwner) {
+            $this->actingAs($nonOwner)
+                ->postJson('/orders/ai-import/settings', [
+                    'base_url' => 'https://attacker.example.com/v1',
+                    'default_model' => 'ag/gemini-2.5-flash',
+                ])
+                ->assertForbidden();
+        }
+
+        // DNS rebinding / domain resolving to private or metadata IP must be blocked
+        $loopbackErr = InteractsWithNineRouter::validateExternalBaseUrl(
+            'https://rebind.example.com/v1',
+            false,
+            static fn (): array => ['127.0.0.1']
+        );
+        $this->assertNotNull($loopbackErr);
+
+        $metadataErrEvenPrivate = InteractsWithNineRouter::validateExternalBaseUrl(
+            'https://meta-rebind.example.com/v1',
+            true,
+            static fn (): array => ['169.254.169.254']
+        );
+        $this->assertNotNull($metadataErrEvenPrivate);
+
+        $publicOk = InteractsWithNineRouter::validateExternalBaseUrl(
+            'https://public-router.example.com/v1',
+            false,
+            static fn (): array => ['93.184.216.34']
+        );
+        $this->assertNull($publicOk);
+    }
+
+    public function test_security_headers_are_attached_to_responses(): void
+    {
+        $response = $this->get('/login');
+
+        $response->assertOk()
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('X-Frame-Options', 'DENY')
+            ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+            ->assertHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+            ->assertHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    }
+
+    public function test_wa_prune_exports_command_deletes_only_expired_txt_files(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        Storage::fake('local');
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+
+        $oldPath = "wa-exports/{$team->id}/628111/2026-01-01/old.txt";
+        $recentPath = "wa-exports/{$team->id}/628111/2026-12-04/recent.txt";
+        Storage::disk('local')->put($oldPath, 'old chat content');
+        Storage::disk('local')->put($recentPath, 'recent chat content');
+
+        $oldExport = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => now()->subDays(120)->toDateString(),
+            'cs_phone' => '6281111111111',
+            'source_type' => 'wa_bridge',
+            'txt_storage_path' => $oldPath,
+        ]);
+
+        $recentExport = CsWaChatExport::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csViona->id,
+            'export_date' => now()->toDateString(),
+            'cs_phone' => '6281111111111',
+            'source_type' => 'wa_bridge',
+            'txt_storage_path' => $recentPath,
+        ]);
+
+        $this->artisan('wa:prune-exports', ['--days' => 90])->assertExitCode(0);
+
+        Storage::disk('local')->assertMissing($oldPath);
+        Storage::disk('local')->assertExists($recentPath);
+        $this->assertNull($oldExport->fresh()->txt_storage_path);
+        $this->assertSame($recentPath, $recentExport->fresh()->txt_storage_path);
     }
 }
 

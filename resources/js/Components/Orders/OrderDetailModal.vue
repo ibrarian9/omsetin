@@ -194,28 +194,56 @@ useEscapeKey(() => {
 
                     <div class="rounded-xl border border-slate-200 p-3.5 space-y-1.5">
                         <div class="font-bold text-slate-900 mb-1">Rincian Keuangan</div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-500">Omset Bruto:</span>
-                            <span class="font-mono font-bold text-slate-900">{{ formatFullCurrency(order.gross_revenue) }}</span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-500">Tagihan Dealer (COGS):</span>
-                            <span class="font-mono text-slate-700">{{ formatFullCurrency(order.cogs_total) }}</span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-500">Ongkos Kirim:</span>
-                            <span class="font-mono text-slate-700">{{ formatFullCurrency(order.shipping_cost) }}</span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-500">Fee Pembayaran (COD 3,33%):</span>
-                            <span class="font-mono text-amber-700">{{ formatFullCurrency(order.payment_fee_amount) }}</span>
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-500">Biaya Promo / Lain:</span>
-                            <span class="font-mono text-slate-700">{{ formatFullCurrency(order.promo_other_cost) }}</span>
-                        </div>
+                        <template v-if="order.shipping_status === 'return'">
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Omset Bruto (Return):</span>
+                                <span class="font-mono text-slate-400 line-through">{{ formatFullCurrency(order.gross_revenue) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Tagihan Dealer (COGS):</span>
+                                <span class="font-mono text-emerald-700 font-semibold">Rp 0 (Barang kembali)</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-rose-700 font-semibold">Biaya Return (2&times; Ongkir):</span>
+                                <span class="font-mono font-bold text-rose-700">- {{ formatFullCurrency(Math.abs(Number(order.gross_profit || 0))) }}</span>
+                            </div>
+                            <div class="flex justify-between text-[11px]">
+                                <span class="text-slate-400">Dasar Ongkir:</span>
+                                <span class="font-mono text-slate-500">2 &times; {{ formatFullCurrency(order.shipping_cost) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Fee Pembayaran ({{ order.payment_method?.code || 'COD' }}):</span>
+                                <span class="font-mono text-emerald-700">Rp 0</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Biaya Promo / Lain:</span>
+                                <span class="font-mono text-emerald-700">Rp 0</span>
+                            </div>
+                        </template>
+                        <template v-else>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Omset Bruto:</span>
+                                <span class="font-mono font-bold text-slate-900">{{ formatFullCurrency(order.gross_revenue) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Tagihan Dealer (COGS):</span>
+                                <span class="font-mono text-slate-700">{{ formatFullCurrency(order.cogs_total) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Ongkos Kirim:</span>
+                                <span class="font-mono text-slate-700">{{ formatFullCurrency(order.shipping_cost) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Fee Pembayaran (COD 3,33%):</span>
+                                <span class="font-mono text-amber-700">{{ formatFullCurrency(order.payment_fee_amount) }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-500">Biaya Promo / Lain:</span>
+                                <span class="font-mono text-slate-700">{{ formatFullCurrency(order.promo_other_cost) }}</span>
+                            </div>
+                        </template>
                         <div class="pt-2 border-t border-slate-100 flex justify-between font-extrabold text-sm">
-                            <span class="text-slate-900">Gross Profit:</span>
+                            <span class="text-slate-900">{{ order.shipping_status === 'return' ? 'Rugi Return:' : 'Gross Profit:' }}</span>
                             <span class="font-mono" :class="order.gross_profit >= 0 ? 'text-emerald-600' : 'text-rose-600'">
                                 {{ formatFullCurrency(order.gross_profit) }}
                             </span>

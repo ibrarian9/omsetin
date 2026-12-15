@@ -36,6 +36,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'payment_fee_amount',
     'promo_other_cost',
     'total_box',
+    'total_pv',
     'gross_profit',
     'pending_payout_amount',
     'reconciliation_status',
@@ -65,6 +66,7 @@ class Order extends Model
             'payment_fee_amount' => 'decimal:2',
             'promo_other_cost' => 'decimal:2',
             'total_box' => 'decimal:2',
+            'total_pv' => 'integer',
             'gross_profit' => 'decimal:2',
             'pending_payout_amount' => 'decimal:2',
             'reconciliation_diff' => 'decimal:2',
@@ -117,6 +119,11 @@ class Order extends Model
     public function bonusShipments(): HasMany
     {
         return $this->hasMany(BonusShipment::class);
+    }
+
+    public function returnShipment(): HasOne
+    {
+        return $this->hasOne(ReturnShipment::class);
     }
 
     public function jdPayoutRequest(): BelongsTo

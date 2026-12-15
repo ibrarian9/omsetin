@@ -1166,15 +1166,18 @@ TXT;
             ->assertInertia(fn ($page) => $page->component('Orders/Create'));
     }
 
-    public function test_real_november_2026_seeder_loads_195_excel_orders_and_exact_team_roles(): void
+    public function test_database_seeder_loads_report_akuntan_terbaru_orders_and_exact_team_roles(): void
     {
         $this->seed();
 
         $orders = \App\Models\Order::withoutGlobalScopes()->get();
-        $this->assertCount(195, $orders);
+        $this->assertCount(349, $orders);
         $this->assertTrue($orders->every(fn ($o) => $o->cogs_tier === 'entry_dealer'));
+        $this->assertTrue($orders->every(fn ($o) => (int) $o->total_pv > 0));
         $this->assertSame('2026-11-01', $orders->min('order_date')->toDateString());
-        $this->assertSame('2026-11-21', $orders->max('order_date')->toDateString());
+        $this->assertSame('2026-12-15', $orders->max('order_date')->toDateString());
+        $this->assertSame(43, \App\Models\AdDailyMetric::withoutGlobalScopes()->count());
+        $this->assertSame(24, \App\Models\ReturnShipment::withoutGlobalScopes()->count());
 
         $team = Team::where('code', 'TIM-AZIZ')->with('activeMembers')->firstOrFail();
         $activeSharedCsNames = $team->activeMembers
@@ -1206,10 +1209,327 @@ TXT;
         }
 
         $owner = User::where('global_role', 'owner')->firstOrFail();
-        foreach (['/dashboard', '/orders', '/ads/daily-analysis', '/finance/cod-reconciliation', '/performance/teams', '/performance/members', '/teams'] as $url) {
+        foreach (['/dashboard', '/orders', '/returns', '/ads/daily-analysis', '/finance/cod-reconciliation', '/performance/teams', '/performance/members', '/teams'] as $url) {
             $this->actingAs($owner)->get($url)->assertOk();
         }
         $this->actingAs($owner)->get('/advertiser-jd')->assertNotFound();
+    }
+
+    public function test_cod_return_cost_is_strictly_two_times_shipping_with_zero_cod_fee_and_other_costs(): void
+    {
+        $this->seed([
+            \Database\Seeders\MasterDataSeeder::class,
+            \Database\Seeders\UserAndTeamSeeder::class,
+        ]);
+
+        $owner = User::where('global_role', 'owner')->firstOrFail();
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $adv = User::where('email', 'adv-nabila@gmail.com')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $bundle = ProductBundle::where('code', '1-BOX-COFFIY')->first() ?? ProductBundle::firstOrFail();
+        $cod = PaymentMethod::where('code', 'COD')->firstOrFail();
+        $transfer = PaymentMethod::where('code', 'TRANSFER')->firstOrFail();
+        $samedayCourier = Courier::where('code', 'sameday')->first()
+            ?? Courier::create([
+                'code' => 'sameday_test',
+                'name' => 'Sameday Test',
+                'default_return_shipping_multiplier' => 1.00,
+                'is_active' => true,
+            ]);
+
+        // 1. Unit check on OrderFinancialCalculator
+        $calculator = new OrderFinancialCalculator();
+        $this->assertEquals(0.00, $calculator->calculatePaymentFee($cod, (float) $bundle->selling_price, 'return'));
+        $this->assertEquals(0.00, $calculator->normalizePromoOtherCost(15000.00, 'return'));
+        $this->assertEquals(
+            -50000.00,
+            $calculator->calculateGrossProfit(
+                'return',
+                (float) $bundle->selling_price,
+                (float) $bundle->cogs_price,
+                25000.00,
+                0.00,
+                15000.00,
+                $samedayCourier,
+                $cod
+            )
+        );
+
+        // 2. Creating a COD return order directly (even with sameday courier & promo cost input)
+        $this->actingAs($owner)->post('/orders', [
+            'team_id' => $team->id,
+            'order_date' => '2026-10-18',
+            'customer_name' => 'Retur COD Sameday',
+            'customer_phone' => '081211112201',
+            'advertiser_user_id' => $adv->id,
+            'cs_user_id' => $cs->id,
+            'closing_type' => 'O',
+            'product_bundle_id' => $bundle->id,
+            'courier_id' => $samedayCourier->id,
+            'payment_method_id' => $cod->id,
+            'shipping_cost' => 25000,
+            'promo_other_cost' => 12000,
+            'shipping_status' => 'return',
+        ])->assertRedirect('/orders');
+
+        $directReturnOrder = \App\Models\Order::withoutGlobalScopes()
+            ->whereHas('customer', fn ($q) => $q->where('phone_normalized', '6281211112201'))
+            ->firstOrFail();
+
+        $this->assertEquals(0.00, (float) $directReturnOrder->payment_fee_amount);
+        $this->assertEquals(0.00, (float) $directReturnOrder->promo_other_cost);
+        $this->assertEquals(0.00, (float) $directReturnOrder->pending_payout_amount);
+        $this->assertEquals(-50000.00, (float) $directReturnOrder->gross_profit);
+
+        // 3. Creating an active COD order, switching to return, and switching back to terkirim
+        $this->actingAs($owner)->post('/orders', [
+            'team_id' => $team->id,
+            'order_date' => '2026-10-18',
+            'customer_name' => 'Switch Status COD',
+            'customer_phone' => '081211112202',
+            'advertiser_user_id' => $adv->id,
+            'cs_user_id' => $cs->id,
+            'closing_type' => 'O',
+            'product_bundle_id' => $bundle->id,
+            'courier_id' => $samedayCourier->id,
+            'payment_method_id' => $cod->id,
+            'shipping_cost' => 18000,
+            'promo_other_cost' => 5000,
+            'shipping_status' => 'dalam_proses',
+        ])->assertRedirect('/orders');
+
+        $switchOrder = \App\Models\Order::withoutGlobalScopes()
+            ->whereHas('customer', fn ($q) => $q->where('phone_normalized', '6281211112202'))
+            ->firstOrFail();
+
+        $expectedCodFee = $calculator->calculatePaymentFee($cod, (float) $bundle->selling_price, 'dalam_proses');
+        $this->assertGreaterThan(0, $expectedCodFee);
+        $this->assertEquals($expectedCodFee, (float) $switchOrder->payment_fee_amount);
+        $this->assertEquals(5000.00, (float) $switchOrder->promo_other_cost);
+
+        // Switch status -> return: zeroes COD fee, promo cost, pending payout, and charges strictly -2x ongkir
+        $this->actingAs($owner)
+            ->patch("/orders/{$switchOrder->id}/status", ['shipping_status' => 'return'])
+            ->assertRedirect();
+
+        $switchOrder->refresh();
+        $this->assertEquals('return', $switchOrder->shipping_status);
+        $this->assertEquals(0.00, (float) $switchOrder->payment_fee_amount);
+        $this->assertEquals(0.00, (float) $switchOrder->promo_other_cost);
+        $this->assertEquals(0.00, (float) $switchOrder->pending_payout_amount);
+        $this->assertEquals(-36000.00, (float) $switchOrder->gross_profit);
+
+        // Switching payment method while still return keeps COD fee at 0 and cost at -2x ongkir for COD
+        $this->actingAs($owner)
+            ->patch("/orders/{$switchOrder->id}/payment-method", ['payment_method_id' => $transfer->id])
+            ->assertRedirect();
+        $this->actingAs($owner)
+            ->patch("/orders/{$switchOrder->id}/payment-method", ['payment_method_id' => $cod->id])
+            ->assertRedirect();
+
+        $switchOrder->refresh();
+        $this->assertEquals(0.00, (float) $switchOrder->payment_fee_amount);
+        $this->assertEquals(-36000.00, (float) $switchOrder->gross_profit);
+
+        // Switch status back -> terkirim: restores COD 3.33% payment fee and positive gross profit
+        $this->actingAs($owner)
+            ->patch("/orders/{$switchOrder->id}/status", ['shipping_status' => 'terkirim'])
+            ->assertRedirect();
+
+        $switchOrder->refresh();
+        $this->assertEquals('terkirim', $switchOrder->shipping_status);
+        $this->assertEquals($expectedCodFee, (float) $switchOrder->payment_fee_amount);
+        $this->assertGreaterThan(0, (float) $switchOrder->gross_profit);
+
+        // Full order update to return via PATCH /orders/{id} enforces zero COD fee, zero promo, -2x ongkir
+        $this->actingAs($owner)
+            ->patch("/orders/{$switchOrder->id}", [
+                'order_date' => '2026-10-18',
+                'customer_name' => 'Switch Status COD',
+                'customer_phone' => '081211112202',
+                'advertiser_user_id' => $adv->id,
+                'cs_user_id' => $cs->id,
+                'closing_type' => 'O',
+                'product_bundle_id' => $bundle->id,
+                'courier_id' => $samedayCourier->id,
+                'payment_method_id' => $cod->id,
+                'shipping_cost' => 22000,
+                'promo_other_cost' => 9500,
+                'shipping_status' => 'return',
+            ])
+            ->assertRedirect();
+
+        $switchOrder->refresh();
+        $this->assertEquals(0.00, (float) $switchOrder->payment_fee_amount);
+        $this->assertEquals(0.00, (float) $switchOrder->promo_other_cost);
+        $this->assertEquals(-44000.00, (float) $switchOrder->gross_profit);
+    }
+
+    public function test_box_status_breakdown_and_return_shipping_deduplication_across_reports(): void
+    {
+        $this->seed([
+            \Database\Seeders\MasterDataSeeder::class,
+            \Database\Seeders\UserAndTeamSeeder::class,
+        ]);
+
+        $owner = User::where('global_role', 'owner')->firstOrFail();
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $adv = User::where('email', 'adv-nabila@gmail.com')->firstOrFail();
+        $cs = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $bundle1Sc = ProductBundle::where('code', '1-SC-COFFIY')->firstOrFail(); // 0.10 box
+        $bundle2Sc = ProductBundle::where('code', '2-SC-COFFIY')->firstOrFail(); // 0.20 box
+        $courier = Courier::where('code', 'jne')->first() ?? Courier::firstOrFail();
+        $cod = PaymentMethod::where('code', 'COD')->firstOrFail();
+        $transfer = PaymentMethod::where('code', 'TRANSFER')->firstOrFail();
+
+        // Create 4 orders on 2026-10-20:
+        // 1) terkirim: 0.20 box, ongkir 20000 (COD)
+        // 2) dalam_proses: 0.10 box, ongkir 15000 (COD)
+        // 3) proses_cair: 0.10 box, ongkir 10000 (TRANSFER) -> grouped into in_process_box = 0.20
+        // 4) return: 0.20 box, ongkir 25000 (COD) -> return_box = 0.20, return_loss = 50000, NOT in shipping_total
+        $this->actingAs($owner)->post('/orders/batch-store', [
+            'orders' => [
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-10-20',
+                    'customer_name' => 'Box Terkirim',
+                    'customer_phone' => '081233330001',
+                    'customer_province' => 'Jawa Barat',
+                    'advertiser_user_id' => $adv->id,
+                    'cs_user_id' => $cs->id,
+                    'closing_type' => 'O',
+                    'product_bundle_id' => $bundle2Sc->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 20000,
+                    'shipping_status' => 'terkirim',
+                ],
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-10-20',
+                    'customer_name' => 'Box Dalam Proses',
+                    'customer_phone' => '081233330002',
+                    'customer_province' => 'Jawa Barat',
+                    'advertiser_user_id' => $adv->id,
+                    'cs_user_id' => $cs->id,
+                    'closing_type' => 'F',
+                    'product_bundle_id' => $bundle1Sc->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 15000,
+                    'shipping_status' => 'dalam_proses',
+                ],
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-10-20',
+                    'customer_name' => 'Box Proses Cair',
+                    'customer_phone' => '081233330003',
+                    'customer_province' => 'Jawa Barat',
+                    'advertiser_user_id' => $adv->id,
+                    'cs_user_id' => $cs->id,
+                    'closing_type' => 'R',
+                    'product_bundle_id' => $bundle1Sc->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $transfer->id,
+                    'shipping_cost' => 10000,
+                    'shipping_status' => 'proses_cair',
+                ],
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-10-20',
+                    'customer_name' => 'Box Return COD',
+                    'customer_phone' => '081233330004',
+                    'customer_province' => 'Jawa Barat',
+                    'advertiser_user_id' => $adv->id,
+                    'cs_user_id' => $cs->id,
+                    'closing_type' => 'O',
+                    'product_bundle_id' => $bundle2Sc->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 25000,
+                    'shipping_status' => 'return',
+                ],
+            ],
+        ])->assertRedirect('/orders');
+
+        // 1. DailyFinancialSnapshot stores exact box breakdown & excludes return shipping from shipping_total
+        $snapshot = \App\Models\DailyFinancialSnapshot::withoutGlobalScopes()
+            ->where('team_id', $team->id)
+            ->whereDate('snapshot_date', '2026-10-20')
+            ->firstOrFail();
+
+        $this->assertEquals(0.40, (float) $snapshot->total_box);
+        $this->assertEquals(0.20, (float) $snapshot->delivered_box);
+        $this->assertEquals(0.20, (float) $snapshot->in_process_box);
+        $this->assertEquals(0.20, (float) $snapshot->return_box);
+        $this->assertEquals(45000.00, (float) $snapshot->shipping_total); // 20k + 15k + 10k (excludes 25k return)
+        $this->assertEquals(50000.00, (float) $snapshot->return_loss_total); // 2 * 25k
+
+        // 2. Dashboard P&L breakdown
+        $this->actingAs($owner)
+            ->get('/dashboard?start_date=2026-10-20&end_date=2026-10-20')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('summary.total_box', fn ($v) => abs((float) $v - 0.4) < 0.0001)
+                ->where('summary.delivered_box', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('summary.in_process_box', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('summary.return_box', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('summary.shipping_total', fn ($v) => abs((float) $v - 45000.0) < 0.01)
+                ->where('summary.return_loss_total', fn ($v) => abs((float) $v - 50000.0) < 0.01)
+            );
+
+        // 3. Daftar Order stats & dailyGroups breakdown
+        $this->actingAs($owner)
+            ->get('/orders?start_date=2026-10-20&end_date=2026-10-20')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('stats.totalBox', fn ($v) => abs((float) $v - 0.4) < 0.0001)
+                ->where('stats.deliveredBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('stats.inProcessBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('stats.returnBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('dailyGroups.0.delivered_box', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('dailyGroups.0.in_process_box', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('dailyGroups.0.return_box', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+            );
+
+        // 4. Komparasi Tim & Scorecard CS breakdown
+        $this->actingAs($owner)
+            ->get('/performance/teams?start_date=2026-10-20&end_date=2026-10-20')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('summary.deliveredBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('summary.inProcessBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('summary.returnBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+            );
+
+        $this->actingAs($owner)
+            ->get('/performance/members?start_date=2026-10-20&end_date=2026-10-20')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('summary.deliveredBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('summary.inProcessBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('summary.returnBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+            );
+
+        // 5. Analisa Produk & Wilayah breakdown
+        $this->actingAs($owner)
+            ->get('/analytics/products-regions?start_date=2026-10-20&end_date=2026-10-20')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('summary.delivered_box', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('summary.in_process_box', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('summary.return_box', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+            );
+
+        // 6. Analisis Ads Harian breakdown
+        $this->actingAs($owner)
+            ->get('/ads/daily-analysis?start_date=2026-10-20&end_date=2026-10-20')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('stats.deliveredBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('stats.inProcessBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+                ->where('stats.returnBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
+            );
     }
 }
 

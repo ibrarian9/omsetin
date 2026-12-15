@@ -50,6 +50,13 @@ class MenuAccessService
                 'description' => 'Input order satuan, batch, & AI Paste Chat',
             ],
             [
+                'key' => 'return_tracker',
+                'label' => 'Tracker Return',
+                'group' => 'Utama & Order',
+                'route_name' => 'returns.index',
+                'description' => 'Pantau posisi paket return, box & sachet, kerugian ongkir balik, serta rekap per PIC dan produk',
+            ],
+            [
                 'key' => 'cs_activity',
                 'label' => 'Report Chat Harian CS',
                 'group' => 'Utama & Order',
@@ -208,6 +215,7 @@ class MenuAccessService
                 'dashboard',
                 'orders_list',
                 'orders_input',
+                'return_tracker',
                 'cs_activity',
                 'cs_wa_ai',
                 'guide_tutorial',

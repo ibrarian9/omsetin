@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
-import { Search, Package, BarChart3 } from 'lucide-vue-next';
-import { formatBox } from '@/utils/number';
+import { Search, Package, BarChart3, Pencil, Check, X } from 'lucide-vue-next';
+import { formatBox, formatPv } from '@/utils/number';
 import { primaryProductBrand } from '@/utils/badges';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
@@ -11,7 +11,39 @@ import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 const props = defineProps<{
     products: any[];
     bundles: any[];
+    canManagePv?: boolean;
 }>();
+
+const editingPvKey = ref<string | null>(null);
+const editingPvValue = ref<number>(0);
+const savingPv = ref(false);
+
+function startEditPv(type: 'product' | 'bundle', item: any) {
+    editingPvKey.value = `${type}:${item.id}`;
+    editingPvValue.value = Number(type === 'bundle' ? (item.effective_pv ?? item.pv ?? 0) : (item.pv ?? 0));
+}
+
+function cancelEditPv() {
+    editingPvKey.value = null;
+}
+
+function saveEditPv(type: 'product' | 'bundle', id: number) {
+    if (savingPv.value) return;
+    savingPv.value = true;
+    const url = type === 'bundle'
+        ? route('product-bundles.update-pv', id)
+        : route('products.update-pv', id);
+
+    router.patch(url, { pv: Math.max(0, Math.round(Number(editingPvValue.value || 0))) }, {
+        preserveScroll: true,
+        onSuccess: () => {
+            editingPvKey.value = null;
+        },
+        onFinish: () => {
+            savingPv.value = false;
+        },
+    });
+}
 
 const searchQuery = ref('');
 const bundlePerPage = ref<number>(20);
@@ -129,7 +161,35 @@ function entryPrice(b: any): number {
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="font-bold text-indigo-600">{{ formatBox(b.total_box) }} Box</div>
-                                    <div v-if="b.pv" class="text-[11px] text-slate-400 font-mono">PV: {{ b.pv }}</div>
+                                    <div v-if="editingPvKey === `bundle:${b.id}`" class="mt-1 inline-flex items-center gap-1">
+                                        <input
+                                            v-model.number="editingPvValue"
+                                            type="number"
+                                            min="0"
+                                            class="w-20 px-2 py-0.5 text-xs font-mono rounded-lg border-indigo-300 text-center"
+                                            @keyup.enter="saveEditPv('bundle', b.id)"
+                                        />
+                                        <button type="button" @click="saveEditPv('bundle', b.id)" :disabled="savingPv" class="p-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer" title="Simpan PV">
+                                            <Check class="w-3 h-3" />
+                                        </button>
+                                        <button type="button" @click="cancelEditPv" class="p-1 rounded bg-slate-200 text-slate-600 hover:bg-slate-300 cursor-pointer" title="Batal">
+                                            <X class="w-3 h-3" />
+                                        </button>
+                                    </div>
+                                    <div v-else class="mt-1 inline-flex items-center gap-1">
+                                        <span class="px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200 text-[11px] font-bold font-mono">
+                                            {{ formatPv(b.effective_pv ?? b.pv ?? 0) }} PV
+                                        </span>
+                                        <button
+                                            v-if="canManagePv"
+                                            type="button"
+                                            @click="startEditPv('bundle', b)"
+                                            class="p-1 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                                            title="Ubah PV paket"
+                                        >
+                                            <Pencil class="w-3 h-3" />
+                                        </button>
+                                    </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">{{ formatCurrency(b.selling_price) }}</td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
@@ -188,6 +248,7 @@ function entryPrice(b: any): number {
                                 <th class="px-4 py-3.5">Nama Produk</th>
                                 <th class="px-4 py-3.5 text-center">Tipe</th>
                                 <th class="px-4 py-3.5 text-center">Box Eq</th>
+                                <th class="px-4 py-3.5 text-center">PV Satuan</th>
                                 <th class="px-4 py-3.5 text-right">Harga Jual</th>
                                 <th class="px-4 py-3.5 text-right">Tagihan Junior Dealer</th>
                                 <th class="px-4 py-3.5 text-right">Tagihan Entry Dealer</th>
@@ -210,6 +271,37 @@ function entryPrice(b: any): number {
                                 <td class="px-4 py-3.5 font-medium">{{ p.name }}</td>
                                 <td class="px-4 py-3.5 text-center uppercase font-bold text-[11px] text-slate-500">{{ p.type }}</td>
                                 <td class="px-4 py-3.5 text-center font-bold text-indigo-600">{{ p.box_equivalent }}</td>
+                                <td class="px-4 py-3.5 text-center whitespace-nowrap">
+                                    <div v-if="editingPvKey === `product:${p.id}`" class="inline-flex items-center gap-1">
+                                        <input
+                                            v-model.number="editingPvValue"
+                                            type="number"
+                                            min="0"
+                                            class="w-20 px-2 py-0.5 text-xs font-mono rounded-lg border-indigo-300 text-center"
+                                            @keyup.enter="saveEditPv('product', p.id)"
+                                        />
+                                        <button type="button" @click="saveEditPv('product', p.id)" :disabled="savingPv" class="p-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer" title="Simpan PV">
+                                            <Check class="w-3 h-3" />
+                                        </button>
+                                        <button type="button" @click="cancelEditPv" class="p-1 rounded bg-slate-200 text-slate-600 hover:bg-slate-300 cursor-pointer" title="Batal">
+                                            <X class="w-3 h-3" />
+                                        </button>
+                                    </div>
+                                    <div v-else class="inline-flex items-center gap-1">
+                                        <span class="px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200 text-[11px] font-bold font-mono">
+                                            {{ formatPv(p.pv ?? 0) }} PV
+                                        </span>
+                                        <button
+                                            v-if="canManagePv"
+                                            type="button"
+                                            @click="startEditPv('product', p)"
+                                            class="p-1 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                                            title="Ubah PV produk"
+                                        >
+                                            <Pencil class="w-3 h-3" />
+                                        </button>
+                                    </div>
+                                </td>
                                 <td class="px-4 py-3.5 text-right font-mono font-medium text-slate-900">{{ formatCurrency(p.base_selling_price) }}</td>
                                 <td class="px-4 py-3.5 text-right font-mono text-indigo-700 font-semibold">{{ formatCurrency(p.junior_dealer_cogs || p.base_cogs_price) }}</td>
                                 <td class="px-4 py-3.5 text-right font-mono text-amber-700 font-semibold">{{ formatCurrency(p.entry_dealer_cogs || p.base_cogs_price) }}</td>

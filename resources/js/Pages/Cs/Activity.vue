@@ -6,6 +6,7 @@ import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ViewModeToggle from '@/Components/ViewModeToggle.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
 import SortableTh from '@/Components/SortableTh.vue';
+import BoxStatusPills from '@/Components/BoxStatusPills.vue';
 import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import { formatDate, formatDayName, todayJakartaYmd } from '@/utils/date';
 import { formatBox } from '@/utils/number';
@@ -53,6 +54,11 @@ const props = defineProps<{
         today_date: string;
     };
     waSessions?: Record<string, any>;
+    waGoogleContacts?: {
+        configured: boolean;
+        accounts: Record<string, any>;
+        recentItems: any[];
+    };
     waCsPhones?: Array<{
         cs_phone: string;
         cs_name: string | null;
@@ -317,7 +323,7 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                     <p class="text-xs text-slate-500 mt-1">
                         {{
                             activeTab === 'whatsapp'
-                                ? 'Hubungkan QR WA Business, tarik chat masuk harian, & ekstrak 1 ID Chat terbaru per hari'
+                                ? 'Hubungkan WA Business, ambil ID chat harian, dan simpan kontak ke Google Contacts.'
                                 : 'Catat jumlah chat masuk harian & ukur Closing Rate CS otomatis terhadap jumlah order harian'
                         }}
                     </p>
@@ -554,9 +560,15 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                                 </div>
                                 <div class="om-card-tile">
                                     <div class="text-[10px] font-bold uppercase text-slate-500">Closing</div>
-                                    <div class="text-sm font-black font-mono text-emerald-700 mt-0.5">{{ row.orders_count }} Ord</div>
+                                    <div class="text-sm font-black font-mono text-emerald-700 mt-0.5">{{ row.orders_count }} Ord ({{ formatBox(row.total_box) }} Box)</div>
                                 </div>
                             </div>
+                            <BoxStatusPills
+                                :delivered="row.delivered_box"
+                                :in-process="row.in_process_box"
+                                :returned="row.return_box"
+                                compact
+                            />
                             <div v-if="row.notes" class="text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5 border border-slate-200">
                                 {{ row.notes }}
                             </div>
@@ -642,6 +654,14 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                                 <td class="px-4 py-3.5 text-right whitespace-nowrap font-mono">
                                     <div class="font-semibold text-slate-900">{{ formatCurrency(row.gross_revenue) }}</div>
                                     <div class="text-[11px] font-bold text-indigo-600">{{ formatBox(row.total_box) }} Box</div>
+                                    <BoxStatusPills
+                                        :delivered="row.delivered_box"
+                                        :in-process="row.in_process_box"
+                                        :returned="row.return_box"
+                                        compact
+                                        align="right"
+                                        class="mt-1 font-sans"
+                                    />
                                 </td>
                                 <td class="px-4 py-3.5 max-w-xs">
                                     <span v-if="row.notes" class="text-xs text-slate-700 line-clamp-2">{{ row.notes }}</span>
@@ -702,6 +722,7 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                 :filters="filters"
                 :wa-filters="waFilters || { tab: 'whatsapp', id_status: 'all', search: '', cs_phone: 'all', source: 'all', date_from: '', date_to: '', sort_by: 'export_date', sort_dir: 'desc', per_page: 25, today_date: todayJakartaYmd() }"
                 :wa-sessions="waSessions || {}"
+                :wa-google-contacts="waGoogleContacts || { configured: false, accounts: {}, recentItems: [] }"
                 :wa-cs-phones="waCsPhones || []"
                 :wa-summary="waSummary || { totalLeads: 0, withIdCount: 0, withoutIdCount: 0, uniqueIdCount: 0 }"
                 :wa-exports="waExports"

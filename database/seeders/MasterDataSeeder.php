@@ -23,6 +23,7 @@ class MasterDataSeeder extends Seeder
             ['code' => 'ninja', 'name' => 'Ninja Xpress', 'tracking_url_template' => 'https://www.ninjaxpress.co/id-id/tracking?id={tracking_number}', 'default_return_shipping_multiplier' => 2.00],
             ['code' => 'sicepat', 'name' => 'SiCepat Ekspres', 'tracking_url_template' => 'https://www.sicepat.com/checkAwb/{tracking_number}', 'default_return_shipping_multiplier' => 2.00],
             ['code' => 'sameday', 'name' => 'SameDay Delivery', 'tracking_url_template' => 'https://cekresi.com/?noresi={tracking_number}', 'default_return_shipping_multiplier' => 1.00],
+            ['code' => 'gosend', 'name' => 'GoSend Instant', 'tracking_url_template' => 'https://cekresi.com/?noresi={tracking_number}', 'default_return_shipping_multiplier' => 1.00],
         ];
         foreach ($couriers as $courier) {
             Courier::updateOrCreate(['code' => $courier['code']], $courier);
@@ -49,18 +50,18 @@ class MasterDataSeeder extends Seeder
             AdPlatform::updateOrCreate(['code' => $platform['code']], $platform);
         }
 
-        // 4. Master Produk Dasar (Base SKU Gudang) mengacu ke sheet Produkv2 (Junior Dealer & Entry Dealer)
+        // 4. Master Produk Dasar (Base SKU Gudang) mengacu ke sheet Produkv2 (Junior Dealer, Entry Dealer, & PV per unit)
         $products = [
-            ['sku' => 'DVN-BOX', 'name' => 'DVN Collagen Drink Box', 'type' => 'main', 'box_equivalent' => 1.00, 'base_selling_price' => 999000.00, 'base_cogs_price' => 481000.00, 'junior_dealer_cogs' => 511000.00, 'entry_dealer_cogs' => 481000.00, 'current_stock' => 1500],
-            ['sku' => 'SGLOW-BOX', 'name' => 'Sglow Box', 'type' => 'main', 'box_equivalent' => 1.00, 'base_selling_price' => 990000.00, 'base_cogs_price' => 457000.00, 'junior_dealer_cogs' => 487000.00, 'entry_dealer_cogs' => 457000.00, 'current_stock' => 1500],
-            ['sku' => 'EROJAN-BOX', 'name' => 'Erojan Botol', 'type' => 'main', 'box_equivalent' => 1.00, 'base_selling_price' => 769000.00, 'base_cogs_price' => 373800.00, 'junior_dealer_cogs' => 403800.00, 'entry_dealer_cogs' => 373800.00, 'current_stock' => 1500],
-            ['sku' => 'NOVIA-BOX', 'name' => 'Novia Box', 'type' => 'main', 'box_equivalent' => 1.00, 'base_selling_price' => 990000.00, 'base_cogs_price' => 466000.00, 'junior_dealer_cogs' => 496000.00, 'entry_dealer_cogs' => 466000.00, 'current_stock' => 1500],
-            ['sku' => 'COFFIY-BOX', 'name' => 'Coffiy Box', 'type' => 'main', 'box_equivalent' => 1.00, 'base_selling_price' => 659000.00, 'base_cogs_price' => 354000.00, 'junior_dealer_cogs' => 384000.00, 'entry_dealer_cogs' => 354000.00, 'current_stock' => 1500],
-            ['sku' => 'COFFIY-5S', 'name' => '5S Coffiy (Sachet)', 'type' => 'main', 'box_equivalent' => 0.50, 'base_selling_price' => 359000.00, 'base_cogs_price' => 187500.00, 'junior_dealer_cogs' => 202500.00, 'entry_dealer_cogs' => 187500.00, 'current_stock' => 2000],
-            ['sku' => 'COFFIY-1S', 'name' => '1S Coffiy (Sachet)', 'type' => 'main', 'box_equivalent' => 0.10, 'base_selling_price' => 99000.00, 'base_cogs_price' => 40000.00, 'junior_dealer_cogs' => 50000.00, 'entry_dealer_cogs' => 40000.00, 'current_stock' => 3000],
-            ['sku' => 'BIOLINGZHI-BTL', 'name' => 'Biolingzhi Botol', 'type' => 'main', 'box_equivalent' => 1.00, 'base_selling_price' => 499000.00, 'base_cogs_price' => 262000.00, 'junior_dealer_cogs' => 289000.00, 'entry_dealer_cogs' => 262000.00, 'current_stock' => 1500],
-            ['sku' => 'MERCH-TUMBLER', 'name' => 'Tumbler Eksklusif (Bonus Merchandise)', 'type' => 'merchandise', 'box_equivalent' => 0.00, 'base_selling_price' => 0.00, 'base_cogs_price' => 30000.00, 'junior_dealer_cogs' => 30000.00, 'entry_dealer_cogs' => 30000.00, 'current_stock' => 800],
-            ['sku' => 'MERCH-SCARF', 'name' => 'Scarf Eksklusif (Bonus Merchandise)', 'type' => 'merchandise', 'box_equivalent' => 0.00, 'base_selling_price' => 0.00, 'base_cogs_price' => 25000.00, 'junior_dealer_cogs' => 25000.00, 'entry_dealer_cogs' => 25000.00, 'current_stock' => 800],
+            ['sku' => 'DVN-BOX', 'name' => 'DVN Collagen Drink Box', 'type' => 'main', 'box_equivalent' => 1.00, 'pv' => 265, 'base_selling_price' => 999000.00, 'base_cogs_price' => 481000.00, 'junior_dealer_cogs' => 511000.00, 'entry_dealer_cogs' => 481000.00, 'current_stock' => 1500],
+            ['sku' => 'SGLOW-BOX', 'name' => 'Sglow Box', 'type' => 'main', 'box_equivalent' => 1.00, 'pv' => 260, 'base_selling_price' => 990000.00, 'base_cogs_price' => 457000.00, 'junior_dealer_cogs' => 487000.00, 'entry_dealer_cogs' => 457000.00, 'current_stock' => 1500],
+            ['sku' => 'EROJAN-BOX', 'name' => 'Erojan Botol', 'type' => 'main', 'box_equivalent' => 1.00, 'pv' => 199, 'base_selling_price' => 769000.00, 'base_cogs_price' => 373800.00, 'junior_dealer_cogs' => 403800.00, 'entry_dealer_cogs' => 373800.00, 'current_stock' => 1500],
+            ['sku' => 'NOVIA-BOX', 'name' => 'Novia Box', 'type' => 'main', 'box_equivalent' => 1.00, 'pv' => 260, 'base_selling_price' => 990000.00, 'base_cogs_price' => 466000.00, 'junior_dealer_cogs' => 496000.00, 'entry_dealer_cogs' => 466000.00, 'current_stock' => 1500],
+            ['sku' => 'COFFIY-BOX', 'name' => 'Coffiy Box', 'type' => 'main', 'box_equivalent' => 1.00, 'pv' => 171, 'base_selling_price' => 659000.00, 'base_cogs_price' => 354000.00, 'junior_dealer_cogs' => 384000.00, 'entry_dealer_cogs' => 354000.00, 'current_stock' => 1500],
+            ['sku' => 'COFFIY-5S', 'name' => '5S Coffiy (Sachet)', 'type' => 'main', 'box_equivalent' => 0.50, 'pv' => 93, 'base_selling_price' => 359000.00, 'base_cogs_price' => 187500.00, 'junior_dealer_cogs' => 202500.00, 'entry_dealer_cogs' => 187500.00, 'current_stock' => 2000],
+            ['sku' => 'COFFIY-1S', 'name' => '1S Coffiy (Sachet)', 'type' => 'main', 'box_equivalent' => 0.10, 'pv' => 26, 'base_selling_price' => 99000.00, 'base_cogs_price' => 40000.00, 'junior_dealer_cogs' => 50000.00, 'entry_dealer_cogs' => 40000.00, 'current_stock' => 3000],
+            ['sku' => 'BIOLINGZHI-BTL', 'name' => 'Biolingzhi Botol', 'type' => 'main', 'box_equivalent' => 1.00, 'pv' => 167, 'base_selling_price' => 499000.00, 'base_cogs_price' => 262000.00, 'junior_dealer_cogs' => 289000.00, 'entry_dealer_cogs' => 262000.00, 'current_stock' => 1500],
+            ['sku' => 'MERCH-TUMBLER', 'name' => 'Tumbler Eksklusif (Bonus Merchandise)', 'type' => 'merchandise', 'box_equivalent' => 0.00, 'pv' => 0, 'base_selling_price' => 0.00, 'base_cogs_price' => 30000.00, 'junior_dealer_cogs' => 30000.00, 'entry_dealer_cogs' => 30000.00, 'current_stock' => 800],
+            ['sku' => 'MERCH-SCARF', 'name' => 'Scarf Eksklusif (Bonus Merchandise)', 'type' => 'merchandise', 'box_equivalent' => 0.00, 'pv' => 0, 'base_selling_price' => 0.00, 'base_cogs_price' => 25000.00, 'junior_dealer_cogs' => 25000.00, 'entry_dealer_cogs' => 25000.00, 'current_stock' => 800],
         ];
 
         $productModels = [];
@@ -70,8 +71,8 @@ class MasterDataSeeder extends Seeder
 
         $tumblerId = $productModels['MERCH-TUMBLER']->id;
 
-        // 5. Katalog Lengkap Sheet Produkv2 (contoh.xlsx):
-        //    [code, name, selling_price (Omset), total_box, pv, junior_dealer_cogs (Advertiser), entry_dealer_cogs (Ketua Tim)]
+        // 5. Katalog Lengkap Sheet Produkv2 (Report Akuntan Aziz Terbaru.xlsx) dengan 100% PV terisi:
+        //    [code, name, selling_price (Omset), total_box, pv, junior_dealer_cogs (Advertiser/JD), entry_dealer_cogs (Ketua Tim)]
         $catalog = [
             ['1-BOX-DVN', '1 Box DVN', 999000, 1.00, 265, 511000, 481000],
             ['2-BOX-DVN', '2 Box DVN', 1998000, 2.00, 530, 1022000, 962000],
@@ -87,29 +88,29 @@ class MasterDataSeeder extends Seeder
             ['1-BOX-COFFIY', '1 Box Coffiy', 659000, 1.00, 171, 384000, 354000],
             ['2-BOX-COFFIY', '2 Box Coffiy', 1245000, 2.00, 342, 768000, 708000],
             ['3-BOX-COFFIY', '3 Box Coffiy', 1830000, 3.00, 513, 1152000, 1062000],
-            ['6-BOX-COFFIY', '6 Box Coffiy', 3585000, 6.00, null, 2304000, 2124000],
-            ['1-BOX-SGLOW', '1 Box Sglow', 990000, 1.00, null, 487000, 457000],
+            ['6-BOX-COFFIY', '6 Box Coffiy', 3585000, 6.00, 1026, 2304000, 2124000],
+            ['1-BOX-SGLOW', '1 Box Sglow', 990000, 1.00, 260, 487000, 457000],
             ['2-BOX-SGLOW', '2 Box Sglow', 1805000, 2.00, 430, 974000, 914000],
-            ['3-BOX-SGLOW', '3 Box Sglow', 2614500, 3.00, null, 1461000, 1371000],
-            ['1-BOX-NOVIA', '1 Box Novia', 990000, 1.00, null, 496000, 466000],
+            ['3-BOX-SGLOW', '3 Box Sglow', 2614500, 3.00, 795, 1461000, 1371000],
+            ['1-BOX-NOVIA', '1 Box Novia', 990000, 1.00, 260, 496000, 466000],
             ['2-BOX-NOVIA', '2 Box Novia', 1805000, 2.00, 430, 992000, 932000],
             ['1-BOTOL-BIOLINGZHI', '1 Botol Biolingzhi', 499000, 1.00, 167, 289000, 262000],
-            ['2-BOTOL-BIOLINGZHI', '2 Botol Biolingzhi', 939000, 2.00, null, 578000, 524000],
-            ['3-BOTOL-BIOLINGZHI', '3 Botol Biolingzhi', 1379000, 3.00, null, 867000, 786000],
+            ['2-BOTOL-BIOLINGZHI', '2 Botol Biolingzhi', 939000, 2.00, 334, 578000, 524000],
+            ['3-BOTOL-BIOLINGZHI', '3 Botol Biolingzhi', 1379000, 3.00, 501, 867000, 786000],
             ['1-BOTOL-EROJAN-1-BOX-COFFIY', '1 Botol Erojan + 1 Box Coffiy', 1178000, 2.00, 305, 688800, 623800],
             ['1-BOTOL-EROJAN-1-BOX-COFFIY-NORM', '1 Botol Erojan + 1 Box Coffiy norm', 1428000, 2.00, 305, 787800, 727800],
-            ['1-BOTOL-EROJAN-2-BOX-COFFIY', '1 Botol Erojan + 2 Box Coffiy', 2014000, 3.00, null, 1171800, 1081800],
+            ['1-BOTOL-EROJAN-2-BOX-COFFIY', '1 Botol Erojan + 2 Box Coffiy', 2014000, 3.00, 476, 1171800, 1081800],
             ['1-BOTOL-EROJAN-1-SC-COFFIY', '1 Botol Erojan + 1 Sc Coffiy', 838000, 1.00, 217, 453800, 403800],
             ['1-BOTOL-EROJAN-1-SC-COFFIY-NORM', '1 Botol Erojan + 1 SC Coffiy norm', 868000, 1.00, 217, 453800, 413800],
             ['1-BOTOL-EROJAN-2-SC-COFFIY', '1 Botol Erojan + 2 Sc Coffiy', 955800, 1.20, 241, 503800, 453800],
-            ['1-BOTOL-EROJAN-3-SC-COFFIY', '1 Botol Erojan + 3 Sc Coffiy', 967000, 4.00, null, 553800, 493800],
+            ['1-BOTOL-EROJAN-3-SC-COFFIY', '1 Botol Erojan + 3 Sc Coffiy', 967000, 4.00, 261, 553800, 493800],
             ['1-BOTOL-EROJAN-5-SC-COFFIY', '1 Botol Erojan + 5 Sc Coffiy', 993000, 1.00, 257, 606300, 508800],
             ['2-BOTOL-EROJAN-1-BOX-COFFIY', '2 Botol Erojan + 1 Box Coffiy', 1860000, 3.00, 435, 1092600, 997600],
             ['2-BOTOL-EROJAN-1-BOX-COFFIY-NORMAL', '2 Botol Erojan + 1 Box Coffiy Normal', 2110000, 3.00, 435, 1191600, 1101600],
             ['2-BOTOL-EROJAN-1-SC-COFFIY', '2 Botol Erojan + 1 Sc Coffiy', 1520000, 2.00, 355, 857600, 787600],
             ['2-BOTOL-EROJAN-5-SC-COFFIY', '2 Botol Erojan + 5 Sc Coffiy', 1675000, 2.00, 387, 1010100, 935100],
-            ['2-BOTOL-EROJAN-1-BOX-COFFIY-TUMBLER', '2 Botol Erojan + 1 Box Coffiy + Tumbler', 2198000, 3.00, null, 1191600, 1127600],
-            ['2-BOTOL-EROJAN-2-BOX-COFFIY', '2 Botol Erojan + 2 Box Coffiy', 2519000, 4.00, null, 1476600, 1351600],
+            ['2-BOTOL-EROJAN-1-BOX-COFFIY-TUMBLER', '2 Botol Erojan + 1 Box Coffiy + Tumbler', 2198000, 3.00, 435, 1191600, 1127600],
+            ['2-BOTOL-EROJAN-2-BOX-COFFIY', '2 Botol Erojan + 2 Box Coffiy', 2519000, 4.00, 606, 1476600, 1351600],
             ['3-BOTOL-EROJAN-1-BOX-COFFIY', '3 Botol Erojan + 1 Box Coffiy', 2542000, 4.00, 585, 1496400, 1371400],
             ['3-BOTOL-EROJAN-2-BOX-COFFIY', '3 Botol Erojan + 2 Box Coffiy', 3201000, 5.00, 756, 1880400, 1725400],
             ['3-BOTOL-EROJAN-3-BOX-COFFIY', '3 Botol Erojan + 3 Box Coffiy', 3360000, 6.00, 756, 2066400, 1871400],
@@ -117,24 +118,24 @@ class MasterDataSeeder extends Seeder
             ['3-BOTOL-EROJAN-5-SC-COFFIY', '3 Botol Erojan + 5 Sc Coffiy', 2357000, 3.00, 537, 1413900, 1308900],
             ['1-BOTOL-EROJAN-1-BOX-COFFIY-1-BOTOL-BIOLINGZHI', '1 Botol Erojan + 1 Box Coffiy + 1 Botol Biolingzhi', 1677000, 3.00, 472, 977800, 885800],
             ['2-BOTOL-EROJAN-1-BOX-DVN-1-BOX-BIOLINGZHI', '2 Botol Erojan + 1 Box DVN + 1 Box Biolingzhi', 2949000, 4.00, 761, 1607600, 1490600],
-            ['2-BOTOL-EROJAN-1-BOX-COFFIY-1-BOX-SGLOW', '2 Botol Erojan + 1 Box Coffiy + 1 Box Sglow', 2850000, 4.00, null, 1579600, 1454600],
-            ['1-BOTOL-EROJAN-1-BOX-COFFIY-1-BLZ-PRO-1-BOX-NOVIA', '1 Botol Erojan + 1 Box Coffiy + 1 BLZ PRO + 1 Box Novia', 2667000, 4.00, null, 1473800, 1351800],
-            ['1-BOTOL-EROJAN-1-BOX-COFFIY-1-BOX-NOVIA', '1 Botol Erojan + 1 Box Coffiy + 1 Box Novia', 2168000, 3.00, null, 1184800, 1089800],
+            ['2-BOTOL-EROJAN-1-BOX-COFFIY-1-BOX-SGLOW', '2 Botol Erojan + 1 Box Coffiy + 1 Box Sglow', 2850000, 4.00, 695, 1579600, 1454600],
+            ['1-BOTOL-EROJAN-1-BOX-COFFIY-1-BLZ-PRO-1-BOX-NOVIA', '1 Botol Erojan + 1 Box Coffiy + 1 BLZ PRO + 1 Box Novia', 2667000, 4.00, 732, 1473800, 1351800],
+            ['1-BOTOL-EROJAN-1-BOX-COFFIY-1-BOX-NOVIA', '1 Botol Erojan + 1 Box Coffiy + 1 Box Novia', 2168000, 3.00, 565, 1184800, 1089800],
             ['1-BOTOL-EROJAN-1-BOX-COFFIY-1-BOX-SGLOW', '1 Botol Erojan + 1 Box Coffiy + 1 Box Sglow', 2168000, 3.00, 565, 1175800, 1080800],
-            ['1-BOTOL-EROJAN-1-BOX-SGLOW', '1 Botol Erojan + 1 Box Sglow', 1759000, 2.00, null, 890800, 830800],
-            ['1-BOTOL-EROJAN-1-BOTOL-BIOLINGZHI-1-BOX-NOVIA', '1 Botol Erojan + 1 Botol Biolingzhi + 1 Box Novia', 2339000, 3.00, null, 1188800, 1101800],
-            ['1-BOTOL-EROJAN-1-BOX-NOVIA', '1 Botol Erojan + 1 Box Novia', 1759000, 2.00, null, 899800, 839800],
+            ['1-BOTOL-EROJAN-1-BOX-SGLOW', '1 Botol Erojan + 1 Box Sglow', 1759000, 2.00, 459, 890800, 830800],
+            ['1-BOTOL-EROJAN-1-BOTOL-BIOLINGZHI-1-BOX-NOVIA', '1 Botol Erojan + 1 Botol Biolingzhi + 1 Box Novia', 2339000, 3.00, 618, 1188800, 1101800],
+            ['1-BOTOL-EROJAN-1-BOX-NOVIA', '1 Botol Erojan + 1 Box Novia', 1759000, 2.00, 459, 899800, 839800],
             ['1-BOTOL-EROJAN-1-BOTOL-BIOLINGZHI', '1 Botol Erojan + 1 Botol Biolingzhi', 1268000, 2.00, 358, 692800, 635800],
-            ['1-BOTOL-EROJAN-2-BOTOL-BIOLINGZHI', '1 Botol Erojan + 2 Botol Biolingzhi', 1708000, 3.00, null, 981800, 897800],
-            ['2-BOTOL-EROJAN-2-BOX-BIOLINGZHI', '2 Botol Erojan + 2 Box Biolingzhi', 2390000, 4.00, null, 1385600, 1271600],
-            ['1-DVN-1-EROJAN', '1 Botol Erojan + 1 Box DVN', 1768000, 2.00, null, 914800, 854800],
+            ['1-BOTOL-EROJAN-2-BOTOL-BIOLINGZHI', '1 Botol Erojan + 2 Botol Biolingzhi', 1708000, 3.00, 525, 981800, 897800],
+            ['2-BOTOL-EROJAN-2-BOX-BIOLINGZHI', '2 Botol Erojan + 2 Box Biolingzhi', 2390000, 4.00, 663, 1385600, 1271600],
+            ['1-DVN-1-EROJAN', '1 Botol Erojan + 1 Box DVN', 1768000, 2.00, 464, 914800, 854800],
             ['DISC-1-BOX-DVN', 'Disc 1 Box DVN', 974000, 1.00, 265, 511000, 481000],
             ['DISC-2-BOX-DVN', 'Disc 2 Box DVN', 1948000, 2.00, 530, 1022000, 962000],
             ['DISC-1-BOX-SGLOW', 'Disc 1 Box Sglow', 965000, 1.00, 260, 487000, 457000],
             ['DISC-2-BOX-SGLOW', 'Disc 2 Box Sglow', 1755000, 2.00, 430, 974000, 914000],
             ['DISC-1-BOX-NOVIA', 'Disc 1 Box Novia', 965000, 1.00, 260, 496000, 466000],
             ['DISC-2-BOX-NOVIA', 'Disc 2 Box Novia', 1755000, 2.00, 430, 992000, 932000],
-            ['DISC-1-BOX-DVN-1-BOX-SGLOW', 'Disc 1 Box DVN + 1 Box Sglow', 1939000, 2.00, null, 998000, 938000],
+            ['DISC-1-BOX-DVN-1-BOX-SGLOW', 'Disc 1 Box DVN + 1 Box Sglow', 1939000, 2.00, 511, 998000, 938000],
             ['DISC-1-BOX-DVN-1-BOX-NOVIA', 'Disc 1 Box DVN + 1 Box Novia', 1939000, 2.00, 525, 1007000, 947000],
             ['DISC-1-BOTOL-EROJAN-1-BOX-SGLOW', 'Disc 1 Botol Erojan + 1 Box Sglow', 1709000, 2.00, 445, 890800, 830800],
             ['DISC-1-BOTOL-EROJAN', 'Disc 1 Botol Erojan', 744000, 1.00, 199, 403800, 373800],
@@ -144,10 +145,11 @@ class MasterDataSeeder extends Seeder
             ['DISC-2-BOX-COFFIY', 'Disc 2 Box Coffiy', 1220000, 2.00, 342, 768000, 708000],
             ['DISC-3-BOX-COFFIY', 'Disc 3 Box Coffiy', 1780000, 3.00, 513, 1152000, 1062000],
             ['2-DVN-1-SGLOW', '2 Box DVN + 1 Box Sglow', 2988000, 3.00, 790, 1509000, 1419000],
-            ['1-DVN-1-SGLOW', '1 Box DVN + 1 Box Sglow', 1989000, 2.00, null, 998000, 938000],
-            ['1-DVN-1-NOVIA', '1 Box DVN + 1 Box Novia', 1989000, 2.00, null, 1007000, 947000],
+            ['1-DVN-1-SGLOW', '1 Box DVN + 1 Box Sglow', 1989000, 2.00, 511, 998000, 938000],
+            ['1-DVN-1-NOVIA', '1 Box DVN + 1 Box Novia', 1989000, 2.00, 525, 1007000, 947000],
             ['1-BOX-SGLOW-1-BOX-NOVIA', '1 Box Sglow + 1 Box Novia', 1980000, 2.00, 520, 983000, 923000],
-            ['2-BOX-SGLOW-1-BOX-DVN-1-BOX-NOVIA', '2 Box Sglow + 1 Box DVN + 1 Box Novia', 3794000, 4.00, 955, 1981000, 1861000],
+            ['2-BOX-DVN-1-BOX-SGLOW-1-BOX-NOVIA', '2 Box DVN + 1 Box Sglow + 1 Box Novia', 3978000, 4.00, 1050, 2005000, 1885000],
+            ['2-BOX-SGLOW-1-BOX-DVN-1-BOX-NOVIA', '2 Box Sglow + 1 Box DVN + 1 Box Novia', 3794000, 4.00, 944, 1981000, 1861000],
         ];
 
         foreach ($catalog as [$code, $name, $selling, $box, $pv, $junior, $entry]) {

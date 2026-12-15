@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'name',
     'type',
     'box_equivalent',
+    'pv',
     'base_selling_price',
     'base_cogs_price',
     'junior_dealer_cogs',
@@ -30,6 +31,7 @@ class Product extends Model
     {
         return [
             'box_equivalent' => 'decimal:2',
+            'pv' => 'integer',
             'base_selling_price' => 'decimal:2',
             'base_cogs_price' => 'decimal:2',
             'junior_dealer_cogs' => 'decimal:2',

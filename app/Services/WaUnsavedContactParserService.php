@@ -1,0 +1,585 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Customer;
+use Carbon\Carbon;
+
+/**
+ * Parses raw WhatsApp Business chat export (.txt) blocks to identify unsaved leads,
+ * assign sequential Indonesian-dated contact codes (e.g. A1-10Des26), and build vCard 3.0 (.vcf).
+ *
+ * Mirrors the exact logic of the operational Python workflow while integrating live
+ * Google Contacts phone/name lookups so duplicates and code collisions never happen.
+ */
+class WaUnsavedContactParserService
+{
+    /**
+     * Indonesian 3-letter month abbreviations (index 1..12).
+     *
+     * @var array<int, string>
+     */
+    public const BULAN_ID = [
+        1 => 'Jan',
+        2 => 'Feb',
+        3 => 'Mar',
+        4 => 'Apr',
+        5 => 'Mei',
+        6 => 'Jun',
+        7 => 'Jul',
+        8 => 'Agu',
+        9 => 'Sep',
+        10 => 'Okt',
+        11 => 'Nov',
+        12 => 'Des',
+    ];
+
+    public const MIN_LEAD_ID_DIGITS = 4;
+
+    public const MAX_LEAD_ID_DIGITS = 12;
+
+    public const LEAD_MARKER_REGEX = '/PROMO\s*\[|info harga dan promonya/i';
+
+    public const ANY_PHONE_REGEX = '/(?<!\d)(?:\+[1-9](?:[\s\-.]?\d){7,14}|(?:00[1-9]|62|0)[\s\-.]?8(?:[\s\-.]?\d){7,13})(?!\d)/';
+
+    /**
+     * Common international calling prefixes (ordered longest-first for deterministic matching).
+     *
+     * @var array<string, array{code: string, name: string}>
+     */
+    protected const COUNTRY_PREFIXES = [
+        '670' => ['code' => 'TL', 'name' => 'Timor-Leste'],
+        '673' => ['code' => 'BN', 'name' => 'Brunei'],
+        '852' => ['code' => 'HK', 'name' => 'Hong Kong'],
+        '853' => ['code' => 'MO', 'name' => 'Makau'],
+        '855' => ['code' => 'KH', 'name' => 'Kamboja'],
+        '856' => ['code' => 'LA', 'name' => 'Laos'],
+        '880' => ['code' => 'BD', 'name' => 'Bangladesh'],
+        '886' => ['code' => 'TW', 'name' => 'Taiwan'],
+        '966' => ['code' => 'SA', 'name' => 'Arab Saudi'],
+        '971' => ['code' => 'AE', 'name' => 'UEA'],
+        '974' => ['code' => 'QA', 'name' => 'Qatar'],
+        '60' => ['code' => 'MY', 'name' => 'Malaysia'],
+        '61' => ['code' => 'AU', 'name' => 'Australia'],
+        '62' => ['code' => 'ID', 'name' => 'Indonesia'],
+        '63' => ['code' => 'PH', 'name' => 'Filipina'],
+        '64' => ['code' => 'NZ', 'name' => 'Selandia Baru'],
+        '65' => ['code' => 'SG', 'name' => 'Singapura'],
+        '66' => ['code' => 'TH', 'name' => 'Thailand'],
+        '81' => ['code' => 'JP', 'name' => 'Jepang'],
+        '82' => ['code' => 'KR', 'name' => 'Korea Selatan'],
+        '84' => ['code' => 'VN', 'name' => 'Vietnam'],
+        '86' => ['code' => 'CN', 'name' => 'Tiongkok'],
+        '91' => ['code' => 'IN', 'name' => 'India'],
+        '44' => ['code' => 'GB', 'name' => 'Inggris'],
+        '31' => ['code' => 'NL', 'name' => 'Belanda'],
+        '49' => ['code' => 'DE', 'name' => 'Jerman'],
+        '33' => ['code' => 'FR', 'name' => 'Prancis'],
+        '1' => ['code' => 'US', 'name' => 'AS / Kanada'],
+    ];
+
+    /**
+     * Normalize Indonesian (08xxx / 628xxx) AND international (+65, +60, +670, +886, etc.)
+     * phone numbers into canonical E.164 format with leading '+' (ITU-T E.164: 8..15 digits).
+     */
+    public function normalizePhone(?string $raw, bool $assumeInternational = false): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+
+        $trimmed = trim($raw);
+        if ($trimmed === '' || $trimmed === '-') {
+            return null;
+        }
+
+        $digits = Customer::normalizePhone($trimmed, $assumeInternational);
+        if ($digits === '' || str_starts_with($digits, '0')) {
+            return null;
+        }
+
+        $len = strlen($digits);
+        // ITU-T E.164 max is 15 digits; minimum 8 digits covers all active global mobile numbers
+        // (e.g. SG +65 8-digit = 10, BN +673 7-digit = 10, TL +670 7-8 digit = 10-11, MY +60 = 11-12)
+        if ($len < 8 || $len > 15) {
+            return null;
+        }
+
+        // Extra sanity guard for Indonesian mobile numbers to avoid partial fragments
+        if (str_starts_with($digits, '628') && $len < 10) {
+            return null;
+        }
+
+        return '+' . $digits;
+    }
+
+    /**
+     * Identify country ISO code and Indonesian display name from an E.164 phone number.
+     *
+     * @return array{code: string, name: string}
+     */
+    public function detectCountry(string $e164Phone): array
+    {
+        $digits = ltrim($e164Phone, '+');
+
+        foreach (self::COUNTRY_PREFIXES as $prefix => $meta) {
+            if (str_starts_with($digits, (string) $prefix)) {
+                return $meta;
+            }
+        }
+
+        return ['code' => 'INTL', 'name' => 'Internasional'];
+    }
+
+    public function sanitizeNamePrefix(?string $raw): string
+    {
+        $clean = preg_replace('/[^A-Za-z0-9]/', '', trim((string) $raw)) ?? '';
+
+        return $clean !== '' ? substr($clean, 0, 12) : 'A';
+    }
+
+    public function formatDateId(string $ymdDate): string
+    {
+        $dt = Carbon::createFromFormat('Y-m-d', $ymdDate);
+        $month = self::BULAN_ID[(int) $dt->month] ?? $dt->format('M');
+        $yy = substr($dt->format('Y'), -2);
+
+        return $dt->day . $month . $yy;
+    }
+
+    /**
+     * Extract every normalized Indonesian phone number found in arbitrary text (e.g. VCF/CSV).
+     *
+     * @return array<int, string>
+     */
+    public function extractPhonesFromText(string $text): array
+    {
+        if ($text === '') {
+            return [];
+        }
+
+        preg_match_all(self::ANY_PHONE_REGEX, $text, $matches);
+        $found = [];
+
+        foreach ($matches[0] ?? [] as $raw) {
+            $normalized = $this->normalizePhone($raw);
+            if ($normalized !== null) {
+                $found[$normalized] = true;
+            }
+        }
+
+        return array_keys($found);
+    }
+
+    /**
+     * Parse raw WA export text and produce the ordered list of unsaved contacts ready to save.
+     *
+     * @param array{
+     *   only_promo_leads?: bool,
+     *   reset_per_day?: bool,
+     *   start_counter?: int,
+     *   name_prefix?: string,
+     *   cs_phone?: string|null,
+     *   ignore_phones?: array<int, string>,
+     *   existing_phones?: array<int, string>,
+     *   existing_contact_names?: array<int, string>,
+     * } $options
+     * @return array{
+     *   total_blocks: int,
+     *   unique_phones: int,
+     *   skipped_saved: int,
+     *   skipped_non_promo: int,
+     *   unsaved_count: int,
+     *   cs_phone: string|null,
+     *   items: array<int, array{
+     *     assigned_name: string,
+     *     phone: string,
+     *     chat_date: string,
+     *     date_label: string,
+     *     first_time: string,
+     *     original_wa_name: string,
+     *     is_promo_lead: bool
+     *   }>
+     * }
+     */
+    public function parseRawChatText(string $rawText, array $options = []): array
+    {
+        $onlyPromoLeads = (bool) ($options['only_promo_leads'] ?? true);
+        $resetPerDay = (bool) ($options['reset_per_day'] ?? true);
+        $startCounter = max(1, (int) ($options['start_counter'] ?? 1));
+        $prefix = $this->sanitizeNamePrefix($options['name_prefix'] ?? 'A');
+        $quotedPrefix = preg_quote($prefix, '/');
+
+        $codeRegex = "/^{$quotedPrefix}(\d+)-(\d{1,2}[A-Za-z]{3}\d{2})$/i";
+        $savedFormatRegex = $prefix === 'A'
+            ? '/^(?:A\d+-\d{1,2}[A-Za-z]{3}\d{2}|Buyer-.+)$/i'
+            : "/^(?:{$quotedPrefix}\\d+-\\d{1,2}[A-Za-z]{3}\\d{2}|A\\d+-\\d{1,2}[A-Za-z]{3}\\d{2}|Buyer-.+)$/i";
+
+        // Strip UTF-8 BOM if present
+        $cleanText = preg_replace('/^\xEF\xBB\xBF/', '', $rawText) ?? $rawText;
+        $blocks = preg_split('/^=== CHAT #\d+ ===\s*$/m', $cleanText) ?: [];
+        $header = array_shift($blocks) ?? '';
+
+        $ignoreSet = [];
+        foreach ((array) ($options['ignore_phones'] ?? []) as $rawIgnore) {
+            $norm = $this->normalizePhone((string) $rawIgnore);
+            if ($norm !== null) {
+                $ignoreSet[$norm] = true;
+            }
+        }
+
+        $detectedCsPhone = null;
+        if (preg_match('/^#\s*CS_PHONE:\s*([+\d][\d\s\-().]*)/m', $header, $csMatch)) {
+            $detectedCsPhone = $this->normalizePhone($csMatch[1], true);
+        }
+        $explicitCsPhone = $this->normalizePhone(isset($options['cs_phone']) ? (string) $options['cs_phone'] : null, true);
+        $effectiveCsPhone = $detectedCsPhone ?? $explicitCsPhone;
+        if ($effectiveCsPhone !== null) {
+            $ignoreSet[$effectiveCsPhone] = true;
+        }
+        if ($explicitCsPhone !== null) {
+            $ignoreSet[$explicitCsPhone] = true;
+        }
+
+        $existingPhoneSet = [];
+        foreach ((array) ($options['existing_phones'] ?? []) as $rawExisting) {
+            $rawStr = trim((string) $rawExisting);
+            $norm = $this->normalizePhone($rawStr, str_starts_with($rawStr, '+'));
+            if ($norm !== null) {
+                $existingPhoneSet[$norm] = true;
+            }
+        }
+        $useExistingPhones = ! empty($existingPhoneSet);
+
+        // Seed existing max counter per Indonesian date label from Google Contacts / local sync history
+        $existingMaxByDate = [];
+        $seedMaxCode = static function (string $name) use ($codeRegex, &$existingMaxByDate): void {
+            $trimmed = trim($name);
+            if ($trimmed === '' || $trimmed === '-') {
+                return;
+            }
+            if (preg_match($codeRegex, $trimmed, $m)) {
+                $num = (int) $m[1];
+                $tglKey = strtolower($m[2]);
+                if ($num > ($existingMaxByDate[$tglKey] ?? 0)) {
+                    $existingMaxByDate[$tglKey] = $num;
+                }
+            }
+        };
+
+        foreach ((array) ($options['existing_contact_names'] ?? []) as $existingName) {
+            $seedMaxCode((string) $existingName);
+        }
+
+        $contacts = [];
+        foreach ($blocks as $order => $block) {
+            if (! preg_match('/^CHAT_DATE:\s*(\d{4}-\d{2}-\d{2})/m', $block, $dateM)) {
+                continue;
+            }
+            if (! preg_match('/^CUSTOMER_PHONE:\s*([+\d][\d\s\-().]*)/m', $block, $phoneM)) {
+                continue;
+            }
+
+            $chatDate = $dateM[1];
+            $phone = $this->normalizePhone($phoneM[1], true);
+            if ($phone === null || isset($ignoreSet[$phone])) {
+                continue;
+            }
+
+            $contactName = '';
+            if (preg_match('/^CONTACT_NAME:\s*(.*)$/m', $block, $nameM)) {
+                $rawName = trim($nameM[1]);
+                $contactName = ($rawName === '-') ? '' : $rawName;
+            }
+
+            $firstTime = '99:99';
+            if (preg_match('/^\[(\d{2}:\d{2})\]/m', $block, $timeM)) {
+                $firstTime = $timeM[1];
+            }
+
+            $seedMaxCode($contactName);
+
+            $hasCsCode = $contactName !== '' && (bool) preg_match($savedFormatRegex, $contactName);
+            $alreadySaved = $hasCsCode || ($useExistingPhones && isset($existingPhoneSet[$phone]));
+            $leadDetection = $this->detectLeadFromBlock($block);
+            $isPromoLead = $leadDetection['matched'];
+            $detectedLeadId = $leadDetection['detected_id'];
+
+            if (! isset($contacts[$phone])) {
+                $contacts[$phone] = [
+                    'chat_date' => $chatDate,
+                    'first_time' => $firstTime,
+                    'order' => $order,
+                    'contact_name' => $contactName,
+                    'already_saved' => $alreadySaved,
+                    'is_promo_lead' => $isPromoLead,
+                    'detected_lead_id' => $detectedLeadId,
+                ];
+            } else {
+                $contacts[$phone]['already_saved'] = $contacts[$phone]['already_saved'] || $alreadySaved;
+                $contacts[$phone]['is_promo_lead'] = $contacts[$phone]['is_promo_lead'] || $isPromoLead;
+                if ($detectedLeadId !== null) {
+                    $contacts[$phone]['detected_lead_id'] = $detectedLeadId;
+                }
+                if ($hasCsCode) {
+                    $contacts[$phone]['contact_name'] = $contactName;
+                } elseif ($contacts[$phone]['contact_name'] === '' && $contactName !== '') {
+                    $contacts[$phone]['contact_name'] = $contactName;
+                }
+
+                $existingSort = [$contacts[$phone]['chat_date'], $contacts[$phone]['first_time'], $contacts[$phone]['order']];
+                $candidateSort = [$chatDate, $firstTime, $order];
+                if ($candidateSort < $existingSort) {
+                    $contacts[$phone]['chat_date'] = $chatDate;
+                    $contacts[$phone]['first_time'] = $firstTime;
+                    $contacts[$phone]['order'] = $order;
+                }
+            }
+        }
+
+        $unsaved = [];
+        $skippedSaved = 0;
+        $skippedNonPromo = 0;
+
+        foreach ($contacts as $phone => $info) {
+            if ($info['already_saved']) {
+                $skippedSaved++;
+            } elseif ($onlyPromoLeads && ! $info['is_promo_lead']) {
+                $skippedNonPromo++;
+            } else {
+                $unsaved[] = ['phone' => $phone, 'info' => $info];
+            }
+        }
+
+        usort($unsaved, static function (array $a, array $b): int {
+            return [$a['info']['chat_date'], $a['info']['first_time'], $a['info']['order']]
+                <=> [$b['info']['chat_date'], $b['info']['first_time'], $b['info']['order']];
+        });
+
+        $dailyCounters = $existingMaxByDate;
+        $globalCounter = $startCounter;
+        $items = [];
+
+        foreach ($unsaved as $entry) {
+            $phone = $entry['phone'];
+            $info = $entry['info'];
+            $tglStr = $this->formatDateId($info['chat_date']);
+            $tglKey = strtolower($tglStr);
+
+            if ($resetPerDay) {
+                $num = ($dailyCounters[$tglKey] ?? 0) + 1;
+                $dailyCounters[$tglKey] = $num;
+            } else {
+                $num = $globalCounter;
+                $globalCounter++;
+            }
+
+            $assignedName = "{$prefix}{$num}-{$tglStr}";
+            $country = $this->detectCountry($phone);
+            $items[] = [
+                'assigned_name' => $assignedName,
+                'phone' => $phone,
+                'country_code' => $country['code'],
+                'country_name' => $country['name'],
+                'chat_date' => $info['chat_date'],
+                'date_label' => $tglStr,
+                'first_time' => $info['first_time'] === '99:99' ? '-' : $info['first_time'],
+                'original_wa_name' => $info['contact_name'],
+                'is_promo_lead' => $info['is_promo_lead'],
+                'detected_lead_id' => $info['detected_lead_id'] ?? null,
+            ];
+        }
+
+        return [
+            'total_blocks' => count($blocks),
+            'unique_phones' => count($contacts),
+            'skipped_saved' => $skippedSaved,
+            'skipped_non_promo' => $skippedNonPromo,
+            'unsaved_count' => count($items),
+            'cs_phone' => $effectiveCsPhone,
+            'items' => $items,
+        ];
+    }
+
+    /**
+     * Detect whether a chat block belongs to a lead by looking for a 4-12 digit lead ID
+     * (including ID [0000], [8900], standalone 4-12 digit IDs even when "PROMO" is deleted)
+     * or classic promo template markers inside the message body.
+     *
+     * @return array{matched: bool, detected_id: ?string}
+     */
+    public function detectLeadFromBlock(string $block): array
+    {
+        $lines = preg_split('/\R/u', $block) ?: [];
+        $hasMessagesHeader = preg_match('/^MESSAGES\s*(?:\(TEXT ONLY\))?\s*:/im', $block) === 1;
+        $inMessages = ! $hasMessagesHeader;
+        $customerTexts = [];
+        $allMessageTexts = [];
+
+        foreach ($lines as $rawLine) {
+            $line = trim($rawLine);
+            if ($line === '' || str_starts_with($line, '#')) {
+                continue;
+            }
+            if (preg_match('/^MESSAGES\s*(?:\(TEXT ONLY\))?\s*:/i', $line)) {
+                $inMessages = true;
+
+                continue;
+            }
+            if (preg_match('/^(?:===|CHAT_DATE:|CUSTOMER_PHONE:|CONTACT_NAME:|CS_PHONE:)/i', $line)) {
+                continue;
+            }
+            if (! $inMessages) {
+                continue;
+            }
+
+            $isCsLine = false;
+            $body = $line;
+            if (preg_match('/^\[\d{1,2}[:.]\d{2}(?:[:.]\d{2})?(?:\s*(?:AM|PM))?\]\s*([^:]{1,40}):\s*(.*)$/iu', $line, $m)) {
+                $sender = trim($m[1]);
+                $body = trim($m[2]);
+                $isCsLine = (bool) preg_match('/^(?:CS|Admin|Saya|Anda|You)$/iu', $sender);
+            } elseif (preg_match('/^(?:\[)?\d{1,2}\/\d{1,2}\/\d{2,4},\s*\d{1,2}[:.]\d{2}(?:[:.]\d{2})?(?:\s*(?:AM|PM))?(?:\])?\s*(?:-\s*)?([^:]{1,60}):\s*(.*)$/iu', $line, $m)) {
+                $sender = trim($m[1]);
+                $body = trim($m[2]);
+                $isCsLine = (bool) preg_match('/^(?:CS|Admin|Saya|Anda|You)$/iu', $sender);
+            } elseif (preg_match('/^\[\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\]\s*(.*)$/u', $line, $m)) {
+                $body = trim($m[1]);
+            }
+
+            if ($body === '') {
+                continue;
+            }
+
+            $allMessageTexts[] = $body;
+            if (! $isCsLine) {
+                $customerTexts[] = $body;
+            }
+        }
+
+        $targets = ! empty($customerTexts) ? $customerTexts : $allMessageTexts;
+        if (empty($targets)) {
+            return ['matched' => false, 'detected_id' => null];
+        }
+
+        // 1. Explicit bracketed or labeled 4-12 digit numeric ID (e.g. "ID [0000]", "[8900]", "PROMO [123456789012]", "ID: 0000")
+        foreach (array_reverse($targets) as $text) {
+            $explicitPatterns = [
+                '/\[\s*([0-9]{' . self::MIN_LEAD_ID_DIGITS . ',' . self::MAX_LEAD_ID_DIGITS . '})\s*\]/u',
+                '/(?:^|[\s(])(?:ID|KODE|PROMO|REF|#)\s*[:#\-]?\s*\[?\s*([0-9]{' . self::MIN_LEAD_ID_DIGITS . ',' . self::MAX_LEAD_ID_DIGITS . '})\s*\]?(?=$|[\s\],.!?:;)])/iu',
+            ];
+            foreach ($explicitPatterns as $pattern) {
+                if (preg_match_all($pattern, $text, $matches) && ! empty($matches[1])) {
+                    foreach (array_reverse($matches[1]) as $candidate) {
+                        if ($this->isValidNumericLeadId($candidate, true)) {
+                            return ['matched' => true, 'detected_id' => $candidate];
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Standalone 4-12 digit numeric ID after stripping phone numbers, prices, bank/resi/postal/NIK, dates, times, and units
+        foreach (array_reverse($targets) as $text) {
+            $cleaned = $this->stripNonIdNumbersFromMessage($text);
+            if ($cleaned === '') {
+                continue;
+            }
+
+            if (preg_match_all('/(?<!\d)([0-9]{' . self::MIN_LEAD_ID_DIGITS . ',' . self::MAX_LEAD_ID_DIGITS . '})(?!\d)/u', $cleaned, $matches) && ! empty($matches[1])) {
+                foreach (array_reverse($matches[1]) as $candidate) {
+                    if ($this->isValidNumericLeadId($candidate, false)) {
+                        return ['matched' => true, 'detected_id' => $candidate];
+                    }
+                }
+            }
+        }
+
+        // 3. Fallback: classic promo phrase even without numeric digits (e.g. "PROMO [EROJAN]" or "info harga dan promonya")
+        $joined = implode("\n", $targets);
+        if (preg_match(self::LEAD_MARKER_REGEX, $joined) === 1) {
+            return ['matched' => true, 'detected_id' => null];
+        }
+
+        return ['matched' => false, 'detected_id' => null];
+    }
+
+    protected function isValidNumericLeadId(string $digits, bool $isExplicitBracketOrLabel): bool
+    {
+        $len = strlen($digits);
+        if (! ctype_digit($digits) || $len < self::MIN_LEAD_ID_DIGITS || $len > self::MAX_LEAD_ID_DIGITS) {
+            return false;
+        }
+
+        // Always reject phone-like prefixes (08..., 628...) even inside labels
+        if (preg_match('/^(?:628|08)\d{6,}$/', $digits) === 1) {
+            return false;
+        }
+
+        // Reject bare calendar years (2020..2039) unless explicitly written inside [2026] or ID: 2026
+        if (! $isExplicitBracketOrLabel && preg_match('/^20[23]\d$/', $digits) === 1) {
+            return false;
+        }
+
+        return true;
+    }
+
+    protected function stripNonIdNumbersFromMessage(string $text): string
+    {
+        // URLs & WhatsApp links
+        $cleaned = preg_replace('#https?://\S+|\bwa\.me/[0-9]+#iu', ' ', $text) ?? $text;
+        // Explicit international '+' or '00' phone numbers
+        $cleaned = preg_replace('/(?<!\d)\+[1-9]\d{0,3}[\s.\-\/]*(?:\(?\d{1,5}\)?[\s.\-\/]*){1,5}\d{2,6}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/(?<!\d)00[1-9]\d{6,14}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        // Indonesian +62 / 08 mobile numbers
+        $cleaned = preg_replace('/(?<!\d)(?:\+?62|0)[\s.\-\/]*8(?:[\s.\-\/]?\d){7,13}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        // Keyword-prefixed phone numbers
+        $cleaned = preg_replace('/\b(?:nomor|no\.?\s*hp|no\.?\s*wa|no\.?\s*telp|hp|wa|whatsapp|telp|tlp|telepon|phone|mobile|hubungi|kontak)\b[\s:.\-]*(?:\+?\d[\d\s.\-]{6,15}\d)(?!\d)/iu', ' ', $cleaned) ?? $cleaned;
+        // Spaced/hyphenated phone groups (>= 9 digits)
+        $cleaned = preg_replace_callback('/(?<!\d)\d{1,4}(?:[\s.\-]+\d{2,5}){2,4}(?!\d)/u', static function (array $m): string {
+            $digits = preg_replace('/[^0-9]/', '', $m[0]) ?? '';
+
+            return (strlen($digits) >= 9 && strlen($digits) <= 16) ? ' ' : $m[0];
+        }, $cleaned) ?? $cleaned;
+        // Very long sequences (> 12 digits) are never 4-12 digit IDs
+        $cleaned = preg_replace('/(?<!\d)\d{13,}(?!\d)/u', ' ', $cleaned) ?? $cleaned;
+        // Prices, currency, bank accounts, resi, postal codes, NIK, dates, times, units
+        $cleaned = preg_replace('/\b(?:Rp|IDR)\.?\s*[0-9.,]+|\b\d{1,3}(?:\.\d{3})+\b/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b(?:harga|harganya|nominal|total|ongkir|dp|transfer|tf|bayar|diskon|cashback|senilai|sebesar|cod)\b[\s:.\-]*[0-9.,]+/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b(?:kode\s*pos|postal|rt|rw|rekening|no\.?\s*rek(?:ening)?|norek|bank|bca|bri|bni|mandiri|bsi|cimb|danamon|permata|ovo|dana|gopay|shopeepay|qris|nik|ktp|npwp|no\.?\s*resi|resi|awb)\b(?:\s+(?:bca|bri|bni|mandiri|bsi|cimb|danamon|permata|jne|j&t|jnt|sicepat|anteraja|tiki|pos|ninja))?[\s:.\-]*[A-Z]{0,4}\d[A-Z0-9\-]{1,20}/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\b/u', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b\d{4}-\d{2}-\d{2}\b/u', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b[0-9.,]+\s*(?:rb|ribu|jt|juta|rupiah|gr|gram|kg|ml|liter|pcs|box|botol|sachet|kapsul|tablet|wib|wita|wit)\b/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b(?:jam|pukul)\s*[0-9.:]{3,5}\b/iu', ' ', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\b\d{1,2}[:.]\d{2}\b/u', ' ', $cleaned) ?? $cleaned;
+
+        return trim(preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned);
+    }
+
+    /**
+     * Render vCard 3.0 (.vcf) string identical to the Python script's export format.
+     *
+     * @param array<int, array{assigned_name: string, phone: string}> $items
+     */
+    public function buildVcfContent(array $items): string
+    {
+        $vcards = [];
+
+        foreach ($items as $item) {
+            $name = str_replace(["\r", "\n"], '', (string) $item['assigned_name']);
+            $phone = str_replace(["\r", "\n"], '', (string) $item['phone']);
+            $vcards[] = implode("\n", [
+                'BEGIN:VCARD',
+                'VERSION:3.0',
+                "N:;{$name};;;",
+                "FN:{$name}",
+                "TEL;TYPE=CELL:{$phone}",
+                'END:VCARD',
+                '',
+            ]);
+        }
+
+        return implode("\n", $vcards);
+    }
+}
+

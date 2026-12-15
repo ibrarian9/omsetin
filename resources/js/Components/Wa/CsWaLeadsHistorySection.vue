@@ -475,24 +475,19 @@ function confirmDeleteLead() {
         <div class="space-y-6">
             <div class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-sky-600">
-                    <div>
-                        <div class="flex flex-wrap items-center gap-2">
-                            <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                                Hasil Koleksi ID Chat Valid ({{ waLeads?.total || 0 }} Baris)
-                            </h3>
-                            <button
-                                v-if="(waIgnoredLeads?.length || 0) > 0 && waIdStatus === 'all'"
-                                type="button"
-                                @click="showIgnoredPanel = !showIgnoredPanel"
-                                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold hover:bg-amber-200 transition cursor-pointer"
-                            >
-                                <AlertCircle class="w-3 h-3 text-amber-700" />
-                                {{ waIgnoredLeads?.length }} Diabaikan ({{ showIgnoredPanel ? 'Sembunyikan Alasan' : 'Lihat Alasan' }})
-                            </button>
-                        </div>
-                        <p class="text-xs text-slate-500 mt-0.5">
-                            Setiap customer per hari menyimpan 1 ID paling terbaru (jika ada 2&ndash;3+ ID di hari sama) dalam format id,no_hp_customer,no_hp_cs.
-                        </p>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
+                            Hasil Koleksi ID Chat Valid ({{ waLeads?.total || 0 }} Baris)
+                        </h3>
+                        <button
+                            v-if="(waIgnoredLeads?.length || 0) > 0 && waIdStatus === 'all'"
+                            type="button"
+                            @click="showIgnoredPanel = !showIgnoredPanel"
+                            class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold hover:bg-amber-200 transition cursor-pointer"
+                        >
+                            <AlertCircle class="w-3 h-3 text-amber-700" />
+                            {{ waIgnoredLeads?.length }} Diabaikan ({{ showIgnoredPanel ? 'Tutup' : 'Lihat' }})
+                        </button>
                     </div>
 
                     <div class="flex flex-wrap items-center gap-2">
@@ -560,7 +555,7 @@ function confirmDeleteLead() {
                                 @input="emit('update:waSearch', ($event.target as HTMLInputElement).value)"
                                 @keyup.enter="emit('filter')"
                                 type="text"
-                                placeholder="Cari ID 8090, No HP (08/62), nama..."
+                                placeholder="Cari ID, nomor HP, atau nama..."
                                 class="pl-8 pr-7 py-1.5 text-xs rounded-xl border-slate-300 w-56 bg-white"
                             />
                             <button
@@ -676,7 +671,6 @@ function confirmDeleteLead() {
                                     <span>{{ chip.label }}</span>
                                     <X class="w-3 h-3" />
                                 </button>
-                                <span class="text-slate-400 hidden sm:inline">&bull; Export .txt / Excel / CSV mengikuti filter aktif</span>
                             </template>
                         </div>
 
@@ -787,7 +781,6 @@ function confirmDeleteLead() {
                                     <span
                                         v-if="row.has_lead_code && row.lead_code"
                                         class="inline-flex items-center px-2.5 py-0.5 rounded-md bg-slate-100 border border-dashed border-indigo-300 text-indigo-800 font-mono text-xs font-black select-all cursor-default"
-                                        title="Label ID Chat (bukan tombol)"
                                     >
                                         {{ row.lead_code }}
                                     </span>
@@ -872,7 +865,6 @@ function confirmDeleteLead() {
                     </table>
                 </div>
 
-                <!-- Daftar Chat Diabaikan + Alasan Spesifik (AI / Parser) -->
                 <div
                     v-if="(waIgnoredLeads?.length || 0) > 0 && (waIdStatus === 'without_id' || (waIdStatus === 'all' && showIgnoredPanel))"
                     class="border-t-2 border-amber-200 bg-amber-50/40"
@@ -881,12 +873,9 @@ function confirmDeleteLead() {
                         <div class="flex items-center gap-2 text-xs font-extrabold text-amber-900">
                             <AlertCircle class="w-4 h-4 text-amber-600 shrink-0" />
                             <span>
-                                Chat Diabaikan Saat Pilah AI / Parser ({{ waIgnoredLeads?.length }} Chat)
+                                Chat Diabaikan ({{ waIgnoredLeads?.length }} Chat)
                             </span>
                         </div>
-                        <span class="text-[11px] text-amber-800">
-                            Tidak ikut masuk export <code class="font-mono">.txt</code> ID valid, namun alasannya dicatat di sini.
-                        </span>
                     </div>
 
                     <div class="overflow-x-auto">
@@ -972,15 +961,10 @@ function confirmDeleteLead() {
 
             <div class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-slate-600">
-                    <div>
-                        <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                            <FileText class="w-4 h-4 text-slate-700" />
-                            Riwayat File Export Hasil Olahan .txt (ID, No HP Customer, No HP WA)
-                        </h3>
-                        <p class="text-xs text-slate-500 mt-0.5">
-                            Unduh kembali file .txt berisi ID, No HP Customer, dan No HP WA CS kapan saja.
-                        </p>
-                    </div>
+                    <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
+                        <FileText class="w-4 h-4 text-slate-700" />
+                        Riwayat Export Hasil ID (.txt)
+                    </h3>
                 </div>
 
                 <div class="overflow-x-auto">
@@ -990,7 +974,7 @@ function confirmDeleteLead() {
                                 <th class="px-4 py-3">Tanggal</th>
                                 <th class="px-4 py-3">CS &amp; No HP CS</th>
                                 <th class="px-4 py-3">Sumber</th>
-                                <th class="px-4 py-3 text-center">Total / ID Valid / Diabaikan</th>
+                                <th class="px-4 py-3 text-center">Ringkasan Chat</th>
                                 <th class="px-4 py-3">Engine</th>
                                 <th class="px-4 py-3 text-center">Unduh</th>
                             </tr>
@@ -999,7 +983,7 @@ function confirmDeleteLead() {
                             <tr v-for="exp in (waExports || [])" :key="exp.id">
                                 <td class="px-4 py-2.5 whitespace-nowrap">
                                     <div class="font-bold text-slate-900">{{ formatDate(exp.export_date) }}</div>
-                                    <div v-if="exp.analyzed_at" class="text-[10px] font-mono text-slate-500">
+                                    <div v-if="exp.analyzed_at" class="text-[11px] font-mono text-slate-500">
                                         {{ formatDateTime(exp.analyzed_at) }}
                                     </div>
                                 </td>
@@ -1013,9 +997,9 @@ function confirmDeleteLead() {
                                     </span>
                                 </td>
                                 <td class="px-4 py-2.5 text-center whitespace-nowrap font-mono text-xs">
-                                    <strong>{{ exp.total_chats_in_txt }}</strong> /
-                                    <span class="text-indigo-700 font-bold">{{ exp.matched_id_count }}</span> /
-                                    <span class="text-amber-700 font-bold">{{ exp.unmatched_count }}</span>
+                                    <strong>{{ exp.total_chats_in_txt }}</strong> chat &bull;
+                                    <span class="text-indigo-700 font-bold">{{ exp.matched_id_count }} ID</span> &bull;
+                                    <span class="text-amber-700 font-bold">{{ exp.unmatched_count }} abaikan</span>
                                 </td>
                                 <td class="px-4 py-2.5 text-xs text-slate-600">
                                     {{ exp.ai_model_used || exp.analysis_source || '-' }}
@@ -1109,7 +1093,7 @@ function confirmDeleteLead() {
                         Hapus Nomor WA yang Sudah Tidak Konek
                     </h3>
                     <p class="text-xs text-slate-500 mt-0.5">
-                        Bersihkan nomor WA lama yang sudah putus beserta arsip/database nomornya agar daftar tetap rapi. Nomor yang masih terhubung tidak dapat dihapus.
+                        Bersihkan nomor WA lama yang sudah putus beserta arsip datanya. Nomor yang masih terhubung tidak dapat dihapus.
                     </p>
                 </div>
                 <button
