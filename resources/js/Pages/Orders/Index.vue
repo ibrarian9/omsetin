@@ -5,7 +5,7 @@ import { ref, computed, watch } from 'vue';
 import {
     Plus, ShoppingBag, TrendingUp, DollarSign,
     Truck, Wallet, Banknote, BarChart3, PieChart, ChevronDown, ChevronRight, Calendar,
-    CheckCircle2, List, Lock, Trash2, RefreshCw, RotateCcw
+    CheckCircle2, List, Lock, Trash2, RefreshCw, RotateCcw, FileSpreadsheet
 } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox, formatPv } from '@/utils/number';
@@ -548,6 +548,14 @@ function handlePerPageChange(nextPerPage: number) {
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                    <Link
+                        v-if="canInputOrder"
+                        :href="route('orders.excel-import')"
+                        class="bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-semibold px-3.5 py-2 rounded-xl shadow-2xs transition flex items-center gap-1.5"
+                    >
+                        <FileSpreadsheet class="w-4 h-4 shrink-0" />
+                        <span>Upload Excel (.xlsx)</span>
+                    </Link>
                     <Link
                         v-if="canInputOrder"
                         :href="route('orders.ai-import')"

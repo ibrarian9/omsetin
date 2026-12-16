@@ -183,9 +183,10 @@ const navGroups: SidebarNavGroup[] = [
                 menuKey: 'orders_input',
                 label: 'Input Order',
                 routeName: 'orders.ai-import',
-                title: 'Input Order: Paste Chat, Batch & Satuan',
+                title: 'Input Order: Paste Chat, Excel, Batch & Satuan',
                 active: () =>
                     route().current('orders.ai-import*') ||
+                    route().current('orders.excel-import*') ||
                     route().current('orders.batch-create') ||
                     route().current('orders.create'),
                 icon: FilePlus,
@@ -405,6 +406,7 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
             title: 'Input order closing baru milik CS Anda',
             active: () =>
                 route().current('orders.ai-import*') ||
+                route().current('orders.excel-import*') ||
                 route().current('orders.batch-create') ||
                 route().current('orders.create'),
             icon: FilePlus,
@@ -517,6 +519,7 @@ const mobileBottomNavCatalog: Record<string, MobileBottomNavItem> = {
         routeName: 'orders.ai-import',
         active: () =>
             route().current('orders.ai-import*')
+            || route().current('orders.excel-import*')
             || route().current('orders.batch-create')
             || route().current('orders.create'),
         icon: FilePlus,

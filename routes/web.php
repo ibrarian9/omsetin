@@ -10,6 +10,7 @@ use App\Http\Controllers\CsGoogleContactsController;
 use App\Http\Controllers\CsReportController;
 use App\Http\Controllers\CsWhatsappChatController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ExcelReportImportController;
 use App\Http\Controllers\FinanceController;
 use App\Http\Controllers\GuideController;
 use App\Http\Controllers\OrderController;
@@ -118,8 +119,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->name('cs-activity.wa.google-contacts.download-vcf');
     });
 
-    // Input Order (Satuan, Batch & AI Paste Chat) — didefinisikan sebelum wildcard /orders/{order}
+    // Input Order (Satuan, Batch, AI Paste Chat & Upload Excel .xlsx) — didefinisikan sebelum wildcard /orders/{order}
     Route::middleware('menu:orders_input')->group(function () {
+        Route::get('/orders/excel-import', [ExcelReportImportController::class, 'index'])->name('orders.excel-import');
+        Route::post('/orders/excel-import/preview', [ExcelReportImportController::class, 'preview'])->name('orders.excel-import.preview');
+        Route::post('/orders/excel-import/execute', [ExcelReportImportController::class, 'import'])->name('orders.excel-import.execute');
         Route::get('/orders/ai-import', [AiOrderImportController::class, 'index'])->name('orders.ai-import');
         Route::post('/orders/ai-import/parse', [AiOrderImportController::class, 'parse'])
             ->middleware('throttle:ai-parse')

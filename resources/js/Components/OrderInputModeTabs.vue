@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Link } from '@inertiajs/vue3';
-import { Sparkles, Layers, Plus } from 'lucide-vue-next';
+import { Sparkles, Layers, Plus, FileSpreadsheet } from 'lucide-vue-next';
 
 const tabs = [
     {
@@ -10,6 +10,14 @@ const tabs = [
         href: route('orders.ai-import'),
         active: () => route().current('orders.ai-import*'),
         icon: Sparkles,
+    },
+    {
+        key: 'excel',
+        label: 'Upload Excel (.xlsx)',
+        hint: 'Order + Iklan + Produk',
+        href: route('orders.excel-import'),
+        active: () => route().current('orders.excel-import*'),
+        icon: FileSpreadsheet,
     },
     {
         key: 'batch',
