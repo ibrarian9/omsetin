@@ -669,7 +669,7 @@ const isMobileMenuShortcutActive = computed(() =>
                     class="mb-2.5 pb-2 border-b border-slate-800/80 flex items-center justify-center gap-2.5 text-[11px] font-semibold text-slate-300"
                 >
                     <a
-                        :href="route('legal.privacy')"
+                        href="/privacy-policy"
                         @click="isMobileMenuOpen = false"
                         class="min-h-[44px] md:min-h-[24px] inline-flex items-center hover:text-white transition"
                     >
@@ -677,7 +677,7 @@ const isMobileMenuShortcutActive = computed(() =>
                     </a>
                     <span class="text-slate-600" aria-hidden="true">&middot;</span>
                     <a
-                        :href="route('legal.terms')"
+                        href="/terms-of-service"
                         @click="isMobileMenuOpen = false"
                         class="min-h-[44px] md:min-h-[24px] inline-flex items-center hover:text-white transition"
                     >

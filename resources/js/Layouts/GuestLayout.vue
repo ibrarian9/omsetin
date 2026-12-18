@@ -143,21 +143,21 @@ const workspaceModules = [
                 class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1"
             >
                 <a
-                    :href="route('home')"
+                    href="/"
                     class="min-h-[44px] sm:min-h-[32px] inline-flex items-center px-1.5 font-semibold text-slate-700 hover:text-indigo-700 underline-offset-4 hover:underline transition"
                 >
                     Beranda
                 </a>
                 <span class="text-slate-300" aria-hidden="true">&middot;</span>
                 <a
-                    :href="route('legal.privacy')"
+                    href="/privacy-policy"
                     class="min-h-[44px] sm:min-h-[32px] inline-flex items-center px-1.5 font-semibold text-slate-700 hover:text-indigo-700 underline-offset-4 hover:underline transition"
                 >
                     Privacy Policy
                 </a>
                 <span class="text-slate-300" aria-hidden="true">&middot;</span>
                 <a
-                    :href="route('legal.terms')"
+                    href="/terms-of-service"
                     class="min-h-[44px] sm:min-h-[32px] inline-flex items-center px-1.5 font-semibold text-slate-700 hover:text-indigo-700 underline-offset-4 hover:underline transition"
                 >
                     Terms of Service
