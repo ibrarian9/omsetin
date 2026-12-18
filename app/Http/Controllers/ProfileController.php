@@ -40,7 +40,7 @@ class ProfileController extends Controller
             } elseif ($isFinance) {
                 $roles[] = 'Finance Tim';
             } elseif ($isAdv) {
-                $roles[] = $isJd ? 'JD • Modal Sendiri' : 'Advertiser • Modal Tim';
+                $roles[] = $isJd ? 'JD • Modal Sendiri' : 'Advertiser • Tagihan JD';
             }
             if ($isCs) {
                 $roles[] = $isAdv ? 'CS Mandiri' : 'Customer Service';
@@ -48,7 +48,7 @@ class ProfileController extends Controller
 
             $billingTier = null;
             if ($isLeader || $isAdv) {
-                $billingTier = $isJd ? 'Junior Dealer' : 'Entry Dealer';
+                $billingTier = $isLeader ? 'Entry Dealer' : 'Tagihan JD';
             }
 
             return [

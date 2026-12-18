@@ -313,4 +313,153 @@ class ReturnTrackerAndPvTest extends TestCase
             ->assertRedirect();
         $this->assertDatabaseMissing('return_shipments', ['id' => $record->id]);
     }
+
+    public function test_return_tracker_ai_parse_xlsx_upload_and_batch_store_workflow(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $owner = User::where('email', 'owner@gmail.com')->firstOrFail();
+        $teamAziz = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $csIlhamBerry = User::where('email', 'cs-ilham@gmail.com')->firstOrFail();
+        $viona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $raden = User::where('email', 'adv-raden@gmail.com')->firstOrFail();
+        $jne = Courier::where('code', 'jne')->firstOrFail();
+        $cod = PaymentMethod::where('code', 'COD')->firstOrFail();
+        $bundleDvn1 = ProductBundle::where('code', '1-BOX-DVN')->firstOrFail();
+
+        // Create an order so AI return parsing can auto-link by tracking number
+        $this->actingAs($owner)->post('/orders', [
+            'team_id' => $teamAziz->id,
+            'order_date' => '2026-12-10',
+            'cs_user_id' => $viona->id,
+            'advertiser_user_id' => $raden->id,
+            'customer_name' => 'Rina Marlina',
+            'customer_phone' => '081234567700',
+            'product_bundle_id' => $bundleDvn1->id,
+            'courier_id' => $jne->id,
+            'tracking_number' => 'JNE-AI-555',
+            'payment_method_id' => $cod->id,
+            'shipping_cost' => 45000,
+            'shipping_status' => 'return',
+            'closing_type' => 'F',
+        ])->assertRedirect();
+
+        // 1. Deterministic text parse links order and computes metrics
+        $localRes = $this->actingAs($owner)->postJson('/returns/ai-parse', [
+            'mode' => 'local',
+            'team_id' => $teamAziz->id,
+            'raw_text' => "Resi: JNE-AI-555\nTgl Return: 2026-12-15\nCustomer: Rina Marlina\nProduk: Coffiy 5 sachet\nPIC: Viona\nOngkir: 45000\nAlasan: COD ditolak\nStatus: Proses dikembalikan",
+        ]);
+
+        $localRes->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('source', 'local_parser')
+            ->assertJsonPath('entries.0.tracking_number', 'JNE-AI-555')
+            ->assertJsonPath('entries.0.total_box', 0.5)
+            ->assertJsonPath('entries.0.profit_loss', 90000);
+
+        $this->assertNotNull($localRes->json('entries.0.order_id'));
+
+        // 2. 9Router AI parse works with mocked HTTP response
+        \Illuminate\Support\Facades\Http::fake([
+            '*' => \Illuminate\Support\Facades\Http::response([
+                'choices' => [[
+                    'message' => [
+                        'content' => json_encode([
+                            'returns' => [[
+                                'tracking_number' => 'JNE-AI-777',
+                                'order_ref' => 'TRD20261215999',
+                                'order_date' => '2026-12-11',
+                                'return_reported_date' => '2026-12-15',
+                                'customer_name' => 'Hendra Wijaya',
+                                'product_label' => 'Erojan',
+                                'whole_boxes' => 2,
+                                'sachets' => 0,
+                                'pic_name' => 'Raden',
+                                'division' => 'Advertiser',
+                                'closing_type' => 'O',
+                                'shipping_cost' => 50000,
+                                'return_shipping_cost' => 50000,
+                                'return_reason' => 'Customer tolak/batal',
+                                'return_status' => 'sampai_gudang_jakarta',
+                            ]],
+                        ]),
+                    ],
+                ]],
+            ], 200),
+        ]);
+
+        $aiRes = $this->actingAs($owner)->postJson('/returns/ai-parse', [
+            'mode' => 'ai',
+            'team_id' => $teamAziz->id,
+            'raw_text' => 'Paket Hendra Wijaya resi JNE-AI-777 Erojan 2 box ditolak customer',
+        ]);
+
+        $aiRes->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('source', '9router_ai')
+            ->assertJsonPath('entries.0.customer_name', 'Hendra Wijaya')
+            ->assertJsonPath('entries.0.return_status', 'sampai_gudang_jakarta')
+            ->assertJsonPath('entries.0.profit_loss', 100000);
+
+        // 3. Real Excel file upload (Tracker_Return_Aziz_Team.xlsx) parses 24 rows cleanly
+        $xlsxPath = base_path('Tracker_Return_Aziz_Team.xlsx');
+        if (file_exists($xlsxPath)) {
+            $upload = new \Illuminate\Http\UploadedFile(
+                $xlsxPath,
+                'Tracker_Return_Aziz_Team.xlsx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                null,
+                true
+            );
+
+            $xlsxRes = $this->actingAs($owner)->post('/returns/ai-parse', [
+                'mode' => 'local',
+                'team_id' => $teamAziz->id,
+                'file' => $upload,
+            ]);
+
+            $xlsxRes->assertOk()
+                ->assertJsonPath('ok', true)
+                ->assertJsonPath('source', 'xlsx_parser');
+            $this->assertCount(24, $xlsxRes->json('entries'));
+        }
+
+        // 4. Batch store creates records and skips duplicate on repeat upload
+        $batchEntries = array_merge($localRes->json('entries'), $aiRes->json('entries'));
+        $this->actingAs($owner)
+            ->post('/returns/batch-store', [
+                'skip_existing' => true,
+                'entries' => $batchEntries,
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('return_shipments', [
+            'team_id' => $teamAziz->id,
+            'tracking_number' => 'JNE-AI-555',
+            'return_status' => 'proses_dikembalikan',
+        ]);
+        $this->assertDatabaseHas('return_shipments', [
+            'team_id' => $teamAziz->id,
+            'tracking_number' => 'JNE-AI-777',
+            'return_status' => 'sampai_gudang_jakarta',
+        ]);
+
+        // Repeating batchStore skips duplicates cleanly (count stays 2)
+        $this->actingAs($owner)
+            ->post('/returns/batch-store', [
+                'skip_existing' => true,
+                'entries' => $batchEntries,
+            ])
+            ->assertRedirect();
+        $this->assertSame(2, ReturnShipment::withoutGlobalScopes()->count());
+
+        // 5. Cross-team member (TIM-BERRY) cannot batch import into TIM-AZIZ (403)
+        $this->actingAs($csIlhamBerry)
+            ->post('/returns/batch-store', [
+                'entries' => $batchEntries,
+            ])
+            ->assertForbidden();
+    }
 }

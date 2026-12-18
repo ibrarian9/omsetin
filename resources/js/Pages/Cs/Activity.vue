@@ -3,7 +3,6 @@ import { ref, computed, watch, defineAsyncComponent } from 'vue';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
-import ViewModeToggle from '@/Components/ViewModeToggle.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
 import SortableTh from '@/Components/SortableTh.vue';
 import BoxStatusPills from '@/Components/BoxStatusPills.vue';
@@ -17,8 +16,6 @@ import {
     Lock,
     Pencil,
     Trash2,
-    QrCode,
-    ClipboardList,
 } from 'lucide-vue-next';
 
 const CsWhatsappPanel = defineAsyncComponent(() => import('@/Components/CsWhatsappPanel.vue'));
@@ -320,18 +317,18 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        {{ activeTab === 'whatsapp' ? 'WA Business & ID Chat AI' : 'Report Chat Harian CS' }}
+                        {{ activeTab === 'whatsapp' ? 'WA Business & Kontak' : 'Report Chat Harian CS' }}
                     </h2>
-                    <p class="text-xs text-slate-500 mt-1">
+                    <p class="text-xs text-slate-600 mt-1">
                         {{
                             activeTab === 'whatsapp'
                                 ? 'Hubungkan WA Business, ambil ID chat harian, dan simpan kontak ke Google Contacts.'
-                                : 'Catat jumlah chat masuk harian & ukur Closing Rate CS otomatis terhadap jumlah order harian'
+                                : 'Catat jumlah chat masuk harian dan pantau closing Box serta Closing Rate CS.'
                         }}
                     </p>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-2.5">
+                <div v-if="activeTab === 'reports'" class="flex flex-wrap items-center gap-2.5">
                     <MetaDateRangePicker
                         v-model:start-date="startDate"
                         v-model:end-date="endDate"
@@ -342,7 +339,8 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                         v-if="!lockCsToSelf"
                         v-model="csId"
                         @change="applyFilters()"
-                        class="text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-semibold text-slate-700"
+                        aria-label="Filter CS"
+                        class="min-h-[44px] md:min-h-0 text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-semibold text-slate-700"
                     >
                         <option value="all">Semua CS Tim</option>
                         <option v-for="cs in csList" :key="cs.id" :value="String(cs.id)">
@@ -352,9 +350,9 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                     <span
                         v-else
                         class="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 select-none"
-                        title="Terkunci ke akun CS Anda (bukan tombol)"
+                        title="Terkunci ke akun CS Anda"
                     >
-                        <Lock class="w-3.5 h-3.5 text-slate-400" />
+                        <Lock class="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                         Akun: {{ ($page.props as any).auth?.user?.name || 'CS' }}
                     </span>
                 </div>
@@ -362,83 +360,51 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
         </template>
 
         <div class="space-y-6">
-            <!-- Submenu Switcher (hanya tampil jika user punya akses ke kedua menu) -->
-            <div
-                v-if="canAccessReports && canAccessWa"
-                class="inline-flex flex-wrap items-center gap-1.5 rounded-2xl bg-white p-1.5 border border-slate-300/90 shadow-xs"
-            >
-                <button
-                    type="button"
-                    @click="switchTab('reports')"
-                    class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer"
-                    :class="activeTab === 'reports' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
-                >
-                    <ClipboardList class="w-4 h-4" />
-                    Report Chat Harian CS
-                </button>
-                <button
-                    type="button"
-                    @click="switchTab('whatsapp')"
-                    class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer"
-                    :class="activeTab === 'whatsapp' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
-                >
-                    <QrCode class="w-4 h-4" />
-                    WA Business &amp; ID Chat AI
-                    <span
-                        v-if="waSummary?.withIdCount"
-                        class="px-1.5 py-0.5 rounded-full text-[10px] font-mono"
-                        :class="activeTab === 'whatsapp' ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-700'"
-                    >
-                        {{ waSummary.withIdCount }}
-                    </span>
-                </button>
-            </div>
-
             <div v-if="activeTab === 'reports' && canAccessReports" class="space-y-6">
             <!-- KPI Cards -->
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div class="om-kpi-card border-t-sky-500 flex items-center justify-between">
                     <div>
-                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Chat Masuk CS</div>
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-600">Chat Masuk CS</div>
                         <div class="text-2xl font-black font-mono text-sky-700 mt-1">
                             {{ summary.totalIncomingChats.toLocaleString('id-ID') }}
                         </div>
-                        <div class="text-[11px] text-slate-500 mt-1">
+                        <div class="text-xs text-slate-600 mt-1">
                             Dari <strong>{{ summary.reportsCount }}</strong> laporan harian
                         </div>
                     </div>
                     <div class="p-2.5 rounded-xl bg-sky-50 text-sky-600">
-                        <MessageSquare class="w-5 h-5" />
+                        <MessageSquare class="w-5 h-5" aria-hidden="true" />
                     </div>
                 </div>
 
                 <div class="om-kpi-card border-t-emerald-500 flex items-center justify-between">
                     <div>
-                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Closing Order</div>
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-600">Closing Box &amp; Order</div>
                         <div class="text-2xl font-black font-mono text-emerald-700 mt-1">
-                            {{ summary.totalPeriodOrders.toLocaleString('id-ID') }} Order
+                            {{ formatBox(reports.reduce((acc: number, r: any) => acc + Number(r.total_box || 0), 0)) }} Box
                         </div>
-                        <div class="text-[11px] text-slate-500 mt-1">
-                            Order terjaring CS pada periode ini
+                        <div class="text-xs text-slate-600 mt-1">
+                            {{ summary.totalPeriodOrders.toLocaleString('id-ID') }} order periode ini
                         </div>
                     </div>
                     <div class="p-2.5 rounded-xl bg-emerald-50 text-emerald-600">
-                        <ShoppingBag class="w-5 h-5" />
+                        <ShoppingBag class="w-5 h-5" aria-hidden="true" />
                     </div>
                 </div>
 
                 <div class="om-kpi-card border-t-indigo-600 flex items-center justify-between">
                     <div>
-                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Closing Rate CS</div>
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-600">Closing Rate CS</div>
                         <div class="text-2xl font-black font-mono text-indigo-700 mt-1">
                             {{ summary.overallClosingRate }}%
                         </div>
-                        <div class="text-[11px] text-slate-500 mt-1">
+                        <div class="text-xs text-slate-600 mt-1">
                             Total Order &divide; Total Chat Masuk
                         </div>
                     </div>
                     <div class="p-2.5 rounded-xl bg-indigo-50 text-indigo-600">
-                        <TrendingUp class="w-5 h-5" />
+                        <TrendingUp class="w-5 h-5" aria-hidden="true" />
                     </div>
                 </div>
             </div>
@@ -523,26 +489,25 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                 </form>
             </div>
 
-            <!-- Reports History Table / Card -->
+            <!-- Reports History Table (Desktop) + Kartu Otomatis (Mobile) -->
             <div class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-indigo-600">
                     <div>
-                        <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                            Rekap Report Chat Harian vs Closing CS ({{ reports.length }} Entri)
+                        <h3 class="text-sm font-extrabold text-slate-900">
+                            Rekap Report Chat Harian CS ({{ reports.length }} Entri)
                         </h3>
-                        <p class="text-xs text-slate-500 mt-0.5">
-                            Closing Rate = Total Closing Order CS pada hari tersebut dibagi Chat Masuk Baru
+                        <p class="text-xs text-slate-600 mt-0.5">
+                            Closing Rate dihitung otomatis dari order CS pada tanggal tersebut dibagi chat masuk.
                         </p>
                     </div>
-                    <ViewModeToggle v-model="reportViewMode" />
                 </div>
 
-                <div v-if="reportViewMode === 'card'" class="p-5 bg-slate-200/45 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                <div class="md:hidden p-4 bg-slate-100/70 space-y-3">
                     <div v-for="row in paginatedReports" :key="row.id" class="om-card">
                         <div class="om-card-header">
                             <div>
                                 <div class="font-extrabold text-sm text-slate-900">{{ row.cs_name }}</div>
-                                <div class="text-xs text-slate-500 mt-0.5">
+                                <div class="text-xs text-slate-600 mt-0.5">
                                     <span class="capitalize">{{ formatDayName(row.report_date) }}</span>, {{ formatDate(row.report_date) }}
                                 </div>
                             </div>
@@ -557,12 +522,13 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                         <div class="om-card-body">
                             <div class="grid grid-cols-2 gap-2">
                                 <div class="om-card-tile">
-                                    <div class="text-[10px] font-bold uppercase text-slate-500">Chat Masuk</div>
+                                    <div class="text-[11px] font-bold text-slate-600">Chat Masuk</div>
                                     <div class="text-sm font-black font-mono text-sky-700 mt-0.5">{{ row.incoming_chats }}</div>
                                 </div>
                                 <div class="om-card-tile">
-                                    <div class="text-[10px] font-bold uppercase text-slate-500">Closing</div>
-                                    <div class="text-sm font-black font-mono text-emerald-700 mt-0.5">{{ row.orders_count }} Ord ({{ formatBox(row.total_box) }} Box)</div>
+                                    <div class="text-[11px] font-bold text-slate-600">Closing Box</div>
+                                    <div class="text-sm font-black font-mono text-emerald-700 mt-0.5">{{ formatBox(row.total_box) }} Box</div>
+                                    <div class="text-[11px] text-slate-600">{{ row.orders_count }} order</div>
                                 </div>
                             </div>
                             <BoxStatusPills
@@ -571,21 +537,21 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                                 :returned="row.return_box"
                                 compact
                             />
-                            <div v-if="row.notes" class="text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                            <div v-if="row.notes" class="text-xs text-slate-700 bg-slate-50 rounded-xl p-2.5 border border-slate-200">
                                 {{ row.notes }}
                             </div>
                         </div>
 
                         <div class="om-card-footer">
-                            <span class="text-[11px] text-slate-500 font-mono">
-                                Omset: <strong class="text-slate-800">{{ formatCurrency(row.gross_revenue) }}</strong>
+                            <span class="text-xs text-slate-600 font-mono">
+                                Omset: <strong class="text-slate-900">{{ formatCurrency(row.gross_revenue) }}</strong>
                             </span>
-                            <div class="flex items-center gap-1.5">
+                            <div class="flex items-center gap-2">
                                 <button
                                     v-if="isManager || Number(row.cs_user_id) === currentUserId"
                                     type="button"
                                     @click="loadRowIntoForm(row)"
-                                    class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-bold hover:bg-indigo-100 cursor-pointer"
+                                    class="min-h-[40px] px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold hover:bg-indigo-100 cursor-pointer"
                                 >
                                     Ubah
                                 </button>
@@ -593,7 +559,7 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                                     v-if="isManager"
                                     type="button"
                                     @click="requestDeleteReport(row)"
-                                    class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 text-[11px] font-bold hover:bg-rose-100 cursor-pointer"
+                                    class="min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100 cursor-pointer"
                                 >
                                     Hapus
                                 </button>
@@ -601,12 +567,12 @@ function switchTab(nextTab: 'reports' | 'whatsapp') {
                         </div>
                     </div>
 
-                    <div v-if="paginatedReports.length === 0" class="md:col-span-2 xl:col-span-3 text-center py-10 text-xs text-slate-400 bg-white rounded-xl border border-slate-200">
+                    <div v-if="paginatedReports.length === 0" class="text-center py-10 text-xs text-slate-600 bg-white rounded-xl border border-slate-200">
                         Belum ada report chat harian CS pada periode ini.
                     </div>
                 </div>
 
-                <div v-else class="overflow-x-auto">
+                <div class="hidden md:block overflow-x-auto">
                     <table class="om-table">
                         <thead>
                             <tr>

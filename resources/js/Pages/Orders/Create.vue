@@ -3,7 +3,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import OrderInputModeTabs from '@/Components/OrderInputModeTabs.vue';
 import { Head, useForm, Link, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
-import { ArrowLeft, Sparkles, ChevronDown, ChevronUp, HelpCircle, Lock } from 'lucide-vue-next';
+import { ArrowLeft, Gift, ChevronDown, ChevronUp, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo, modalRoleLabel } from '@/utils/performance';
 import { INDONESIA_PROVINCES } from '@/utils/regions';
 import { todayJakartaYmd } from '@/utils/date';
@@ -118,7 +118,7 @@ function formatHandlingLabel(mode?: string): string {
     return 'Pakai CS Tim Bersama';
 }
 
-// Resolve tagihan (COGS) tier: Ketua Tim & Advertiser Modal Tim = Entry Dealer; hanya JD (Modal Sendiri) = Junior Dealer
+// Resolve tagihan (COGS) tier: Ketua Tim / Upline = Entry Dealer; Advertiser & JD (non-leader) = Tagihan JD
 const activeCogsInfo = computed(() =>
     resolveAdvertiserCogsInfo(selectedBundle.value, selectedTeam.value, form.advertiser_user_id)
 );
@@ -184,8 +184,8 @@ function submit() {
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
                         Input Order Satuan
                     </h2>
-                    <p class="text-xs text-slate-500 mt-1">
-                        Isi data pembeli &amp; pilih paket — Omset, Tagihan, dan Profit langsung dihitung otomatis.
+                    <p class="text-xs text-slate-600 mt-1">
+                        Isi data pembeli dan pilih paket. Omset, Tagihan, dan Profit langsung dihitung otomatis.
                     </p>
                     <div class="mt-3 flex flex-wrap items-center gap-2">
                         <OrderInputModeTabs />
@@ -218,7 +218,7 @@ function submit() {
                             <div>
                                 <label class="block text-xs font-semibold text-slate-700 mb-1">Tim *</label>
                                 <select v-model="form.team_id" class="w-full text-xs rounded-lg border-slate-300 py-2">
-                                    <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }} — {{ t.code }}</option>
+                                    <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }} ({{ t.code }})</option>
                                 </select>
                             </div>
                             <div>
@@ -247,7 +247,7 @@ function submit() {
                                 >
                                     <option v-if="!lockAdvToSelf" value="">Tanpa Advertiser</option>
                                     <option v-for="adv in availableAdvertisers" :key="adv.id" :value="adv.id">
-                                        {{ adv.name }} — {{ modalRoleLabel(adv.pivot?.team_role === 'leader', adv.pivot?.is_junior_dealer) }}
+                                        {{ adv.name }} ({{ modalRoleLabel(adv.pivot?.team_role === 'leader', adv.pivot?.is_junior_dealer) }})
                                     </option>
                                 </select>
                                 <p class="text-[10px] text-slate-500 mt-1">
@@ -286,7 +286,7 @@ function submit() {
                                 <label class="block text-xs font-semibold text-slate-700 mb-1">Pilih Paket Produk *</label>
                                 <select v-model="form.product_bundle_id" class="w-full text-xs rounded-lg border-slate-300 py-2">
                                     <option v-for="b in bundles" :key="b.id" :value="b.id">
-                                        {{ b.name }} — Omset {{ formatCurrency(b.selling_price) }} (Tagihan {{ formatCurrency(getBundleCogsForForm(b)) }} • {{ b.total_box }} Box)
+                                        {{ b.name }}: Omset {{ formatCurrency(b.selling_price) }} (Tagihan {{ formatCurrency(getBundleCogsForForm(b)) }} · {{ b.total_box }} Box)
                                     </option>
                                 </select>
                                 <div v-if="selectedBundle" class="mt-1.5 flex items-center gap-1.5">
@@ -374,11 +374,11 @@ function submit() {
                                 <div>
                                     <label class="block text-xs font-semibold text-slate-700 mb-1">Tipe Closing *</label>
                                     <select v-model="form.closing_type" class="w-full text-xs rounded-lg border-slate-300 py-2">
-                                        <option value="O">Order Baru — O</option>
-                                        <option value="F">Follow Up — F</option>
-                                        <option value="R">Repeat Order — R</option>
-                                        <option value="F_DB">FU Database — F-DB</option>
-                                        <option value="R_DB">Repeat Database — R-DB</option>
+                                        <option value="O">O: Order Baru</option>
+                                        <option value="F">F: Follow Up</option>
+                                        <option value="R">R: Repeat Order</option>
+                                        <option value="F_DB">F-DB: FU Database</option>
+                                        <option value="R_DB">R-DB: Repeat Database</option>
                                     </select>
                                 </div>
                                 <div>
@@ -466,8 +466,8 @@ function submit() {
                         </div>
 
                         <div v-if="selectedBundle?.bonus_product" class="bg-indigo-900/50 p-3 rounded-lg border border-indigo-700/50 text-xs text-indigo-200 flex items-center gap-2">
-                            <Sparkles class="w-4 h-4 text-amber-300 shrink-0" />
-                            <span><strong>Bonus Otomatis:</strong> Pembelian paket ini berhak mendapatkan {{ selectedBundle.bonus_product.name }}!</span>
+                            <Gift class="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                            <span><strong>Bonus Otomatis:</strong> Pembelian paket ini berhak mendapatkan {{ selectedBundle.bonus_product.name }}.</span>
                         </div>
 
                         <button

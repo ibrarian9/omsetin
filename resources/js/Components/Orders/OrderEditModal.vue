@@ -158,7 +158,7 @@ function submit() {
                         <label class="block font-bold text-slate-700 mb-1">Paket Produk *</label>
                         <select v-model="form.product_bundle_id" class="w-full text-xs rounded-xl border-slate-300 py-2" required>
                             <option v-for="b in (bundles || [])" :key="b.id" :value="b.id">
-                                {{ b.name }} — {{ formatFullCurrency(b.selling_price) }} ({{ b.total_box }} Box)
+                                {{ b.name }} ({{ formatFullCurrency(b.selling_price) }} · {{ b.total_box }} Box)
                             </option>
                         </select>
                     </div>
@@ -198,11 +198,11 @@ function submit() {
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">Tipe Closing *</label>
                         <select v-model="form.closing_type" class="w-full text-xs rounded-xl border-slate-300 py-2">
-                            <option value="O">O — Order Baru</option>
-                            <option value="F">F — Follow Up</option>
-                            <option value="R">R — Repeat Order</option>
-                            <option value="F_DB">F-DB — FU Database</option>
-                            <option value="R_DB">R-DB — Repeat Database</option>
+                            <option value="O">O: Order Baru</option>
+                            <option value="F">F: Follow Up</option>
+                            <option value="R">R: Repeat Order</option>
+                            <option value="F_DB">F-DB: FU Database</option>
+                            <option value="R_DB">R-DB: Repeat Database</option>
                         </select>
                     </div>
                     <div>

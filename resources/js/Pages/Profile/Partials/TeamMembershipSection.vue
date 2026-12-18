@@ -83,7 +83,7 @@ defineProps<{
 
                     <div class="pt-2 border-t border-slate-200/80 flex items-center justify-between text-xs">
                         <span class="text-slate-500">
-                            {{ m.is_junior_dealer ? 'Berhak pencairan profit order Terkirim' : (m.billing_tier ? 'Menggunakan modal tim' : 'Penanganan order closing') }}
+                            {{ m.is_junior_dealer ? 'Berhak pencairan profit order Terkirim' : (m.is_leader ? 'Tarif Entry Dealer (Ketua Tim / Upline)' : (m.billing_tier ? 'Tarif Tagihan JD (Tanpa pencairan terpisah)' : 'Penanganan order closing')) }}
                         </span>
                         <Link
                             :href="route('teams.show', m.team_id)"

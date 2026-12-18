@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link } from '@inertiajs/vue3';
+import { formatBox } from '@/utils/number';
 
 defineProps<{
     teams: any[];
@@ -28,7 +29,7 @@ function formatCurrency(val: number): string {
 
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             <div v-for="team in teams" :key="team.id" class="om-card">
-                <div class="h-1.5 w-full" :class="team.is_active ? 'bg-gradient-to-r from-indigo-500 to-violet-500' : 'bg-slate-300'"></div>
+                <div class="h-1.5 w-full" :class="team.is_active ? 'bg-indigo-600' : 'bg-slate-300'"></div>
 
                 <div class="om-card-header">
                     <div>
@@ -43,20 +44,20 @@ function formatCurrency(val: number): string {
                 <div class="om-card-body">
                     <div class="grid grid-cols-2 gap-2.5 text-xs">
                         <div class="om-card-tile">
-                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Dealer</div>
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-600">Dealer</div>
                             <div class="font-bold text-slate-900 mt-1">{{ team.leader?.name || '-' }}</div>
                         </div>
                         <div class="om-card-tile">
-                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Anggota</div>
-                            <div class="font-bold text-indigo-600 mt-1">{{ team.active_members?.length || 0 }} / {{ team.max_members }} Orang</div>
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-600">Anggota</div>
+                            <div class="font-bold text-indigo-700 mt-1">{{ team.active_members?.length || 0 }} / {{ team.max_members }} Orang</div>
                         </div>
                         <div class="om-card-tile">
-                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Target Bulanan</div>
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-600">Target Bulanan</div>
                             <div class="font-mono font-bold text-slate-900 mt-1">{{ formatCurrency(team.monthly_revenue_target) }}</div>
                         </div>
                         <div class="om-card-tile">
-                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Transaksi</div>
-                            <div class="font-bold text-slate-900 mt-1">{{ team.orders_count }} Order</div>
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-600">Volume Aktif</div>
+                            <div class="font-bold text-indigo-700 mt-1">{{ formatBox(team.active_box_total || 0) }} Box <span class="font-normal text-slate-600">({{ team.orders_count }} ord)</span></div>
                         </div>
                     </div>
                 </div>

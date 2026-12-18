@@ -5,7 +5,7 @@ import { ref, computed, watch } from 'vue';
 import {
     Plus, ShoppingBag, TrendingUp, DollarSign,
     Truck, Wallet, Banknote, BarChart3, PieChart, ChevronDown, ChevronRight, Calendar,
-    CheckCircle2, List, Lock, Trash2, RefreshCw, RotateCcw, FileSpreadsheet
+    CheckCircle2, List, Lock, Trash2, RefreshCw, RotateCcw, SlidersHorizontal, Search
 } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import { formatBox, formatPv } from '@/utils/number';
@@ -77,6 +77,7 @@ const props = defineProps<{
         dates: string[];
         dailyRevenue: number[];
         dailyOrdersCount: number[];
+        dailyBoxes?: number[];
         dailyProfit: number[];
         statusBreakdown: {
             labels: string[];
@@ -274,6 +275,7 @@ function confirmBulkDelete() {
 }
 
 const currentTab = ref<'daily' | 'all'>(props.activeTab === 'daily' ? 'daily' : 'all');
+const showMobileFilters = ref(false);
 const search = ref(props.filters.search || '');
 const status = ref(props.filters.status || '');
 const payoutStatus = ref(props.filters.payout_status || '');
@@ -408,8 +410,8 @@ const trendChartConfig = computed(() => {
                     order: 1,
                 },
                 {
-                    label: 'Jumlah Paket',
-                    data: cd?.dailyOrdersCount || [],
+                    label: 'Total Box',
+                    data: cd?.dailyBoxes || cd?.dailyOrdersCount || [],
                     type: 'line' as const,
                     borderColor: '#0284c7',
                     backgroundColor: '#0284c7',
@@ -430,14 +432,15 @@ const trendChartConfig = computed(() => {
                 legend: chartLegendOptions('top'),
                 tooltip: chartTooltipOptions((ctx) => {
                     if (ctx.datasetIndex === 2) {
-                        return ` ${ctx.dataset.label}: ${ctx.raw} paket`;
+                        const ordCount = cd?.dailyOrdersCount?.[ctx.dataIndex];
+                        return ` Total Box: ${formatBox(Number(ctx.raw))} Box${ordCount !== undefined ? ` (${ordCount} order)` : ''}`;
                     }
                     return ` ${ctx.dataset.label}: ${formatCurrency(Number(ctx.raw))}`;
                 }),
             },
             scales: {
                 yRevenue: currencyYAxisOptions('left'),
-                yOrders: countYAxisOptions('right', ' pkt'),
+                yOrders: countYAxisOptions('right', ' box'),
                 x: categoryXAxisOptions(),
             },
         },
@@ -550,18 +553,10 @@ function handlePerPageChange(nextPerPage: number) {
                 <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
                     <Link
                         v-if="canInputOrder"
-                        :href="route('orders.excel-import')"
-                        class="bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-semibold px-3.5 py-2 rounded-xl shadow-2xs transition flex items-center gap-1.5"
-                    >
-                        <FileSpreadsheet class="w-4 h-4 shrink-0" />
-                        <span>Upload Excel (.xlsx)</span>
-                    </Link>
-                    <Link
-                        v-if="canInputOrder"
                         :href="route('orders.ai-import')"
-                        class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow transition flex items-center gap-1.5"
+                        class="min-h-[44px] sm:min-h-0 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-xs transition flex items-center gap-1.5"
                     >
-                        <Plus class="w-4 h-4 shrink-0" />
+                        <Plus class="w-4 h-4 shrink-0" aria-hidden="true" />
                         <span>Input Order</span>
                     </Link>
                 </div>
@@ -583,8 +578,31 @@ function handlePerPageChange(nextPerPage: number) {
 
             <!-- Filter Bar + Quick Status Pills -->
             <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
-                <div class="flex flex-wrap items-center gap-2.5">
-                    <div class="flex-1 min-w-[200px]">
+                <!-- Mobile Quick Search + Filter Drawer Button -->
+                <div class="flex items-center gap-2 md:hidden">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            type="text"
+                            v-model="search"
+                            placeholder="Cari resi, pelanggan, HP..."
+                            @input="debouncedSearchFilter"
+                            @keyup.enter="applyFilter"
+                            class="w-full min-h-[44px] text-xs rounded-xl border-slate-300 py-2 pl-9 pr-3"
+                        />
+                    </div>
+                    <button
+                        type="button"
+                        @click="showMobileFilters = !showMobileFilters"
+                        class="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer shrink-0"
+                    >
+                        <SlidersHorizontal class="w-4 h-4 text-indigo-600" />
+                        <span>{{ showMobileFilters ? 'Tutup' : 'Filter' }}</span>
+                    </button>
+                </div>
+
+                <div :class="showMobileFilters ? 'flex flex-wrap items-center gap-2.5' : 'hidden md:flex flex-wrap items-center gap-2.5'">
+                    <div class="hidden md:block flex-1 min-w-[200px]">
                         <input
                             type="text"
                             v-model="search"
@@ -595,16 +613,7 @@ function handlePerPageChange(nextPerPage: number) {
                         />
                     </div>
 
-                    <select v-model="status" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
-                        <option value="">Semua Status</option>
-                        <option value="dalam_proses">Dalam Proses</option>
-                        <option value="terkirim">Terkirim</option>
-                        <option value="return">Return</option>
-                        <option value="bermasalah">Bermasalah</option>
-                        <option value="proses_cair">Proses Cair</option>
-                    </select>
-
-                    <select v-model="payoutStatus" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
+                    <select v-model="payoutStatus" @change="applyFilter" aria-label="Filter Pencairan" class="min-h-[44px] md:min-h-0 flex-1 sm:flex-initial text-xs rounded-xl border-slate-300 py-2 px-3">
                         <option value="">Semua Pencairan</option>
                         <option value="sudah_tf">Sudah Dicairkan (JD)</option>
                         <option value="siap_cair">Siap Cair (JD)</option>
@@ -613,14 +622,14 @@ function handlePerPageChange(nextPerPage: number) {
                         <option value="cod_matched">COD Sudah Cair</option>
                     </select>
 
-                    <select v-model="advertiserId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
+                    <select v-model="advertiserId" @change="applyFilter" class="min-h-[42px] md:min-h-0 flex-1 sm:flex-initial text-xs rounded-xl border-slate-300 py-2 px-3">
                         <option value="all">Semua Pengiklan</option>
                         <option v-for="adv in (advertiserList || [])" :key="adv.id" :value="String(adv.id)">
                             {{ adv.name }}
                         </option>
                     </select>
 
-                    <select v-model="csId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
+                    <select v-model="csId" @change="applyFilter" class="min-h-[42px] md:min-h-0 flex-1 sm:flex-initial text-xs rounded-xl border-slate-300 py-2 px-3">
                         <option value="">Semua CS</option>
                         <option v-for="cs in csList" :key="cs.id" :value="cs.id">
                             {{ cs.name }} ({{ cs.cs_code || 'CS' }})
@@ -640,7 +649,7 @@ function handlePerPageChange(nextPerPage: number) {
                         v-if="hasActiveOrderFilters"
                         type="button"
                         @click="resetAllOrderFilters"
-                        class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                        class="min-h-[40px] md:min-h-0 inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
                     >
                         <RotateCcw class="w-3.5 h-3.5" />
                         <span>Reset</span>
@@ -648,11 +657,11 @@ function handlePerPageChange(nextPerPage: number) {
                 </div>
 
                 <!-- 1-Click Quick Status Pills -->
-                <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                <div class="flex items-center gap-1.5 pt-2 border-t border-slate-100 overflow-x-auto pb-0.5">
                     <button
                         type="button"
                         @click="applyQuickStatus('', '')"
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        class="min-h-[38px] sm:min-h-0 shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
                         :class="!status && !payoutStatus ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'"
                     >
                         Semua
@@ -660,7 +669,7 @@ function handlePerPageChange(nextPerPage: number) {
                     <button
                         type="button"
                         @click="applyQuickStatus('dalam_proses', '')"
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        class="min-h-[38px] sm:min-h-0 shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
                         :class="status === 'dalam_proses' && !payoutStatus ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800 hover:bg-amber-100'"
                     >
                         Dalam Proses
@@ -668,7 +677,7 @@ function handlePerPageChange(nextPerPage: number) {
                     <button
                         type="button"
                         @click="applyQuickStatus('terkirim', '')"
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        class="min-h-[38px] sm:min-h-0 shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
                         :class="status === 'terkirim' && !payoutStatus ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'"
                     >
                         Terkirim
@@ -676,15 +685,31 @@ function handlePerPageChange(nextPerPage: number) {
                     <button
                         type="button"
                         @click="applyQuickStatus('return', '')"
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        class="min-h-[40px] sm:min-h-0 shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
                         :class="status === 'return' && !payoutStatus ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-800 hover:bg-rose-100'"
                     >
                         Return
                     </button>
                     <button
                         type="button"
+                        @click="applyQuickStatus('bermasalah', '')"
+                        class="min-h-[40px] sm:min-h-0 shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="status === 'bermasalah' && !payoutStatus ? 'bg-orange-600 text-white' : 'bg-orange-50 text-orange-800 hover:bg-orange-100'"
+                    >
+                        Bermasalah
+                    </button>
+                    <button
+                        type="button"
+                        @click="applyQuickStatus('proses_cair', '')"
+                        class="min-h-[40px] sm:min-h-0 shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="status === 'proses_cair' && !payoutStatus ? 'bg-sky-600 text-white' : 'bg-sky-50 text-sky-800 hover:bg-sky-100'"
+                    >
+                        Proses Cair
+                    </button>
+                    <button
+                        type="button"
                         @click="applyQuickStatus('', 'siap_cair')"
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                        class="min-h-[40px] sm:min-h-0 shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
                         :class="payoutStatus === 'siap_cair' ? 'bg-teal-600 text-white' : 'bg-teal-50 text-teal-800 hover:bg-teal-100'"
                     >
                         Siap Cair JD
@@ -721,21 +746,21 @@ function handlePerPageChange(nextPerPage: number) {
                 </button>
             </div>
 
-            <!-- 1. KPI Summary Cards -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" v-if="stats">
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between hover:shadow-md transition">
+            <!-- 1. 4 Kartu KPI Ringkas (Box-First) -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" v-if="stats">
+                <div class="om-kpi-card border-t-indigo-600 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Order Closing</span>
+                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wider">Total Box Aktif</span>
                         <div class="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
-                            <ShoppingBag class="w-4 h-4" />
+                            <ShoppingBag class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-3">
-                        <div class="text-xl font-bold text-slate-900 font-mono">
-                            {{ stats.totalOrders.toLocaleString('id-ID') }} <span class="text-xs font-semibold text-slate-500 font-sans">Paket</span>
+                    <div class="mt-2.5">
+                        <div class="text-xl font-black text-slate-900 font-mono">
+                            {{ formatBox(stats.totalBox) }} <span class="text-xs font-bold text-indigo-700 font-sans">Box</span>
                         </div>
-                        <div class="text-[11px] text-slate-500 mt-0.5">
-                            Aktif: {{ formatBox(stats.totalBox) }} Box &bull; <strong class="text-violet-700 font-mono">{{ formatPv(stats.totalPv || 0) }} PV</strong>
+                        <div class="text-xs text-slate-600 mt-0.5">
+                            {{ stats.totalOrders.toLocaleString('id-ID') }} paket &middot; <strong class="text-violet-700 font-mono">{{ formatPv(stats.totalPv || 0) }} PV</strong>
                         </div>
                         <BoxStatusPills
                             class="mt-1.5"
@@ -747,15 +772,15 @@ function handlePerPageChange(nextPerPage: number) {
                     </div>
                 </div>
 
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between hover:shadow-md transition">
+                <div class="om-kpi-card border-t-violet-500 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Omset Closing</span>
+                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wider">Omset Closing</span>
                         <div class="p-2 bg-violet-50 text-violet-600 rounded-lg">
-                            <TrendingUp class="w-4 h-4" />
+                            <TrendingUp class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-3">
-                        <div class="text-xl font-bold text-violet-700 font-mono">
+                    <div class="mt-2.5">
+                        <div class="text-xl font-black text-violet-700 font-mono">
                             {{ formatCurrency(stats.totalRevenue) }}
                         </div>
                         <div class="text-xs text-slate-600 mt-1">
@@ -764,59 +789,42 @@ function handlePerPageChange(nextPerPage: number) {
                     </div>
                 </div>
 
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between hover:shadow-md transition">
+                <div class="om-kpi-card border-t-emerald-500 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Gross Profit CS</span>
+                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wider">Gross Profit &amp; JD</span>
                         <div class="p-2 bg-emerald-50 text-emerald-600 rounded-lg">
-                            <DollarSign class="w-4 h-4" />
+                            <DollarSign class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-3">
-                        <div class="text-xl font-bold text-emerald-600 font-mono">
+                    <div class="mt-2.5">
+                        <div class="text-xl font-black text-emerald-700 font-mono">
                             {{ formatCurrency(stats.totalGrossProfit) }}
                         </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5">
-                            <span>Margin: {{ stats.profitMargin }}%</span>
+                        <div class="text-xs text-slate-600 mt-1 flex flex-wrap items-center gap-x-1.5">
+                            <span>Margin {{ stats.profitMargin }}%</span>
                             <span v-if="(stats.jdReadyCount || 0) > 0" class="text-teal-700 font-bold">
-                                &bull; {{ stats.jdReadyCount }} Siap Cair
+                                &middot; {{ stats.jdReadyCount }} Siap Cair
                             </span>
                             <span v-if="(stats.jdDisbursedCount || 0) > 0" class="text-emerald-700 font-semibold">
-                                &bull; {{ stats.jdDisbursedCount }} JD Cair
+                                &middot; {{ stats.jdDisbursedCount }} Cair
                             </span>
                         </div>
                     </div>
                 </div>
 
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between hover:shadow-md transition">
+                <div class="om-kpi-card border-t-teal-500 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Pengiriman Sukses</span>
+                        <span class="text-xs font-bold text-slate-600 uppercase tracking-wider">Kirim Sukses &amp; COD</span>
                         <div class="p-2 bg-teal-50 text-teal-600 rounded-lg">
-                            <Truck class="w-4 h-4" />
+                            <Truck class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-3">
-                        <div class="text-xl font-bold text-teal-700 font-mono">
+                    <div class="mt-2.5">
+                        <div class="text-xl font-black text-teal-700 font-mono">
                             {{ stats.deliverySuccessRate }}%
                         </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            {{ stats.deliveredCount }} Terkirim ({{ formatBox(stats.deliveredBox) }} Box) | {{ stats.returnCount }} Return ({{ formatBox(stats.returnBox) }} Box)
-                        </div>
-                    </div>
-                </div>
-
-                <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between hover:shadow-md transition">
-                    <div class="flex items-center justify-between">
-                        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Porsi COD</span>
-                        <div class="p-2 bg-sky-50 text-sky-600 rounded-lg">
-                            <Wallet class="w-4 h-4" />
-                        </div>
-                    </div>
-                    <div class="mt-3">
-                        <div class="text-xl font-bold text-sky-700 font-mono">
-                            {{ stats.codCount }} <span class="text-xs font-semibold text-slate-500 font-sans">({{ stats.codPercent }}%)</span>
-                        </div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">
-                            Transfer: {{ stats.transferCount }} order
+                        <div class="text-xs text-slate-600 mt-1">
+                            COD {{ stats.codPercent }}% ({{ stats.codCount }}) &middot; TF {{ stats.transferCount }}
                         </div>
                     </div>
                 </div>
@@ -844,9 +852,9 @@ function handlePerPageChange(nextPerPage: number) {
                                 </div>
                                 <div>
                                     <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                                        Tren Closing Harian: Omset vs Profit vs Paket
+                                        Tren Closing Harian: Omset vs Profit vs Box
                                     </h3>
-                                    <p class="text-[11px] text-slate-400">Ringkasan perolehan omset, laba kotor, dan jumlah paket per hari</p>
+                                    <p class="text-[11px] text-slate-600">Ringkasan perolehan omset, laba kotor, dan jumlah Box per hari</p>
                                 </div>
                             </div>
                             <ChartModeToggle />
@@ -1048,7 +1056,70 @@ function handlePerPageChange(nextPerPage: number) {
                     </button>
                 </div>
 
-                <div class="overflow-x-auto">
+                <!-- Kartu Mobile Rekap Harian -->
+                <div class="md:hidden p-4 bg-slate-100/70 space-y-3">
+                    <div v-for="day in (dailyGroups || [])" :key="`m-${day.date}`" class="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+                        <div class="p-3.5 space-y-2.5">
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="font-extrabold text-sm text-slate-900">{{ formatDate(day.date) }}</div>
+                                    <div class="text-xs text-slate-600 capitalize">{{ formatDayName(day.date) }}</div>
+                                </div>
+                                <button
+                                    @click="toggleDayExpand(day.date)"
+                                    type="button"
+                                    class="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer shrink-0"
+                                    :class="isDayExpanded(day.date) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-700 border-indigo-200'"
+                                >
+                                    <ChevronDown v-if="isDayExpanded(day.date)" class="w-3.5 h-3.5" aria-hidden="true" />
+                                    <ChevronRight v-else class="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>{{ isDayExpanded(day.date) ? 'Tutup' : `Detail (${day.total_orders})` }}</span>
+                                </button>
+                            </div>
+
+                            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span class="font-bold text-indigo-700">{{ formatBox(day.total_box) }} Box Aktif <span class="font-normal text-slate-600">({{ day.total_orders }} order)</span></span>
+                                <span class="font-mono font-bold" :class="day.gross_profit >= 0 ? 'text-emerald-700' : 'text-rose-700'">
+                                    GP {{ formatCurrency(day.gross_profit) }}
+                                </span>
+                            </div>
+
+                            <BoxStatusPills
+                                :delivered="day.delivered_box"
+                                :in-process="day.in_process_box"
+                                :returned="day.return_box"
+                                compact
+                            />
+
+                            <div class="flex items-center justify-between text-xs pt-2 border-t border-slate-100 font-mono">
+                                <span class="text-slate-600">Omset <strong class="text-slate-900">{{ formatCurrency(day.gross_revenue) }}</strong></span>
+                                <span class="text-slate-600">HPP {{ formatCurrency(day.cogs_total) }}</span>
+                            </div>
+                        </div>
+
+                        <div v-if="isDayExpanded(day.date)" class="p-3 bg-indigo-50/40 border-t border-indigo-200">
+                            <OrdersDataTable
+                                :orders="day.orders || []"
+                                :payment-methods="paymentMethods"
+                                :show-date="false"
+                                :can-manage="canManageOrders"
+                                :permissions="effectivePermissions"
+                                :client-sort="true"
+                                v-model:selected-ids="selectedOrderIds"
+                                @detail="openDetailModal"
+                                @edit="openEditModal"
+                                @delete="openDeleteModal"
+                                @mark-payout="openTransferModalForOrders([$event])"
+                            />
+                        </div>
+                    </div>
+
+                    <div v-if="!dailyGroups || dailyGroups.length === 0" class="text-center py-10 text-xs text-slate-600 bg-white rounded-xl border border-slate-200">
+                        Tidak ada data order ditemukan.
+                    </div>
+                </div>
+
+                <div class="hidden md:block overflow-x-auto">
                     <table class="om-table">
                         <thead>
                             <tr>

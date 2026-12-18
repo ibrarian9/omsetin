@@ -138,8 +138,28 @@ const workspaceModules = [
             </div>
         </main>
 
-        <footer class="mt-8 text-center text-xs text-slate-600">
-            Hubungi Owner atau Ketua Tim Anda apabila akun belum terhubung ke tim aktif.
+        <footer class="mt-8 text-center text-xs text-slate-600 space-y-2">
+            <nav
+                aria-label="Menu dokumen legal publik"
+                class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1"
+            >
+                <Link
+                    :href="route('legal.privacy')"
+                    class="min-h-[44px] sm:min-h-[32px] inline-flex items-center px-1.5 font-semibold text-slate-700 hover:text-indigo-700 underline-offset-4 hover:underline transition"
+                >
+                    Privacy Policy
+                </Link>
+                <span class="text-slate-300" aria-hidden="true">&middot;</span>
+                <Link
+                    :href="route('legal.terms')"
+                    class="min-h-[44px] sm:min-h-[32px] inline-flex items-center px-1.5 font-semibold text-slate-700 hover:text-indigo-700 underline-offset-4 hover:underline transition"
+                >
+                    Terms of Service
+                </Link>
+            </nav>
+            <p>
+                Hubungi Owner atau Ketua Tim Anda apabila akun belum terhubung ke tim aktif.
+            </p>
         </footer>
     </div>
 </template>

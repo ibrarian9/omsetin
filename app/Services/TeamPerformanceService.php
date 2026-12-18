@@ -176,21 +176,27 @@ class TeamPerformanceService
             $deliveredBox = round((float) $csOrders->where('shipping_status', 'terkirim')->sum('total_box'), 2);
             $inProcessBox = round((float) $csOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_box'), 2);
             $returnBox = round((float) $csOrders->where('shipping_status', 'return')->sum('total_box'), 2);
+            $allBox = round((float) $csOrders->sum('total_box'), 2);
+            $returnBoxRate = $allBox > 0 ? round(($returnBox / $allBox) * 100, 2) : 0.0;
             $totalPv = (int) $validOrders->sum('total_pv');
             $deliveredPv = (int) $csOrders->where('shipping_status', 'terkirim')->sum('total_pv');
             $inProcessPv = (int) $csOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_pv');
             $returnPv = (int) $csOrders->where('shipping_status', 'return')->sum('total_pv');
             $avgPvPerOrder = $validOrders->count() > 0 ? round($totalPv / $validOrders->count(), 1) : 0.0;
+            $avgPvPerBox = $totalBox > 0 ? round($totalPv / $totalBox, 1) : 0.0;
             $pvByProduct = $this->summarizePvByProduct($validOrders);
             $grossProfit = round((float) $csOrders->sum('gross_profit'), 2);
 
             $incomingChats = (int) $csReports->sum('incoming_chats');
             $followupChats = (int) $csReports->sum('followup_chats');
             $csClosingRate = $incomingChats > 0 ? round(($totalCount / $incomingChats) * 100, 1) : 0.0;
+            $boxClosingRate = $incomingChats > 0 ? round(($totalBox / $incomingChats) * 100, 1) : 0.0;
 
-            // Breakdown asal iklan advertiser yang di-closing oleh CS ini
-            $byAdvertiser = $csOrders->groupBy(fn($o) => $o->advertiser?->name ?? 'Organik / Umum')
-                ->map->count()
+            // Breakdown asal iklan advertiser yang di-closing oleh CS ini (per order & per box)
+            $advGroups = $csOrders->groupBy(fn($o) => $o->advertiser?->name ?? 'Organik / Umum');
+            $byAdvertiser = $advGroups->map->count()->toArray();
+            $byAdvertiserBox = $advGroups
+                ->map(fn($grp) => round((float) $grp->sum('total_box'), 2))
                 ->toArray();
 
             $closingTypes = [
@@ -199,6 +205,14 @@ class TeamPerformanceService
                 'R' => $csOrders->where('closing_type', 'R')->count(),
                 'F_DB' => $csOrders->where('closing_type', 'F_DB')->count(),
                 'R_DB' => $csOrders->where('closing_type', 'R_DB')->count(),
+            ];
+
+            $closingBoxTypes = [
+                'O' => round((float) $csOrders->where('closing_type', 'O')->sum('total_box'), 2),
+                'F' => round((float) $csOrders->where('closing_type', 'F')->sum('total_box'), 2),
+                'R' => round((float) $csOrders->where('closing_type', 'R')->sum('total_box'), 2),
+                'F_DB' => round((float) $csOrders->where('closing_type', 'F_DB')->sum('total_box'), 2),
+                'R_DB' => round((float) $csOrders->where('closing_type', 'R_DB')->sum('total_box'), 2),
             ];
 
             $fu1Count = $csOrders->filter(fn($o) => $o->checklist && $o->checklist->fu_week_1_at)->count();
@@ -220,27 +234,33 @@ class TeamPerformanceService
                 'is_cs' => (bool) ($meta?->is_cs ?? true),
                 'handling_mode' => $meta?->handling_mode ?? 'shared_cs',
                 'by_advertiser' => $byAdvertiser,
+                'by_advertiser_box' => $byAdvertiserBox,
                 'total_orders' => $totalCount,
                 'delivered_orders' => $deliveredCount,
                 'in_process_orders' => $inProcessCount,
                 'return_orders' => $returnCount,
                 'return_rate' => $totalCount > 0 ? round(($returnCount / $totalCount) * 100, 2) : 0,
                 'total_box' => $totalBox,
+                'all_box' => $allBox,
                 'delivered_box' => $deliveredBox,
                 'in_process_box' => $inProcessBox,
                 'return_box' => $returnBox,
+                'return_box_rate' => $returnBoxRate,
                 'total_pv' => $totalPv,
                 'delivered_pv' => $deliveredPv,
                 'in_process_pv' => $inProcessPv,
                 'return_pv' => $returnPv,
                 'avg_pv_per_order' => $avgPvPerOrder,
+                'avg_pv_per_box' => $avgPvPerBox,
                 'pv_by_product' => $pvByProduct,
                 'gross_revenue' => $totalRevenue,
                 'gross_profit' => $grossProfit,
                 'incoming_chats' => $incomingChats,
                 'followup_chats' => $followupChats,
                 'cs_closing_rate' => $csClosingRate,
+                'box_closing_rate' => $boxClosingRate,
                 'closing_breakdown' => $closingTypes,
+                'closing_box_breakdown' => $closingBoxTypes,
                 'fu_compliance' => [
                     'fu_1' => $fu1Count,
                     'fu_2' => $fu2Count,
@@ -254,7 +274,7 @@ class TeamPerformanceService
             ];
         }
 
-        usort($scorecard, fn($a, $b) => $b['gross_revenue'] <=> $a['gross_revenue']);
+        usort($scorecard, fn($a, $b) => ($b['total_box'] <=> $a['total_box']) ?: ($b['gross_revenue'] <=> $a['gross_revenue']));
 
         return $scorecard;
     }
@@ -388,7 +408,7 @@ class TeamPerformanceService
                 'is_junior_dealer' => $isJd,
                 'is_cs' => (bool) $member->is_cs,
                 'handling_mode' => $member->handling_mode ?? 'shared_cs',
-                'cogs_tier' => $isJd ? 'junior_dealer' : 'entry_dealer',
+                'cogs_tier' => $isLeader ? 'entry_dealer' : 'junior_dealer',
                 'ad_spend_before_tax' => $adSpendBeforeTax,
                 'ad_tax_amount' => $adTaxAmount,
                 'ad_spend' => $adSpend,

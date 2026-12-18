@@ -92,6 +92,13 @@ function handleDocumentClick(event: MouseEvent) {
     }
 }
 
+function handleDocumentKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+        isUserMenuOpen.value = false;
+        isMobileMenuOpen.value = false;
+    }
+}
+
 function formatGlobalRole(role?: string, isTeamFinance?: boolean, roleSummary?: string): string {
     if (role === 'owner') return 'Owner';
     if (role === 'accounting') return 'Akuntansi';
@@ -107,6 +114,7 @@ onMounted(() => {
     }
 
     document.addEventListener('click', handleDocumentClick);
+    document.addEventListener('keydown', handleDocumentKeydown);
 
     removeStartListener = router.on('start', () => {
         isPageLoading.value = true;
@@ -128,6 +136,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     document.removeEventListener('click', handleDocumentClick);
+    document.removeEventListener('keydown', handleDocumentKeydown);
     removeStartListener?.();
     removeFinishListener?.();
     removeInvalidListener?.();
@@ -371,7 +380,7 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
         return filtered;
     }
 
-    // Pure CS layout with clear Edit vs View distinction, strictly respecting Super Admin allowed_menus overrides
+    // Pure CS layout with clear Kerja vs Pantau grouping, strictly respecting Super Admin allowed_menus overrides
     const editItems: SidebarNavItem[] = [
         {
             menuKey: 'cs_wa_ai',
@@ -384,8 +393,6 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
                     && typeof window !== 'undefined'
                     && new URLSearchParams(window.location.search).get('tab') === 'whatsapp'),
             icon: QrCode,
-            badgeText: 'WA & AI',
-            badgeTone: 'edit' as const,
         },
         {
             menuKey: 'cs_activity',
@@ -396,8 +403,6 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
                 route().current('cs-activity.index')
                 && (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('tab') !== 'whatsapp'),
             icon: MessageSquareCheck,
-            badgeText: 'Input',
-            badgeTone: 'edit' as const,
         },
         {
             menuKey: 'orders_input',
@@ -410,8 +415,6 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
                 route().current('orders.batch-create') ||
                 route().current('orders.create'),
             icon: FilePlus,
-            badgeText: 'Input',
-            badgeTone: 'edit' as const,
         },
         {
             menuKey: 'profile',
@@ -420,8 +423,6 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
             title: 'Ubah profil, password, akun Google & sesi login Anda',
             active: () => route().current('profile.*'),
             icon: UserCog,
-            badgeText: 'Edit',
-            badgeTone: 'edit' as const,
         },
     ].filter((item) => canSeeMenu(item.menuKey));
 
@@ -433,8 +434,6 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
             title: 'Lihat daftar order & status resi pengiriman (hanya lihat)',
             active: () => route().current('orders.index') || route().current('orders.show'),
             icon: ClipboardList,
-            badgeText: 'Lihat',
-            badgeTone: 'info' as const,
         },
         {
             menuKey: 'return_tracker',
@@ -443,8 +442,6 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
             title: 'Pantau posisi paket return dan rekap bulanan',
             active: () => route().current('returns.*'),
             icon: PackageX,
-            badgeText: 'Pantau',
-            badgeTone: 'info' as const,
         },
         {
             menuKey: 'dashboard',
@@ -453,8 +450,6 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
             title: 'Ringkasan performa tim (hanya lihat)',
             active: () => route().current('dashboard'),
             icon: LayoutGrid,
-            badgeText: 'Lihat',
-            badgeTone: 'info' as const,
         },
         {
             menuKey: 'guide_tutorial',
@@ -612,11 +607,13 @@ const isMobileMenuShortcutActive = computed(() =>
 
                 <!-- Close Sidebar (Mobile) -->
                 <button
+                    type="button"
                     @click="isMobileMenuOpen = false"
-                    class="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                    aria-label="Tutup menu navigasi"
+                    class="md:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
                     title="Tutup Menu"
                 >
-                    <X class="h-5 w-5" />
+                    <X class="h-5 w-5" aria-hidden="true" />
                 </button>
             </div>
 
@@ -664,8 +661,29 @@ const isMobileMenuShortcutActive = computed(() =>
                 </div>
             </nav>
 
-            <!-- Sidebar Footer: User Profile & Quick Actions -->
+            <!-- Sidebar Footer: Public Legal Links & User Profile -->
             <div class="p-3 border-t border-slate-800 bg-slate-950/60">
+                <nav
+                    v-if="isSidebarOpen"
+                    aria-label="Dokumen legal publik"
+                    class="mb-2.5 pb-2 border-b border-slate-800/80 flex items-center justify-center gap-2.5 text-[11px] font-semibold text-slate-300"
+                >
+                    <Link
+                        :href="route('legal.privacy')"
+                        @click="isMobileMenuOpen = false"
+                        class="min-h-[44px] md:min-h-[24px] inline-flex items-center hover:text-white transition"
+                    >
+                        Privacy Policy
+                    </Link>
+                    <span class="text-slate-600" aria-hidden="true">&middot;</span>
+                    <Link
+                        :href="route('legal.terms')"
+                        @click="isMobileMenuOpen = false"
+                        class="min-h-[44px] md:min-h-[24px] inline-flex items-center hover:text-white transition"
+                    >
+                        Terms of Service
+                    </Link>
+                </nav>
                 <div class="flex items-center gap-2.5 overflow-hidden" :class="{ 'flex-col justify-center gap-2': !isSidebarOpen }">
                     <component
                         :is="canSeeMenu('profile') ? Link : 'div'"
@@ -702,10 +720,11 @@ const isMobileMenuShortcutActive = computed(() =>
                         :href="route('logout')"
                         method="post"
                         as="button"
-                        class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition cursor-pointer shrink-0"
+                        aria-label="Keluar Akun"
+                        class="min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] flex items-center justify-center text-slate-300 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition cursor-pointer shrink-0"
                         title="Keluar Akun"
                     >
-                        <LogOut class="h-4 w-4" />
+                        <LogOut class="h-4 w-4" aria-hidden="true" />
                     </Link>
                 </div>
             </div>
@@ -714,12 +733,14 @@ const isMobileMenuShortcutActive = computed(() =>
         <!-- Main Content Area -->
         <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
             <!-- Top Navbar Bar (Header) -->
-            <header class="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs flex items-center justify-between px-4 sm:px-6 lg:px-8">
-                <div class="flex items-center gap-3">
+            <header class="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs flex items-center justify-between px-3 sm:px-6 lg:px-8 gap-2">
+                <div class="flex items-center gap-2 sm:gap-3 min-w-0">
                     <!-- Mobile Hamburger -->
                     <button
+                        type="button"
                         @click="toggleMobileMenu"
-                        class="p-2 rounded-lg text-slate-600 hover:bg-slate-100 md:hidden focus:outline-none"
+                        aria-label="Buka menu navigasi"
+                        class="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 md:hidden focus:outline-none shrink-0 cursor-pointer"
                         title="Buka Menu"
                     >
                         <Menu class="h-5 w-5" />
@@ -727,6 +748,7 @@ const isMobileMenuShortcutActive = computed(() =>
 
                     <!-- Desktop Collapse Button -->
                     <button
+                        type="button"
                         @click="toggleSidebar"
                         class="hidden md:flex p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition focus:outline-none cursor-pointer"
                         :title="isSidebarOpen ? 'Kecilkan Sidebar' : 'Lebarkan Sidebar'"
@@ -736,17 +758,17 @@ const isMobileMenuShortcutActive = computed(() =>
                     </button>
 
                     <!-- Team Switcher Selector -->
-                    <div class="pl-2 border-l border-slate-200">
+                    <div class="pl-2 border-l border-slate-200 min-w-0">
                         <TeamSwitcher />
                     </div>
                 </div>
 
                 <!-- Top Navbar Right: Help Shortcut & User Account Menu -->
-                <div class="flex items-center gap-2.5">
+                <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
                     <Link
                         v-if="canSeeMenu('guide_tutorial')"
                         :href="route('guide.tutorial')"
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition"
+                        class="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-xl border transition"
                         :class="route().current('guide.tutorial')
                             ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                             : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'"
@@ -878,7 +900,7 @@ const isMobileMenuShortcutActive = computed(() =>
             </div>
 
             <!-- Page Body -->
-            <main class="relative flex-1 w-full px-4 sm:px-6 lg:px-8 pt-5 pb-24 md:py-6 max-w-full">
+            <main class="relative flex-1 w-full px-3 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:py-6 max-w-full">
                 <!-- Global Floating Screen Notifications (selalu terlihat di layar tanpa perlu scroll) -->
                 <div
                     aria-live="polite"

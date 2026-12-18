@@ -49,6 +49,7 @@ const props = defineProps<{
     summary: {
         totalOrders: number;
         totalBox: number;
+        allBox?: number;
         deliveredBox?: number;
         inProcessBox?: number;
         returnBox?: number;
@@ -62,10 +63,13 @@ const props = defineProps<{
         totalNetProfitAfterAds?: number;
         totalReturn: number;
         avgReturnRate: number;
+        avgReturnBoxRate?: number;
         totalIncomingChats?: number;
         totalFollowupChats?: number;
         avgCsClosingRate?: number;
+        avgBoxClosingRate?: number;
         closingBreakdown: Record<string, number>;
+        closingBoxBreakdown?: Record<string, number>;
         fuComplianceTotals?: Record<string, number>;
         totalCsCount: number;
         totalAdvCount?: number;
@@ -73,14 +77,19 @@ const props = defineProps<{
     chartData: {
         csNames: string[];
         orders: number[];
+        boxes?: number[];
         profits: number[];
         closing_O: number[];
         closing_F: number[];
         closing_R: number[];
+        closing_box_O?: number[];
+        closing_box_F?: number[];
+        closing_box_R?: number[];
         advNames?: string[];
         advSpend?: number[];
         advRevenue?: number[];
         advNetProfit?: number[];
+        advBoxes?: number[];
     };
     teams: any[];
     filters: {
@@ -137,10 +146,13 @@ const pvLeaderboardTotal = computed(() =>
 
 const formatHandlingLabel = formatHandlingMode;
 
+const activeSectionTab = ref<'cs' | 'pv' | 'adv'>('cs');
+const showCharts = ref(false);
+
 function formatRoleLabel(item: any): string {
     if (item.is_advertiser && item.is_cs) return 'Advertiser + CS Mandiri';
     if (item.handling_mode === 'dedicated_cs') return 'CS Khusus Advertiser';
-    return 'CS Pool Tim Aziz';
+    return 'CS Pool Tim';
 }
 
 function formatCurrency(val: number): string {
@@ -228,8 +240,8 @@ const profitChartConfig = computed(() => {
                     order: 2,
                 },
                 {
-                    label: 'Total Closing Order',
-                    data: cd?.orders || [],
+                    label: 'Total Box Closing',
+                    data: cd?.boxes || cd?.orders || [],
                     type: 'line' as const,
                     borderColor: '#4f46e5',
                     backgroundColor: 'rgba(79, 70, 229, 0.2)',
@@ -250,13 +262,13 @@ const profitChartConfig = computed(() => {
             plugins: {
                 legend: chartLegendOptions('top'),
                 tooltip: chartTooltipOptions((ctx) => {
-                    if (ctx.datasetIndex === 1) return ` Total Closing: ${ctx.raw} order`;
+                    if (ctx.datasetIndex === 1) return ` Total Closing: ${formatBox(Number(ctx.raw))} Box`;
                     return ` Gross Profit: ${formatCurrency(Number(ctx.raw))}`;
                 }),
             },
             scales: {
                 yProfit: currencyYAxisOptions('left'),
-                yOrders: countYAxisOptions('right', ' ord'),
+                yOrders: countYAxisOptions('right', ' box'),
                 x: categoryXAxisOptions(),
             },
         },
@@ -271,21 +283,21 @@ const breakdownChartConfig = computed(() => {
             datasets: [
                 {
                     label: 'On The Spot • O',
-                    data: cd?.closing_O || [],
+                    data: cd?.closing_box_O || cd?.closing_O || [],
                     backgroundColor: '#3b82f6',
                     borderRadius: 4,
                     maxBarThickness: 34,
                 },
                 {
                     label: 'Follow Up • F',
-                    data: cd?.closing_F || [],
+                    data: cd?.closing_box_F || cd?.closing_F || [],
                     backgroundColor: '#f59e0b',
                     borderRadius: 4,
                     maxBarThickness: 34,
                 },
                 {
                     label: 'Repeat Order • R',
-                    data: cd?.closing_R || [],
+                    data: cd?.closing_box_R || cd?.closing_R || [],
                     backgroundColor: '#10b981',
                     borderRadius: 4,
                     maxBarThickness: 34,
@@ -309,7 +321,7 @@ const breakdownChartConfig = computed(() => {
             },
             plugins: {
                 legend: chartLegendOptions('top'),
-                tooltip: chartTooltipOptions((ctx) => ` ${ctx.dataset.label}: ${ctx.raw} order`),
+                tooltip: chartTooltipOptions((ctx) => ` ${ctx.dataset.label}: ${formatBox(Number(ctx.raw))} Box`),
             },
         },
     };
@@ -324,10 +336,10 @@ const breakdownChartConfig = computed(() => {
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Scorecard Anggota Tim &amp; CS
+                        Scorecard Performa CS (Berbasis Box)
                     </h2>
                     <p class="text-xs text-slate-500 mt-1">
-                        Ringkasan order, rincian box, rasio return, dan aktivitas closing tiap CS serta advertiser.
+                        Peringkat CS berdasarkan volume Box closing, status kirim Box, rasio return Box, serta kontribusi Advertiser.
                     </p>
                 </div>
 
@@ -353,27 +365,29 @@ const breakdownChartConfig = computed(() => {
             </div>
         </template>
 
-        <div class="space-y-6">
-            <!-- 1. KPI Metric Summary Cards -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div class="space-y-5">
+            <!-- 1. 4 Kartu KPI Ringkas (Box-First) -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div class="om-kpi-card border-t-indigo-500">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Closing</span>
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Total Closing Box</span>
                         <div class="p-2 rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-200/70">
-                            <ShoppingBag class="w-4 h-4" />
+                            <ShoppingBag class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-2.5 flex items-baseline gap-2">
-                        <span class="text-2xl font-black text-slate-900">{{ summary?.totalOrders || 0 }}</span>
-                        <span class="text-xs text-slate-500 font-semibold">Order</span>
+                    <div class="mt-2 flex items-baseline gap-2">
+                        <span class="text-2xl font-black text-slate-900">{{ formatBox(summary?.totalBox || 0) }}</span>
+                        <span class="text-xs text-indigo-700 font-bold">Box</span>
+                        <span class="text-[11px] font-mono font-bold text-violet-700 bg-violet-50 px-1.5 py-0.5 rounded-full">
+                            {{ formatPv(summary?.totalPv || 0) }} PV
+                        </span>
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100 font-medium space-y-1.5">
-                        <div>
-                            Setara <strong class="text-indigo-600">{{ formatBox(summary?.totalBox) }} Box</strong>
-                            &bull; <strong class="text-violet-700 font-mono">{{ formatPv(summary?.totalPv || 0) }} PV</strong>
-                            <span v-if="summary?.totalIncomingChats" class="ml-1.5 text-sky-700">
-                                • {{ summary.totalIncomingChats }} Chat ({{ summary.avgCsClosingRate || 0 }}% CR)
-                            </span>
+                    <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100 space-y-1.5">
+                        <div class="flex flex-wrap items-center gap-1 text-[10px] font-bold">
+                            <span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">O: {{ formatBox(summary?.closingBoxBreakdown?.O ?? summary?.closingBreakdown?.O ?? 0) }}</span>
+                            <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800">F: {{ formatBox((summary?.closingBoxBreakdown?.F ?? 0) + (summary?.closingBoxBreakdown?.F_DB ?? 0)) }}</span>
+                            <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">R: {{ formatBox((summary?.closingBoxBreakdown?.R ?? 0) + (summary?.closingBoxBreakdown?.R_DB ?? 0)) }}</span>
+                            <span class="text-slate-600 font-normal">&middot; {{ summary?.totalOrders || 0 }} ord</span>
                         </div>
                         <BoxStatusPills
                             :delivered="summary?.deliveredBox"
@@ -386,78 +400,107 @@ const breakdownChartConfig = computed(() => {
 
                 <div class="om-kpi-card border-t-emerald-500">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Omset Closing</span>
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Omset Closing</span>
                         <div class="p-2 rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-200/70">
-                            <TrendingUp class="w-4 h-4" />
+                            <TrendingUp class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
                     <div class="mt-2.5 text-xl font-black text-slate-900 font-mono">
                         {{ formatCurrency(summary?.totalRevenue || 0) }}
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100">
-                        Dari <strong class="text-slate-800">{{ summary?.totalCsCount || 0 }} CS aktif</strong> di tim
+                    <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
+                        <strong class="text-slate-800">{{ summary?.totalCsCount || 0 }} CS aktif</strong>
+                        <span v-if="summary?.totalIncomingChats"> &middot; {{ summary.totalIncomingChats }} Chat</span>
                     </div>
                 </div>
 
                 <div class="om-kpi-card border-t-teal-500">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Gross Profit CS</span>
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Gross Profit CS</span>
                         <div class="p-2 rounded-xl bg-teal-50 text-teal-600 ring-1 ring-inset ring-teal-200/70">
-                            <Award class="w-4 h-4" />
+                            <Award class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-2.5 text-xl font-black text-emerald-600 font-mono">
+                    <div class="mt-2.5 text-xl font-black text-emerald-700 font-mono">
                         {{ formatCurrency(summary?.totalProfit || 0) }}
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100">
+                    <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
                         Laba kotor sebelum potong iklan
                     </div>
                 </div>
 
-                <div class="om-kpi-card" :class="(summary?.avgReturnRate || 0) > 5 ? 'border-t-rose-500' : 'border-t-slate-400'">
+                <div class="om-kpi-card" :class="(summary?.avgReturnBoxRate ?? summary?.avgReturnRate ?? 0) > 5 ? 'border-t-rose-500' : 'border-t-slate-400'">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Rasio Return CS</span>
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Rasio Return Box</span>
                         <div class="p-2 rounded-xl bg-rose-50 text-rose-600 ring-1 ring-inset ring-rose-200/70">
-                            <AlertTriangle class="w-4 h-4" />
+                            <AlertTriangle class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
                     <div class="mt-2.5 flex items-baseline gap-2">
-                        <span class="text-2xl font-black" :class="(summary?.avgReturnRate || 0) > 5 ? 'text-rose-600' : 'text-slate-800'">
-                            {{ summary?.avgReturnRate || 0 }}%
+                        <span class="text-2xl font-black" :class="(summary?.avgReturnBoxRate ?? summary?.avgReturnRate ?? 0) > 5 ? 'text-rose-700' : 'text-slate-800'">
+                            {{ summary?.avgReturnBoxRate ?? summary?.avgReturnRate ?? 0 }}%
                         </span>
-                        <span class="text-xs text-slate-500 font-semibold font-mono">({{ summary?.totalReturn || 0 }} retur)</span>
+                        <span class="text-xs text-slate-600 font-semibold font-mono">({{ formatBox(summary?.returnBox || 0) }} Box)</span>
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100">
-                        Target sehat di bawah 5.0%
-                    </div>
-                </div>
-
-                <div class="om-kpi-card border-t-amber-500">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Tipe Closing</span>
-                        <div class="p-2 rounded-xl bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200/70">
-                            <Users class="w-4 h-4" />
-                        </div>
-                    </div>
-                    <div class="mt-2.5 flex items-center gap-1.5">
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20" title="Order Baru">
-                            O: {{ summary?.closingBreakdown?.O || 0 }}
-                        </span>
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20" title="Follow Up">
-                            F: {{ summary?.closingBreakdown?.F || 0 }}
-                        </span>
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20" title="Repeat Order">
-                            R: {{ summary?.closingBreakdown?.R || 0 }}
-                        </span>
-                    </div>
-                    <div class="text-[10px] text-slate-500 mt-2 pt-2 border-t border-slate-100 font-mono">
-                        Database (F DB / R DB): <strong>{{ (summary?.closingBreakdown?.F_DB || 0) + (summary?.closingBreakdown?.R_DB || 0) }}</strong>
+                    <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
+                        {{ summary?.totalReturn || 0 }} paket return &middot; Target &lt; 5,0%
                     </div>
                 </div>
             </div>
 
-            <!-- 1.5 Rekap PV Penjual (CS & Pengiklan/Dealer) -->
-            <div class="om-panel">
+            <!-- Bar Tab Utama (Peringkat CS | Rekap PV Penjual | Pengiklan) + Toggle Grafik -->
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs">
+                <div class="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl" role="tablist">
+                    <button
+                        type="button"
+                        role="tab"
+                        :aria-selected="activeSectionTab === 'cs'"
+                        @click="activeSectionTab = 'cs'"
+                        class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="activeSectionTab === 'cs' ? 'bg-white text-emerald-700 shadow-xs ring-1 ring-slate-200/80' : 'text-slate-600 hover:text-slate-900'"
+                    >
+                        <Users class="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Peringkat CS ({{ scorecard.length }})</span>
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        :aria-selected="activeSectionTab === 'pv'"
+                        @click="activeSectionTab = 'pv'"
+                        class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="activeSectionTab === 'pv' ? 'bg-white text-violet-700 shadow-xs ring-1 ring-slate-200/80' : 'text-slate-600 hover:text-slate-900'"
+                    >
+                        <Award class="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Rekap PV ({{ formatPv(summary?.totalPv || 0) }})</span>
+                    </button>
+                    <button
+                        v-if="advertiserScorecard && advertiserScorecard.length"
+                        type="button"
+                        role="tab"
+                        :aria-selected="activeSectionTab === 'adv'"
+                        @click="activeSectionTab = 'adv'"
+                        class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="activeSectionTab === 'adv' ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/80' : 'text-slate-600 hover:text-slate-900'"
+                    >
+                        <Megaphone class="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Pengiklan ({{ advertiserScorecard.length }})</span>
+                    </button>
+                </div>
+
+                <button
+                    type="button"
+                    @click="showCharts = !showCharts"
+                    :aria-expanded="showCharts"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer"
+                    :class="showCharts ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
+                >
+                    <BarChart3 class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{{ showCharts ? 'Tutup Grafik' : 'Lihat Grafik' }}</span>
+                </button>
+            </div>
+
+            <!-- 1.5 Rekap PV Penjual (Tab PV) -->
+            <div v-if="activeSectionTab === 'pv'" class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-violet-600">
                     <div class="flex items-center gap-2.5">
                         <div class="p-2 rounded-xl bg-violet-100/80 text-violet-700 shrink-0">
@@ -493,17 +536,74 @@ const breakdownChartConfig = computed(() => {
                     </div>
                 </div>
 
-                <div class="overflow-x-auto">
+                <!-- Kartu Mobile Rekap PV Penjual -->
+                <div class="md:hidden p-4 bg-slate-100/70 space-y-3">
+                    <div
+                        v-for="(seller, idx) in pvLeaderboardRows"
+                        :key="`m-pv-${pvLeaderboardTab}:${seller.user_id}`"
+                        class="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5 shadow-2xs"
+                    >
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="h-7 w-7 rounded-lg bg-violet-100 text-violet-700 font-black text-xs flex items-center justify-center shrink-0">#{{ idx + 1 }}</span>
+                                <div class="min-w-0">
+                                    <div class="font-bold text-sm text-slate-900 truncate">{{ seller.name }}</div>
+                                    <div class="text-xs text-slate-600">{{ formatBox(seller.total_box) }} Box ({{ seller.total_orders }} ord)</div>
+                                </div>
+                            </div>
+                            <div class="text-right shrink-0">
+                                <div class="font-mono font-black text-violet-700 text-sm">{{ formatPv(seller.total_pv || 0) }} PV</div>
+                                <div v-if="pvLeaderboardTotal > 0" class="text-[11px] text-slate-600">
+                                    {{ ((Number(seller.total_pv || 0) / pvLeaderboardTotal) * 100).toFixed(1) }}% porsi
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
+                            <span class="text-emerald-700 font-semibold">Terkirim: {{ formatPv(seller.delivered_pv || 0) }} PV</span>
+                            <span class="text-amber-800 font-semibold">Proses: {{ formatPv(seller.in_process_pv || 0) }} PV</span>
+                        </div>
+
+                        <div v-if="seller.pv_by_product && seller.pv_by_product.length">
+                            <button
+                                type="button"
+                                @click="togglePvSellerProducts(`${pvLeaderboardTab}:${seller.user_id}`)"
+                                class="w-full min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100 transition cursor-pointer"
+                            >
+                                {{ expandedPvSellerKey === `${pvLeaderboardTab}:${seller.user_id}` ? 'Tutup Rincian Produk' : `Lihat ${seller.pv_by_product.length} Produk` }}
+                            </button>
+                            <div v-if="expandedPvSellerKey === `${pvLeaderboardTab}:${seller.user_id}`" class="mt-2 space-y-1.5">
+                                <div
+                                    v-for="prod in seller.pv_by_product"
+                                    :key="`m-${prod.label}`"
+                                    class="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs"
+                                >
+                                    <div class="min-w-0 pr-2">
+                                        <div class="font-bold text-slate-900 truncate">{{ prod.label }}</div>
+                                        <div class="text-[11px] text-slate-600">{{ formatBox(prod.box) }} Box &middot; {{ prod.orders }} ord</div>
+                                    </div>
+                                    <span class="font-mono font-bold text-violet-700 shrink-0">{{ formatPv(prod.total_pv) }} PV</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div v-if="pvLeaderboardRows.length === 0" class="text-center py-8 text-xs text-slate-600 bg-white rounded-xl border border-slate-200">
+                        Belum ada perolehan PV penjual pada periode ini.
+                    </div>
+                </div>
+
+                <div class="hidden md:block overflow-x-auto">
                     <table class="om-table text-xs">
                         <thead>
                             <tr>
                                 <th class="px-4 py-3 text-center w-12">#</th>
                                 <th class="px-4 py-3">Penjual</th>
-                                <th class="px-4 py-3 text-center">Order &amp; Box</th>
+                                <th class="px-4 py-3 text-center">Box &amp; Order</th>
                                 <th class="px-4 py-3 text-right">Total PV Aktif</th>
                                 <th class="px-4 py-3 text-right">PV Terkirim</th>
                                 <th class="px-4 py-3 text-right">PV Proses</th>
-                                <th class="px-4 py-3 text-right">Rata-rata PV</th>
+                                <th class="px-4 py-3 text-right">Rata-rata PV/Box</th>
                                 <th class="px-4 py-3 text-center">Rincian Produk</th>
                             </tr>
                         </thead>
@@ -521,8 +621,8 @@ const breakdownChartConfig = computed(() => {
                                         </div>
                                     </td>
                                     <td class="px-4 py-3 text-center whitespace-nowrap">
-                                        <span class="font-bold text-slate-900">{{ seller.total_orders }} Order</span>
-                                        <span class="text-slate-500 ml-1">({{ formatBox(seller.total_box) }} Box)</span>
+                                        <span class="font-bold text-indigo-700">{{ formatBox(seller.total_box) }} Box</span>
+                                        <span class="text-slate-500 ml-1">({{ seller.total_orders }} ord)</span>
                                     </td>
                                     <td class="px-4 py-3 text-right font-mono font-black text-violet-700 whitespace-nowrap">
                                         {{ formatPv(seller.total_pv || 0) }} PV
@@ -534,7 +634,7 @@ const breakdownChartConfig = computed(() => {
                                         {{ formatPv(seller.in_process_pv || 0) }} PV
                                     </td>
                                     <td class="px-4 py-3 text-right font-mono text-slate-600 whitespace-nowrap">
-                                        {{ seller.avg_pv_per_order || 0 }} PV
+                                        {{ seller.avg_pv_per_box ?? (Number(seller.total_box || 0) > 0 ? (Number(seller.total_pv || 0) / Number(seller.total_box)).toFixed(1) : 0) }} PV/Box
                                     </td>
                                     <td class="px-4 py-3 text-center whitespace-nowrap">
                                         <button
@@ -551,7 +651,7 @@ const breakdownChartConfig = computed(() => {
                                 <tr v-if="expandedPvSellerKey === `${pvLeaderboardTab}:${seller.user_id}`" class="bg-violet-50/40">
                                     <td colspan="8" class="px-5 py-3">
                                         <div class="text-[11px] font-bold text-violet-900 mb-2">
-                                            Rincian PV per Produk — {{ seller.name }}
+                                            Rincian PV per Produk ({{ seller.name }})
                                         </div>
                                         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                                             <div
@@ -581,8 +681,8 @@ const breakdownChartConfig = computed(() => {
                 </div>
             </div>
 
-            <!-- 2. Charts Section -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- 2. Charts Section (Collapsible, mengikuti tab CS) -->
+            <div v-if="showCharts && activeSectionTab === 'cs'" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div class="om-panel p-6 space-y-3">
                     <div class="flex items-center justify-between pb-3 border-b border-slate-200">
                         <div class="flex items-center gap-2">
@@ -590,11 +690,11 @@ const breakdownChartConfig = computed(() => {
                                 <BarChart3 class="w-4 h-4" />
                             </div>
                             <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                                Kontribusi Gross Profit &amp; Order per CS
+                                Kontribusi Gross Profit &amp; Box Closing per CS
                             </h3>
                         </div>
                         <div class="flex items-center gap-2">
-                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Laba Kotor vs Order</span>
+                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Laba Kotor vs Box</span>
                             <ChartModeToggle />
                         </div>
                     </div>
@@ -618,11 +718,11 @@ const breakdownChartConfig = computed(() => {
                                 <PieChart class="w-4 h-4" />
                             </div>
                             <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                                Komposisi Tipe Closing per CS (O / F / R)
+                                Komposisi Box Closing per CS (O / F / R)
                             </h3>
                         </div>
                         <div class="flex items-center gap-2">
-                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Stacked Volume</span>
+                            <span class="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2.5 py-0.5 rounded-full">Stacked Box</span>
                             <ChartModeToggle />
                         </div>
                     </div>
@@ -640,9 +740,9 @@ const breakdownChartConfig = computed(() => {
                 </div>
             </div>
 
-            <!-- 2.5 Scorecard Pengiklan / Advertiser -->
-            <div v-if="advertiserScorecard && advertiserScorecard.length" class="space-y-6">
-                <div class="om-panel p-6 space-y-3">
+            <!-- 2.5 Scorecard Pengiklan / Advertiser (Tab Pengiklan) -->
+            <div v-if="activeSectionTab === 'adv' && advertiserScorecard && advertiserScorecard.length" class="space-y-6">
+                <div v-if="showCharts" class="om-panel p-6 space-y-3">
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-200">
                         <div class="flex items-center gap-2">
                             <div class="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">
@@ -889,8 +989,8 @@ const breakdownChartConfig = computed(() => {
                 </div>
             </div>
 
-            <!-- 3. Detail Scorecard CS (Default Card + Toggle Tabel & paginated 20/50/100) -->
-            <div class="om-panel">
+            <!-- 3. Detail Scorecard CS (Tab CS) -->
+            <div v-if="activeSectionTab === 'cs'" class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-emerald-600">
                     <div class="flex items-center gap-2.5">
                         <div class="p-2 rounded-xl bg-emerald-100/80 text-emerald-700 shrink-0">
@@ -898,7 +998,7 @@ const breakdownChartConfig = computed(() => {
                         </div>
                         <div>
                             <span class="text-sm font-extrabold text-slate-900 uppercase tracking-wide block">Rincian Performa Individu CS ({{ scorecard.length }} Anggota)</span>
-                            <span class="text-xs text-slate-500 font-medium">Diurutkan berdasarkan ranking omset &amp; kontribusi profit</span>
+                            <span class="text-xs text-slate-500 font-medium">Diurutkan berdasarkan peringkat volume Box closing &amp; omset</span>
                         </div>
                     </div>
                     <ViewModeToggle v-model="csViewMode" />
@@ -916,7 +1016,7 @@ const breakdownChartConfig = computed(() => {
                                 class="h-1 w-full"
                                 :class="idx === 0 && csPage === 1
                                     ? 'bg-amber-400'
-                                    : (cs.return_rate > 5 ? 'bg-rose-500' : 'bg-indigo-500')"
+                                    : ((cs.return_box_rate ?? cs.return_rate) > 5 ? 'bg-rose-500' : 'bg-indigo-500')"
                             ></div>
 
                             <!-- Card Header -->
@@ -944,28 +1044,28 @@ const breakdownChartConfig = computed(() => {
 
                                 <span
                                     class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ring-1 ring-inset shrink-0"
-                                    :class="cs.return_rate > 5 ? 'bg-rose-50 text-rose-700 ring-rose-600/20' : 'bg-white text-slate-700 ring-slate-300'"
+                                    :class="(cs.return_box_rate ?? cs.return_rate) > 5 ? 'bg-rose-50 text-rose-700 ring-rose-600/20' : 'bg-white text-slate-700 ring-slate-300'"
                                 >
-                                    Retur {{ cs.return_rate }}% ({{ cs.return_orders }})
+                                    Retur {{ cs.return_box_rate ?? cs.return_rate }}% ({{ formatBox(cs.return_box) }} Box)
                                 </span>
                             </div>
 
                             <!-- Card Metrics & Breakdown -->
                             <div class="om-card-body">
-                                <div class="grid grid-cols-3 gap-2">
+                                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                     <div class="om-card-tile">
-                                        <div class="text-[11px] font-bold text-slate-600">Closing</div>
-                                        <div class="text-sm font-extrabold text-slate-900 mt-1">{{ cs.total_orders }} Ord</div>
-                                        <div class="text-xs font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box</div>
+                                        <div class="text-[11px] font-bold text-slate-600">Closing Box</div>
+                                        <div class="text-base font-black text-indigo-700 mt-1">{{ formatBox(cs.total_box) }} Box</div>
+                                        <div class="text-xs font-semibold text-slate-600">{{ cs.total_orders }} Order</div>
                                         <div class="text-[11px] font-bold font-mono text-violet-700 mt-0.5">{{ formatPv(cs.total_pv || 0) }} PV</div>
                                     </div>
                                     <div class="om-card-tile">
                                         <div class="text-[11px] font-bold text-slate-600">Omset</div>
-                                        <div class="text-xs font-extrabold font-mono text-slate-900 mt-1">{{ formatCurrency(cs.gross_revenue) }}</div>
+                                        <div class="text-xs font-extrabold font-mono text-slate-900 mt-1 break-words">{{ formatCurrency(cs.gross_revenue) }}</div>
                                     </div>
                                     <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
                                         <div class="text-[11px] font-bold text-emerald-700">Gross Profit</div>
-                                        <div class="text-xs font-black font-mono text-emerald-700 mt-1">{{ formatCurrency(cs.gross_profit) }}</div>
+                                        <div class="text-xs font-black font-mono text-emerald-700 mt-1 break-words">{{ formatCurrency(cs.gross_profit) }}</div>
                                     </div>
                                 </div>
 
@@ -977,26 +1077,26 @@ const breakdownChartConfig = computed(() => {
                                         compact
                                     />
 
-                                    <div class="flex items-center justify-between gap-2 text-xs">
-                                        <span class="font-semibold text-slate-600">Tipe Closing</span>
-                                        <div class="inline-flex items-center gap-1.5 font-mono text-[11px]">
-                                            <span class="bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20 px-2 py-0.5 rounded-full font-bold">O: {{ cs.closing_breakdown.O }}</span>
-                                            <span class="bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20 px-2 py-0.5 rounded-full font-bold">F: {{ cs.closing_breakdown.F }}</span>
-                                            <span class="bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20 px-2 py-0.5 rounded-full font-bold">R: {{ cs.closing_breakdown.R }}</span>
+                                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                        <span class="font-semibold text-slate-600">Tipe Closing (Box)</span>
+                                        <div class="inline-flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                                            <span class="bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20 px-2 py-0.5 rounded-full font-bold">O: {{ formatBox(cs.closing_box_breakdown?.O ?? cs.closing_breakdown.O) }} Box</span>
+                                            <span class="bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20 px-2 py-0.5 rounded-full font-bold">F: {{ formatBox(cs.closing_box_breakdown?.F ?? cs.closing_breakdown.F) }} Box</span>
+                                            <span class="bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20 px-2 py-0.5 rounded-full font-bold">R: {{ formatBox(cs.closing_box_breakdown?.R ?? cs.closing_breakdown.R) }} Box</span>
                                         </div>
                                     </div>
 
                                     <!-- Detail CRM, Chat CR & Sumber Advertiser (dibuka bila perlu agar kartu tetap lega) -->
                                     <div v-if="expandedCsCards[cs.user_id]" class="space-y-2 pt-2 border-t border-slate-100 text-xs">
-                                        <div v-if="(cs.incoming_chats || 0) > 0" class="flex items-center justify-between gap-2">
-                                            <span class="font-semibold text-slate-600">Chat &amp; CR</span>
+                                        <div v-if="(cs.incoming_chats || 0) > 0" class="flex flex-wrap items-center justify-between gap-2">
+                                            <span class="font-semibold text-slate-600">Chat &amp; CR Box</span>
                                             <div class="inline-flex items-center gap-1.5 font-mono text-[11px]">
                                                 <span class="bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200 px-2 py-0.5 rounded-full font-bold">{{ cs.incoming_chats || 0 }} Chat</span>
-                                                <span class="bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200 px-2 py-0.5 rounded-full font-bold">CR {{ cs.cs_closing_rate || 0 }}%</span>
+                                                <span class="bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200 px-2 py-0.5 rounded-full font-bold">{{ cs.box_closing_rate ?? cs.cs_closing_rate ?? 0 }}% Box/Chat</span>
                                             </div>
                                         </div>
 
-                                        <div class="flex items-center justify-between gap-2">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
                                             <span class="font-semibold text-slate-600">Checklist CRM</span>
                                             <div class="inline-flex flex-wrap items-center justify-end gap-1.5 text-[11px] font-mono font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-xl border border-slate-200">
                                                 <span class="text-blue-700">O:{{ cs.fu_compliance.crm_order ?? 0 }}</span>
@@ -1006,14 +1106,14 @@ const breakdownChartConfig = computed(() => {
                                             </div>
                                         </div>
 
-                                        <div v-if="cs.by_advertiser && Object.keys(cs.by_advertiser).length" class="flex flex-wrap items-center gap-1.5 pt-1">
-                                            <span class="text-[11px] font-semibold text-slate-500 mr-1">Sumber:</span>
+                                        <div v-if="(cs.by_advertiser_box || cs.by_advertiser) && Object.keys(cs.by_advertiser_box || cs.by_advertiser).length" class="flex flex-wrap items-center gap-1.5 pt-1">
+                                            <span class="text-[11px] font-semibold text-slate-500 mr-1">Sumber Box:</span>
                                             <span
-                                                v-for="(cnt, advName) in cs.by_advertiser"
+                                                v-for="(val, advName) in (cs.by_advertiser_box || cs.by_advertiser)"
                                                 :key="advName"
                                                 class="text-[11px] bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md text-slate-700 font-semibold"
                                             >
-                                                {{ advName }}: {{ cnt }}
+                                                {{ advName }}: {{ formatBox(val) }} Box
                                             </span>
                                         </div>
                                     </div>
@@ -1022,15 +1122,15 @@ const breakdownChartConfig = computed(() => {
 
                             <div class="om-card-footer justify-between">
                                 <span v-if="(cs.incoming_chats || 0) > 0" class="text-xs font-semibold text-sky-700">
-                                    {{ cs.incoming_chats }} Chat &bull; CR {{ cs.cs_closing_rate || 0 }}%
+                                    {{ cs.incoming_chats }} Chat &bull; {{ cs.box_closing_rate ?? cs.cs_closing_rate ?? 0 }}% Box/Chat
                                 </span>
                                 <span v-else class="text-xs text-slate-500">
-                                    {{ Object.keys(cs.by_advertiser || {}).length }} sumber iklan
+                                    {{ Object.keys(cs.by_advertiser_box || cs.by_advertiser || {}).length }} sumber iklan
                                 </span>
                                 <button
                                     type="button"
                                     @click="toggleCsCardDetails(cs.user_id)"
-                                    class="px-3 py-1.5 rounded-lg text-xs font-bold text-indigo-700 bg-white border border-indigo-200 hover:bg-indigo-50 transition cursor-pointer"
+                                    class="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-bold text-indigo-700 bg-white border border-indigo-200 hover:bg-indigo-50 transition cursor-pointer"
                                 >
                                     {{ expandedCsCards[cs.user_id] ? 'Tutup Detail' : 'Lihat Detail CRM' }}
                                 </button>
@@ -1048,11 +1148,11 @@ const breakdownChartConfig = computed(() => {
                     <table class="om-table">
                         <thead>
                             <tr>
-                                <th class="px-4 py-3.5">Nama CS</th>
-                                <th class="px-4 py-3.5 text-center">Closing, Chat &amp; CR</th>
+                                <th class="px-4 py-3.5">Nama CS &amp; Sumber Box</th>
+                                <th class="px-4 py-3.5 text-center">Closing Box, Chat &amp; CR</th>
                                 <th class="px-4 py-3.5 text-right">Omset &amp; Gross Profit</th>
-                                <th class="px-4 py-3.5 text-center">Tipe Closing</th>
-                                <th class="px-4 py-3.5 text-center">Rasio Return</th>
+                                <th class="px-4 py-3.5 text-center">Tipe Closing (Box)</th>
+                                <th class="px-4 py-3.5 text-center">Rasio Return Box</th>
                                 <th class="px-4 py-3.5 text-center">Checklist CRM</th>
                             </tr>
                         </thead>
@@ -1069,19 +1169,19 @@ const breakdownChartConfig = computed(() => {
                                             {{ formatRoleLabel(cs) }}
                                         </span>
                                     </div>
-                                    <div v-if="cs.by_advertiser && Object.keys(cs.by_advertiser).length" class="flex flex-wrap gap-1 mt-1.5">
+                                    <div v-if="(cs.by_advertiser_box || cs.by_advertiser) && Object.keys(cs.by_advertiser_box || cs.by_advertiser).length" class="flex flex-wrap gap-1 mt-1.5">
                                         <span
-                                            v-for="(cnt, advName) in cs.by_advertiser"
+                                            v-for="(val, advName) in (cs.by_advertiser_box || cs.by_advertiser)"
                                             :key="advName"
                                             class="text-[10px] bg-white border border-slate-200 px-1.5 py-0.5 rounded text-slate-600"
                                         >
-                                            Adv {{ advName }}: {{ cnt }}
+                                            Adv {{ advName }}: {{ formatBox(val) }} Box
                                         </span>
                                     </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
-                                    <div class="font-bold text-slate-900">{{ cs.total_orders }} Order</div>
-                                    <div class="text-xs font-bold text-indigo-600">{{ formatBox(cs.total_box) }} Box &bull; <span class="text-violet-700 font-mono">{{ formatPv(cs.total_pv || 0) }} PV</span></div>
+                                    <div class="font-bold text-indigo-700">{{ formatBox(cs.total_box) }} Box</div>
+                                    <div class="text-xs font-semibold text-slate-600">{{ cs.total_orders }} Order &bull; <span class="text-violet-700 font-mono">{{ formatPv(cs.total_pv || 0) }} PV</span></div>
                                     <BoxStatusPills
                                         :delivered="cs.delivered_box"
                                         :in-process="cs.in_process_box"
@@ -1091,7 +1191,7 @@ const breakdownChartConfig = computed(() => {
                                         class="mt-1"
                                     />
                                     <div v-if="(cs.incoming_chats || 0) > 0" class="text-[11px] font-mono text-sky-700 font-bold mt-1">
-                                        {{ cs.incoming_chats }} Chat • CR {{ cs.cs_closing_rate || 0 }}%
+                                        {{ cs.incoming_chats }} Chat • {{ cs.box_closing_rate ?? cs.cs_closing_rate ?? 0 }}% Box/Chat
                                     </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-right font-mono whitespace-nowrap">
@@ -1100,14 +1200,14 @@ const breakdownChartConfig = computed(() => {
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
                                     <div class="inline-flex items-center gap-1.5 text-[11px] font-mono">
-                                        <span class="bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20 px-2 py-0.5 rounded-full font-bold" title="On The Spot (Order Baru)">O: {{ cs.closing_breakdown.O }}</span>
-                                        <span class="bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20 px-2 py-0.5 rounded-full font-bold" title="Follow Up">F: {{ cs.closing_breakdown.F }}</span>
-                                        <span class="bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20 px-2 py-0.5 rounded-full font-bold" title="Repeat">R: {{ cs.closing_breakdown.R }}</span>
+                                        <span class="bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20 px-2 py-0.5 rounded-full font-bold" title="On The Spot (Box)">O: {{ formatBox(cs.closing_box_breakdown?.O ?? cs.closing_breakdown.O) }} Box</span>
+                                        <span class="bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20 px-2 py-0.5 rounded-full font-bold" title="Follow Up (Box)">F: {{ formatBox(cs.closing_box_breakdown?.F ?? cs.closing_breakdown.F) }} Box</span>
+                                        <span class="bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20 px-2 py-0.5 rounded-full font-bold" title="Repeat (Box)">R: {{ formatBox(cs.closing_box_breakdown?.R ?? cs.closing_breakdown.R) }} Box</span>
                                     </div>
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">
-                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ring-1 ring-inset" :class="cs.return_rate > 5 ? 'bg-rose-50 text-rose-700 ring-rose-600/20' : 'bg-slate-100 text-slate-700 ring-slate-300'">
-                                        {{ cs.return_rate }}% ({{ cs.return_orders }})
+                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ring-1 ring-inset" :class="(cs.return_box_rate ?? cs.return_rate) > 5 ? 'bg-rose-50 text-rose-700 ring-rose-600/20' : 'bg-slate-100 text-slate-700 ring-slate-300'">
+                                        {{ cs.return_box_rate ?? cs.return_rate }}% ({{ formatBox(cs.return_box) }} Box)
                                     </span>
                                 </td>
                                 <td class="px-4 py-3.5 text-center whitespace-nowrap">

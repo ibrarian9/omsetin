@@ -535,7 +535,7 @@ onBeforeUnmount(() => {
         <button
             type="button"
             @click="toggleOpen"
-            class="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl border bg-white hover:bg-slate-50 text-xs transition shadow-2xs cursor-pointer"
+            class="min-h-[42px] sm:min-h-0 inline-flex flex-wrap items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-xl border bg-white hover:bg-slate-50 text-xs transition shadow-2xs cursor-pointer max-w-full"
             :class="isOpen ? 'border-indigo-500 ring-2 ring-indigo-500/20 text-slate-900' : 'border-slate-300 text-slate-700'"
         >
             <CalendarDays class="w-4 h-4 text-indigo-600 shrink-0" />
@@ -568,48 +568,50 @@ onBeforeUnmount(() => {
                 class="fixed w-[min(calc(100vw-1.5rem),720px)] max-h-[calc(100vh-24px)] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl"
             >
             <div class="flex flex-col md:flex-row">
-                <!-- Left Presets Sidebar (Meta Radio Style) -->
-                <div class="w-full md:w-48 border-b md:border-b-0 md:border-r border-slate-100 bg-slate-50/60 p-2.5 space-y-0.5 flex flex-col justify-between">
-                    <div class="space-y-0.5">
-                        <div class="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <!-- Left Presets Sidebar (Horizontal chips on mobile, Radio Sidebar on desktop) -->
+                <div class="w-full md:w-48 border-b md:border-b-0 md:border-r border-slate-100 bg-slate-50/60 p-2.5 flex flex-col justify-between">
+                    <div>
+                        <div class="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 hidden md:block">
                             Rentang Cepat
                         </div>
-                        <button
-                            v-for="preset in presets"
-                            :key="preset.id"
-                            type="button"
-                            @click="selectPreset(preset)"
-                            class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition cursor-pointer"
-                            :class="draftPresetId === preset.id
-                                ? 'bg-indigo-50 text-indigo-700 font-bold'
-                                : 'text-slate-700 hover:bg-slate-100'"
-                        >
-                            <span
-                                class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 transition"
-                                :class="draftPresetId === preset.id ? 'border-indigo-600' : 'border-slate-300 bg-white'"
+                        <div class="flex md:flex-col gap-1 md:gap-0.5 overflow-x-auto pb-1 md:pb-0">
+                            <button
+                                v-for="preset in presets"
+                                :key="preset.id"
+                                type="button"
+                                @click="selectPreset(preset)"
+                                class="shrink-0 md:w-full min-h-[38px] md:min-h-0 flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition cursor-pointer whitespace-nowrap"
+                                :class="draftPresetId === preset.id
+                                    ? 'bg-indigo-600 text-white md:bg-indigo-50 md:text-indigo-700 font-bold'
+                                    : 'bg-white md:bg-transparent border md:border-0 border-slate-200 text-slate-700 hover:bg-slate-100'"
                             >
                                 <span
-                                    v-if="draftPresetId === preset.id"
-                                    class="w-2 h-2 rounded-full bg-indigo-600"
-                                ></span>
-                            </span>
-                            <span class="truncate">{{ preset.label }}</span>
-                        </button>
+                                    class="hidden md:flex w-3.5 h-3.5 rounded-full border items-center justify-center shrink-0 transition"
+                                    :class="draftPresetId === preset.id ? 'border-indigo-600' : 'border-slate-300 bg-white'"
+                                >
+                                    <span
+                                        v-if="draftPresetId === preset.id"
+                                        class="w-2 h-2 rounded-full bg-indigo-600"
+                                    ></span>
+                                </span>
+                                <span class="truncate">{{ preset.label }}</span>
+                            </button>
 
-                        <div
-                            class="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left"
-                            :class="draftPresetId === 'custom' ? 'bg-indigo-50 text-indigo-700 font-bold' : 'text-slate-500'"
-                        >
-                            <span
-                                class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0"
-                                :class="draftPresetId === 'custom' ? 'border-indigo-600' : 'border-slate-300 bg-white'"
+                            <div
+                                class="hidden md:flex w-full items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left"
+                                :class="draftPresetId === 'custom' ? 'bg-indigo-50 text-indigo-700 font-bold' : 'text-slate-500'"
                             >
                                 <span
-                                    v-if="draftPresetId === 'custom'"
-                                    class="w-2 h-2 rounded-full bg-indigo-600"
-                                ></span>
-                            </span>
-                            <span>Kustom</span>
+                                    class="w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0"
+                                    :class="draftPresetId === 'custom' ? 'border-indigo-600' : 'border-slate-300 bg-white'"
+                                >
+                                    <span
+                                        v-if="draftPresetId === 'custom'"
+                                        class="w-2 h-2 rounded-full bg-indigo-600"
+                                    ></span>
+                                </span>
+                                <span>Kustom</span>
+                            </div>
                         </div>
                     </div>
 
@@ -651,29 +653,34 @@ onBeforeUnmount(() => {
                         <button
                             type="button"
                             @click="shiftMonths(-1)"
-                            class="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+                            class="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
                             title="Bulan sebelumnya"
                         >
                             <ChevronLeft class="w-4 h-4" />
                         </button>
 
-                        <div class="text-xs font-semibold text-slate-500">
-                            {{ pickingPhase === 'end' ? 'Pilih tanggal akhir rentang' : 'Klik tanggal awal & akhir atau pilih preset' }}
+                        <div class="text-xs font-semibold text-slate-500 text-center px-2">
+                            {{ pickingPhase === 'end' ? 'Pilih tanggal akhir rentang' : 'Klik tanggal awal & akhir atau preset' }}
                         </div>
 
                         <button
                             type="button"
                             @click="shiftMonths(1)"
-                            class="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+                            class="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
                             title="Bulan berikutnya"
                         >
                             <ChevronRight class="w-4 h-4" />
                         </button>
                     </div>
 
-                    <!-- Two Months Side-by-Side -->
+                    <!-- Two Months Side-by-Side (1 active month on <640px mobile, 2 on sm+) -->
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div v-for="(cal, calIdx) in calendars" :key="calIdx" class="select-none">
+                        <div
+                            v-for="(cal, calIdx) in calendars"
+                            :key="calIdx"
+                            class="select-none"
+                            :class="calIdx === 0 ? 'hidden sm:block' : ''"
+                        >
                             <div class="text-center text-xs font-bold text-slate-800 capitalize mb-2">
                                 {{ cal.title }}
                             </div>
@@ -692,7 +699,7 @@ onBeforeUnmount(() => {
                                     :title="dateStatsMap[cell.ymd]?.tooltip"
                                     class="relative w-full flex flex-col items-center justify-center text-[11px] transition cursor-pointer"
                                     :class="[
-                                        hasDateStatsMode ? 'h-10 leading-tight' : 'h-8',
+                                        hasDateStatsMode ? 'h-11 sm:h-10 leading-tight' : 'h-10 sm:h-8',
                                         !cell.isCurrentMonth ? 'text-slate-300' : 'text-slate-700',
                                         isInRange(cell.ymd) ? 'bg-indigo-50 text-indigo-900 font-semibold rounded-none' : '',
                                         isRangeStart(cell.ymd) && isRangeEnd(cell.ymd)
@@ -748,7 +755,7 @@ onBeforeUnmount(() => {
                                 v-if="allowClear && (draftStart || draftEnd)"
                                 type="button"
                                 @click="clearAndApply"
-                                class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100 transition inline-flex items-center gap-1 cursor-pointer"
+                                class="min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100 transition inline-flex items-center gap-1 cursor-pointer"
                             >
                                 <X class="w-3.5 h-3.5" />
                                 <span>Reset</span>
@@ -756,14 +763,14 @@ onBeforeUnmount(() => {
                             <button
                                 type="button"
                                 @click="cancelPicker"
-                                class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 transition cursor-pointer"
+                                class="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 transition cursor-pointer"
                             >
                                 Batal
                             </button>
                             <button
                                 type="button"
                                 @click="applySelection"
-                                class="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs transition cursor-pointer"
+                                class="min-h-[40px] sm:min-h-0 px-4 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs transition cursor-pointer"
                             >
                                 Terapkan
                             </button>

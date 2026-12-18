@@ -226,7 +226,7 @@ const props = defineProps<{
                                 <span class="font-mono font-bold">{{ formatFullCurrency(order.gross_revenue) }}</span>
                             </div>
                             <div class="flex justify-between">
-                                <span class="text-slate-400">Tagihan HPP ({{ order.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer' }})</span>
+                                <span class="text-slate-400">Tagihan HPP ({{ order.cogs_tier === 'entry_dealer' ? 'Entry Dealer (Upline)' : 'Tagihan JD' }})</span>
                                 <span class="font-mono text-slate-300">- {{ formatFullCurrency(order.cogs_total) }}</span>
                             </div>
                             <div class="flex justify-between">

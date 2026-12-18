@@ -182,7 +182,7 @@ class MarkJdOrdersTransferredAction
         if ($nonJd->isNotEmpty()) {
             $sampleList = $nonJd->take(3)->pluck('order_number')->implode(', ');
             throw ValidationException::withMessages([
-                'order_ids' => "Order {$sampleList} milik Advertiser Modal Tim / Dealer, bukan Junior Dealer. Hanya order JD yang dapat dicairkan.",
+                'order_ids' => "Order {$sampleList} bukan milik Junior Dealer (status JD Modal Sendiri belum aktif). Hanya order JD yang dapat dicairkan.",
             ]);
         }
 

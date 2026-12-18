@@ -5,6 +5,7 @@ import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
 import SortableTh from '@/Components/SortableTh.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
+import { useEscapeKey } from '@/composables/useEscapeKey';
 import { formatDate, formatDateTime } from '@/utils/date';
 import {
     notifyError,
@@ -24,6 +25,7 @@ import {
     RotateCcw,
     Search,
     Send,
+    SlidersHorizontal,
     Trash2,
     X,
 } from 'lucide-vue-next';
@@ -98,6 +100,13 @@ const deletingBusy = ref<boolean>(false);
 const selectedLeadIds = ref<number[]>([]);
 const bulkDeleteConfirmOpen = ref<boolean>(false);
 const bulkDeletingBusy = ref<boolean>(false);
+const showMobileFilters = ref<boolean>(false);
+
+useEscapeKey(() => {
+    if (phoneManagerOpen.value && !phonePurgeBusy.value) {
+        phoneManagerOpen.value = false;
+    }
+});
 const deleteAllConfirmOpen = ref<boolean>(false);
 const deleteAllIncludeIgnored = ref<boolean>(false);
 const deletingAllBusy = ref<boolean>(false);
@@ -491,54 +500,54 @@ function confirmDeleteLead() {
                     </div>
 
                     <div class="flex flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            @click="copyAllVisibleList"
-                            :disabled="!(waLeads?.data?.length)"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border-2 border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold shadow-xs transition cursor-pointer"
-                        >
-                            <Check v-if="copiedKey === 'bulk-list'" class="w-3.5 h-3.5 text-emerald-600" />
-                            <Copy v-else class="w-3.5 h-3.5" />
-                            {{ copiedKey === 'bulk-list' ? 'Tersalin!' : 'Salin Tabel' }}
-                        </button>
-
                         <a
                             v-if="waLeads?.data?.length"
                             :href="buildSpreadsheetUrl('txt')"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition"
+                            class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition"
                             title="Unduh hasil olahan ID dalam format id,no_hp_customer,no_hp_cs"
                         >
-                            <FileText class="w-3.5 h-3.5" /> Download Hasil ID (.txt)
+                            <FileText class="w-3.5 h-3.5" /> Unduh .txt
                         </a>
                         <button
                             v-else
                             type="button"
                             @click="notifyWarning('Belum ada ID chat tersimpan di periode ini. Jalankan Ambil & Analisis ID Chat terlebih dahulu.', 'Data Masih Kosong')"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600/50 text-white text-xs font-bold shadow-xs cursor-not-allowed"
+                            class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600/50 text-white text-xs font-bold shadow-xs cursor-not-allowed"
                         >
-                            <FileText class="w-3.5 h-3.5" /> Download Hasil ID (.txt)
+                            <FileText class="w-3.5 h-3.5" /> Unduh .txt
                         </button>
 
                         <a
                             :href="buildSpreadsheetUrl('xlsx')"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border-2 border-emerald-300 hover:bg-emerald-50 text-emerald-800 text-xs font-bold shadow-2xs transition"
+                            class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-emerald-300 hover:bg-emerald-50 text-emerald-800 text-xs font-bold transition"
                         >
                             <FileSpreadsheet class="w-3.5 h-3.5" /> Excel
                         </a>
 
                         <a
                             :href="buildSpreadsheetUrl('csv')"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border-2 border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold shadow-2xs transition"
+                            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold transition"
                         >
                             <Download class="w-3.5 h-3.5" /> CSV
                         </a>
+
+                        <button
+                            type="button"
+                            @click="copyAllVisibleList"
+                            :disabled="!(waLeads?.data?.length)"
+                            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold transition cursor-pointer"
+                        >
+                            <Check v-if="copiedKey === 'bulk-list'" class="w-3.5 h-3.5 text-emerald-600" />
+                            <Copy v-else class="w-3.5 h-3.5" />
+                            {{ copiedKey === 'bulk-list' ? 'Tersalin!' : 'Salin Tabel' }}
+                        </button>
 
                         <button
                             v-if="hasAnyDeletableScope"
                             type="button"
                             :disabled="deletingAllBusy"
                             @click="openDeleteAllModal"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 border-2 border-rose-300 hover:bg-rose-100 disabled:opacity-50 text-rose-700 text-xs font-bold shadow-2xs transition cursor-pointer"
+                            class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-300 hover:bg-rose-100 disabled:opacity-50 text-rose-700 text-xs font-bold transition cursor-pointer"
                             title="Hapus seluruh data pada tabel sesuai periode & filter aktif"
                         >
                             <Trash2 class="w-3.5 h-3.5" /> Hapus Semua
@@ -546,9 +555,41 @@ function confirmDeleteLead() {
                     </div>
                 </div>
 
-                <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 space-y-3">
-                    <div class="flex flex-wrap items-center gap-2">
-                        <div class="relative">
+                <div class="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 space-y-3">
+                    <!-- Mobile Quick Search + Filter Toggle -->
+                    <div class="flex items-center gap-2 md:hidden">
+                        <div class="relative flex-1">
+                            <Search class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                                :value="waSearch"
+                                @input="emit('update:waSearch', ($event.target as HTMLInputElement).value)"
+                                @keyup.enter="emit('filter')"
+                                type="text"
+                                placeholder="Cari ID, nomor HP, atau nama..."
+                                class="w-full min-h-[44px] pl-8 pr-7 py-2 text-xs rounded-xl border-slate-300 bg-white"
+                            />
+                            <button
+                                v-if="waSearch.trim()"
+                                type="button"
+                                @click="clearSearchAndFilter"
+                                title="Hapus pencarian"
+                                class="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-slate-700 cursor-pointer"
+                            >
+                                <X class="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                        <button
+                            type="button"
+                            @click="showMobileFilters = !showMobileFilters"
+                            class="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer shrink-0"
+                        >
+                            <SlidersHorizontal class="w-4 h-4 text-indigo-600" />
+                            <span>{{ showMobileFilters ? 'Tutup' : 'Filter' }}</span>
+                        </button>
+                    </div>
+
+                    <div :class="showMobileFilters ? 'flex flex-wrap items-center gap-2' : 'hidden md:flex flex-wrap items-center gap-2'">
+                        <div class="hidden md:block relative">
                             <Search class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                             <input
                                 :value="waSearch"
@@ -651,6 +692,14 @@ function confirmDeleteLead() {
                             <Loader2 class="w-3.5 h-3.5 animate-spin" />
                             Menyaring...
                         </span>
+                        <button
+                            type="button"
+                            @click="copyAllVisibleList"
+                            :disabled="!(waLeads?.data?.length)"
+                            class="sm:hidden min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 disabled:opacity-40 text-slate-700 text-xs font-bold cursor-pointer"
+                        >
+                            <Copy class="w-3.5 h-3.5" /> Salin Tabel
+                        </button>
                     </div>
 
                     <div
@@ -728,9 +777,88 @@ function confirmDeleteLead() {
                     </div>
                 </div>
 
+                <!-- Mobile Cards for Valid WA Leads -->
                 <div
                     v-if="waIdStatus !== 'without_id' || (waLeads?.data?.length || 0) > 0 || !(waIgnoredLeads?.length)"
-                    class="overflow-x-auto"
+                    class="md:hidden divide-y divide-slate-200"
+                >
+                    <div
+                        v-for="row in (waLeads?.data || [])"
+                        :key="`mlead-${row.id}`"
+                        class="p-4 space-y-2 bg-white"
+                        :class="{ 'bg-indigo-50/40': selectedLeadIds.includes(Number(row.id)) }"
+                    >
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                <input
+                                    v-if="canDeleteRow(row)"
+                                    type="checkbox"
+                                    :checked="selectedLeadIds.includes(Number(row.id))"
+                                    @change="toggleSelectLead(Number(row.id))"
+                                    :aria-label="`Pilih baris ID ${row.lead_code || row.id}`"
+                                    class="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                                />
+                                <span
+                                    v-if="row.has_lead_code && row.lead_code"
+                                    class="px-2.5 py-0.5 rounded-md bg-slate-100 border border-dashed border-indigo-300 text-indigo-800 font-mono text-xs font-black"
+                                >
+                                    {{ row.lead_code }}
+                                </span>
+                                <span v-else class="px-2 py-0.5 rounded-md bg-amber-50 border border-dashed border-amber-300 text-amber-800 text-[11px] font-semibold">
+                                    Tanpa ID
+                                </span>
+                            </div>
+                            <span class="text-[11px] font-mono text-slate-500 shrink-0">
+                                {{ formatDate(row.export_date) }} {{ row.first_message_time ? `${row.first_message_time} WIB` : '' }}
+                            </span>
+                        </div>
+
+                        <div class="flex items-center justify-between gap-2 text-xs">
+                            <div class="min-w-0">
+                                <div class="font-mono font-bold text-slate-900">{{ row.customer_phone || '-' }}</div>
+                                <div v-if="row.customer_name" class="text-[11px] text-slate-500 truncate">{{ row.customer_name }}</div>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <button
+                                    v-if="row.customer_phone"
+                                    type="button"
+                                    @click="copyText(row.customer_phone, `mcust-${row.id}`)"
+                                    class="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 cursor-pointer"
+                                    aria-label="Salin nomor customer"
+                                >
+                                    <Check v-if="copiedKey === `mcust-${row.id}`" class="w-4 h-4 text-emerald-600" />
+                                    <Copy v-else class="w-4 h-4" />
+                                </button>
+                                <button
+                                    v-if="isManager || Number(row.cs_user_id) === currentUserId"
+                                    type="button"
+                                    @click="deletingLead = row"
+                                    class="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-rose-300 bg-rose-50 text-rose-600 cursor-pointer"
+                                    aria-label="Hapus baris ID chat"
+                                >
+                                    <Trash2 class="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-if="row.top_snippet" class="text-xs text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1.5 line-clamp-2">
+                            {{ row.top_snippet }}
+                        </div>
+
+                        <div class="flex items-center justify-between text-[11px] text-slate-500">
+                            <span>CS: <strong class="text-slate-800">{{ row.cs?.name || 'CS' }}</strong></span>
+                            <span class="font-mono text-emerald-700">{{ row.cs_phone || '-' }}</span>
+                        </div>
+                    </div>
+
+                    <div v-if="!(waLeads?.data?.length) && waIdStatus !== 'without_id'" class="text-center py-8 px-4 text-xs text-slate-400">
+                        Belum ada data ID chat WA valid pada periode ini.
+                    </div>
+                </div>
+
+                <div
+                    v-if="waIdStatus !== 'without_id' || (waLeads?.data?.length || 0) > 0 || !(waIgnoredLeads?.length)"
+                    class="hidden md:block overflow-x-auto"
                 >
                     <table class="om-table" :class="{ 'opacity-65 transition-opacity': filteringBusy }">
                         <thead>

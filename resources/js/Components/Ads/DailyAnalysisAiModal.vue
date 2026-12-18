@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import axios from 'axios';
-import { AlertTriangle, CheckCircle2, ClipboardPaste, Loader2, Sparkles, Trash2, X, Zap } from 'lucide-vue-next';
+import { AlertTriangle, CheckCircle2, ClipboardPaste, FileText, Loader2, Trash2, X, Zap } from 'lucide-vue-next';
 import { computeAdSpendTotals, formatCurrency, roundAmount } from '@/utils/number';
 import { useEscapeKey } from '@/composables/useEscapeKey';
 
@@ -163,7 +163,7 @@ useEscapeKey(() => {
             <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 gap-3">
                 <div>
                     <h3 class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                        <Sparkles class="w-4 h-4 text-indigo-600" />
+                        <FileText class="w-4 h-4 text-indigo-600" aria-hidden="true" />
                         <span>Input Spend Iklan Massal (Paste Chat WA &amp; AI)</span>
                     </h3>
                     <p class="text-[11px] text-slate-500 mt-0.5">
@@ -247,10 +247,10 @@ useEscapeKey(() => {
                                 type="button"
                                 @click="runAiSpendParse('ai')"
                                 :disabled="aiParsing || !aiRawText.trim()"
-                                class="px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                class="min-h-[42px] md:min-h-0 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                             >
-                                <Loader2 v-if="aiParsing" class="w-4 h-4 animate-spin" />
-                                <Sparkles v-else class="w-4 h-4" />
+                                <Loader2 v-if="aiParsing" class="w-4 h-4 animate-spin" aria-hidden="true" />
+                                <FileText v-else class="w-4 h-4" aria-hidden="true" />
                                 <span>{{ aiParsing ? 'Membaca Laporan...' : 'Analisa dengan AI' }}</span>
                             </button>
                         </div>

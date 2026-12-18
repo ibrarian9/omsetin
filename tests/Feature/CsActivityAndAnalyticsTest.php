@@ -108,7 +108,7 @@ class CsActivityAndAnalyticsTest extends TestCase
                 ->where('reports.0.closing_rate', 20)
             );
 
-        // 5. Scorecard CS includes CS chat count & closing rate
+        // 5. Scorecard CS includes CS chat count & closing rate (plus per-Box scorecard metrics)
         $this->actingAs($dealerAziz)
             ->get("/performance/members?team_id={$team->id}&start_date=2026-11-27&end_date=2026-11-27")
             ->assertOk()
@@ -116,8 +116,15 @@ class CsActivityAndAnalyticsTest extends TestCase
                 ->component('Performance/MemberScorecard')
                 ->where('summary.totalIncomingChats', 10)
                 ->where('summary.avgCsClosingRate', 20)
+                ->where('summary.avgBoxClosingRate', fn ($v) => (float) $v >= 20)
+                ->has('summary.closingBoxBreakdown.O')
+                ->has('chartData.boxes.0')
+                ->has('chartData.closing_box_O.0')
                 ->where('scorecard.0.incoming_chats', 10)
                 ->where('scorecard.0.cs_closing_rate', 20)
+                ->where('scorecard.0.box_closing_rate', fn ($v) => (float) $v >= 20)
+                ->has('scorecard.0.by_advertiser_box')
+                ->has('scorecard.0.closing_box_breakdown.O')
             );
 
         // 6. Finance Tim CAN update & delete CS daily report
@@ -273,13 +280,147 @@ class CsActivityAndAnalyticsTest extends TestCase
                 ->where('summary.top_product_orders', 2)
                 ->where('summary.top_repeat_product_name', '1 Box DVN')
                 ->where('summary.top_return_product_name', '1 Box Sglow')
-                // Alias "Jabar" and "Jawa Barat" merged into single "Jawa Barat" row with 2 orders
+                // Alias "Jabar" and "Jawa Barat" merged into single "Jawa Barat" row with 2 orders (2 Box)
                 ->where('summary.top_province_name', 'Jawa Barat')
                 ->where('summary.top_province_orders', 2)
+                ->where('summary.top_province_box', 2)
+                ->where('summary.top_product_box', 2)
+                ->where('summary.repeat_box', 1)
+                ->where('summary.return_box', 1)
                 ->where('regions.province.0.region_name', 'Jawa Barat')
                 ->where('regions.province.0.orders_count', 2)
+                ->where('regions.province.0.box_qty', 2)
                 ->where('regions.province.0.closing_R', 1)
+                ->where('regions.province.0.closing_box_R', 1)
             );
+    }
+
+    public function test_products_and_regions_analytics_ranks_and_calculates_rates_by_box_not_order(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $financeAmel = User::where('email', 'finance-aziz@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+
+        // 1-BOX-DVN = 1 box, 3-BOX-DVN (or create/pick a 3-box bundle)
+        $oneBox = ProductBundle::where('code', '1-BOX-DVN')->firstOrFail();
+        $threeBox = ProductBundle::where('total_box', '>=', 3)->first();
+        if (!$threeBox) {
+            $threeBox = ProductBundle::create([
+                'code' => '3-BOX-SGLOW-TEST',
+                'name' => '3 Box Sglow Grosir',
+                'total_box' => 3.00,
+                'selling_price' => 2400000,
+                'cogs_price' => 1200000,
+                'entry_dealer_cogs' => 1100000,
+                'junior_dealer_cogs' => 1200000,
+                'pv' => 750,
+                'is_active' => true,
+            ]);
+        }
+        $expectedBigBox = (float) $threeBox->total_box;
+
+        $courier = Courier::firstOrFail();
+        $cod = PaymentMethod::where('code', 'COD')->firstOrFail();
+
+        // 1 order in Jawa Tengah with >= 3 Box vs 2 orders in Jawa Barat with 1 Box each (2 Box total)
+        $this->actingAs($financeAmel)->post('/orders/batch-store', [
+            'orders' => [
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-12-01',
+                    'customer_name' => 'Grosir Jateng',
+                    'customer_phone' => '08135550001',
+                    'customer_province' => 'Jateng',
+                    'customer_city' => 'Semarang',
+                    'cs_user_id' => $csViona->id,
+                    'advertiser_user_id' => $dealerAziz->id,
+                    'closing_type' => 'R',
+                    'product_bundle_id' => $threeBox->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 20000,
+                    'shipping_status' => 'terkirim',
+                ],
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-12-01',
+                    'customer_name' => 'Ecer Jabar 1',
+                    'customer_phone' => '08135550002',
+                    'customer_province' => 'Jabar',
+                    'customer_city' => 'Bandung',
+                    'cs_user_id' => $csViona->id,
+                    'advertiser_user_id' => $dealerAziz->id,
+                    'closing_type' => 'O',
+                    'product_bundle_id' => $oneBox->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 15000,
+                    'shipping_status' => 'terkirim',
+                ],
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-12-01',
+                    'customer_name' => 'Ecer Jabar 2',
+                    'customer_phone' => '08135550003',
+                    'customer_province' => 'Jawa Barat',
+                    'customer_city' => 'Bekasi',
+                    'cs_user_id' => $csViona->id,
+                    'advertiser_user_id' => $dealerAziz->id,
+                    'closing_type' => 'O',
+                    'product_bundle_id' => $oneBox->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 15000,
+                    'shipping_status' => 'terkirim',
+                ],
+                [
+                    'team_id' => $team->id,
+                    'order_date' => '2026-12-01',
+                    'customer_name' => 'Retur Jatim',
+                    'customer_phone' => '08135550004',
+                    'customer_province' => 'Jawa Timur',
+                    'customer_city' => 'Surabaya',
+                    'cs_user_id' => $csViona->id,
+                    'advertiser_user_id' => $dealerAziz->id,
+                    'closing_type' => 'O',
+                    'product_bundle_id' => $oneBox->id,
+                    'courier_id' => $courier->id,
+                    'payment_method_id' => $cod->id,
+                    'shipping_cost' => 20000,
+                    'shipping_status' => 'return',
+                ],
+            ],
+        ])->assertRedirect('/orders');
+
+        $analytics = app(\App\Services\AnalyticsService::class)
+            ->getProductsAndRegionsReport($team->id, '2026-12-01', '2026-12-01');
+        $charts = app(\App\Services\AnalyticsService::class)
+            ->getDeferredChartsOnly($team->id, '2026-12-01', '2026-12-01');
+
+        $activeBoxTotal = $expectedBigBox + 2.0;
+        $allBoxTotal = $activeBoxTotal + 1.0;
+
+        // 1-order big box product & Jawa Tengah MUST beat 2-order 1-box product & Jawa Barat
+        $this->assertSame($threeBox->name, $analytics['summary']['top_product_name']);
+        $this->assertEquals($expectedBigBox, $analytics['summary']['top_product_box']);
+        $this->assertSame('Jawa Tengah', $analytics['summary']['top_province_name']);
+        $this->assertEquals($expectedBigBox, $analytics['summary']['top_province_box']);
+        $this->assertEquals(round(($expectedBigBox / $allBoxTotal) * 100, 1), $analytics['summary']['repeat_box_rate']);
+        $this->assertEquals(round((1.0 / $allBoxTotal) * 100, 1), $analytics['summary']['return_box_rate']);
+
+        $this->assertSame($threeBox->name, $analytics['products'][0]['label']);
+        $this->assertEquals(round(($expectedBigBox / $activeBoxTotal) * 100, 1), $analytics['products'][0]['box_share']);
+        $this->assertSame('Jawa Tengah', $analytics['regions']['province'][0]['region_name']);
+        $this->assertEquals($expectedBigBox, $analytics['regions']['province'][0]['top_product_box']);
+
+        // Box chart arrays reflect Box counts, not order counts
+        $this->assertSame($threeBox->name, $charts['productLabels'][0]);
+        $this->assertEquals($expectedBigBox, $charts['productRepeatBox'][0]);
+        $this->assertSame('Jawa Tengah', $charts['provinceLabels'][0]);
+        $this->assertEquals($expectedBigBox, $charts['provinceBox'][0]);
     }
 
     public function test_finance_can_update_customer_province_city_and_subdistrict_on_order_edit(): void
@@ -403,6 +544,89 @@ class CsActivityAndAnalyticsTest extends TestCase
         $this->actingAs($ilham)->get('/teams')->assertForbidden();
         $this->actingAs($ilham)->get("/teams/{$azizTeam->id}")->assertForbidden();
         $this->actingAs($ilham)->get('/ads/daily-analysis')->assertForbidden();
+    }
+
+    public function test_scorecard_cs_ranks_by_box_and_computes_per_box_closing_and_return_rates(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $dealerAziz = User::where('email', 'de-aziz@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $csVia = User::where('email', 'cs-via@gmail.com')->firstOrFail();
+
+        $bundle1Box = ProductBundle::where('code', '1-BOX-DVN')->firstOrFail();
+        $bundleLarge = ProductBundle::where('total_box', '>=', 3)->firstOrFail();
+        $courier = Courier::firstOrFail();
+        $cod = PaymentMethod::where('code', 'COD')->firstOrFail();
+
+        // CS Via logs 2 small orders (total 2 box)
+        foreach (['0812002001', '0812002002'] as $i => $phone) {
+            $this->actingAs($dealerAziz)->post('/orders', [
+                'team_id' => $team->id,
+                'order_date' => '2026-12-01',
+                'customer_name' => "Customer Via {$i}",
+                'customer_phone' => $phone,
+                'cs_user_id' => $csVia->id,
+                'advertiser_user_id' => $dealerAziz->id,
+                'closing_type' => 'O',
+                'product_bundle_id' => $bundle1Box->id,
+                'courier_id' => $courier->id,
+                'payment_method_id' => $cod->id,
+                'shipping_cost' => 15000,
+                'shipping_status' => 'terkirim',
+            ])->assertRedirect('/orders');
+        }
+
+        // CS Viona logs only 1 order, but with larger box count (>= 3 box), plus 1 return box
+        $this->actingAs($dealerAziz)->post('/orders', [
+            'team_id' => $team->id,
+            'order_date' => '2026-12-01',
+            'customer_name' => 'Customer Viona Besar',
+            'customer_phone' => '0812002003',
+            'cs_user_id' => $csViona->id,
+            'advertiser_user_id' => $dealerAziz->id,
+            'closing_type' => 'F',
+            'product_bundle_id' => $bundleLarge->id,
+            'courier_id' => $courier->id,
+            'payment_method_id' => $cod->id,
+            'shipping_cost' => 20000,
+            'shipping_status' => 'terkirim',
+        ])->assertRedirect('/orders');
+
+        $this->actingAs($dealerAziz)->post('/orders', [
+            'team_id' => $team->id,
+            'order_date' => '2026-12-01',
+            'customer_name' => 'Customer Viona Return',
+            'customer_phone' => '0812002004',
+            'cs_user_id' => $csViona->id,
+            'advertiser_user_id' => $dealerAziz->id,
+            'closing_type' => 'R',
+            'product_bundle_id' => $bundle1Box->id,
+            'courier_id' => $courier->id,
+            'payment_method_id' => $cod->id,
+            'shipping_cost' => 15000,
+            'shipping_status' => 'return',
+        ])->assertRedirect('/orders');
+
+        $largeBoxes = (float) $bundleLarge->total_box;
+        $smallBoxes = (float) $bundle1Box->total_box;
+        $expectedVionaReturnBoxRate = round(($smallBoxes / ($largeBoxes + $smallBoxes)) * 100, 2);
+
+        $this->actingAs($dealerAziz)
+            ->get("/performance/members?team_id={$team->id}&start_date=2026-12-01&end_date=2026-12-01")
+            ->assertOk()
+            ->assertInertia(fn (Assert $p) => $p
+                ->component('Performance/MemberScorecard')
+                ->where('scorecard.0.user_id', $csViona->id)
+                ->where('scorecard.0.total_box', fn ($v) => abs((float) $v - $largeBoxes) < 0.01)
+                ->where('scorecard.0.return_box', fn ($v) => abs((float) $v - $smallBoxes) < 0.01)
+                ->where('scorecard.0.return_box_rate', fn ($v) => abs((float) $v - $expectedVionaReturnBoxRate) < 0.01)
+                ->where('scorecard.0.closing_box_breakdown.F', fn ($v) => abs((float) $v - $largeBoxes) < 0.01)
+                ->where('scorecard.0.closing_box_breakdown.R', fn ($v) => abs((float) $v - $smallBoxes) < 0.01)
+                ->where("scorecard.0.by_advertiser_box.{$dealerAziz->name}", fn ($v) => abs((float) $v - ($largeBoxes + $smallBoxes)) < 0.01)
+                ->where('scorecard.1.user_id', $csVia->id)
+            );
     }
 }
 

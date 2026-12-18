@@ -8,7 +8,7 @@ import {
     Search,
     ChevronDown,
     ChevronUp,
-    Sparkles,
+    FileText,
     Layers,
     Plus,
     MessageSquare,
@@ -121,7 +121,7 @@ const roleWorkflows: Record<GuideRoleKey, {
         steps: [
             {
                 title: '1. Input Spend Iklan Harian, Batch, atau Paste Chat / AI',
-                detail: 'Di menu Spend Iklan, catat Spend Sebelum Pajak (PPN 1% otomatis) & jumlah chat iklan harian khusus akun Anda—baik per hari, Input Batch, maupun tempel chat laporan WA banyak hari sekaligus lewat Paste Chat / AI Iklan.',
+                detail: 'Di menu Spend Iklan, catat Spend Sebelum Pajak (PPN 1% otomatis) dan jumlah chat iklan harian khusus akun Anda, baik per hari, Input Batch, maupun tempel chat laporan WA banyak hari sekaligus lewat Paste Chat / AI Iklan.',
                 routeName: 'ads.daily-analysis',
                 cta: 'Buka Spend Iklan',
             },
@@ -192,8 +192,8 @@ const roleWorkflows: Record<GuideRoleKey, {
                 cta: 'Buka Kelola Tim',
             },
             {
-                title: '3. Analisa Produk, Repeat, Return & Daerah Terlaris',
-                detail: 'Buka Produk & Wilayah untuk mengetahui SKU terlaris, persentase Repeat Order (R), produk/daerah rawan Return, dan sebaran Provinsi/Kota.',
+                title: '3. Analisa Produk, Repeat, Return & Daerah Terlaris (Berbasis Box)',
+                detail: 'Buka Produk & Wilayah untuk mengetahui produk terlaris berdasarkan jumlah Box, persentase Repeat Box (R), produk dan daerah rawan Return Box, serta sebaran Provinsi/Kota.',
                 routeName: 'analytics.products-regions',
                 cta: 'Analisa Produk & Wilayah',
             },
@@ -250,7 +250,7 @@ const faqs = [
     {
         category: 'analisa',
         q: 'Bagaimana cara melihat produk mana yang paling laris, tinggi repeat, dan banyak return?',
-        a: 'Buka menu Produk & Wilayah di sidebar. Sistem meranking semua paket terjual beserta jumlah box, porsi Order Baru (O), Follow Up (F/F-DB), Repeat (R/R-DB), Repeat Rate (%), jumlah Return & Return Rate (%), hingga Net Gross Profit & Margin (%) per produk.',
+        a: 'Buka menu Produk & Wilayah di sidebar. Sistem meranking semua produk dan wilayah berdasarkan jumlah Box terjual (bukan jumlah order), lengkap dengan porsi Box O/F/R, Repeat Rate Box (%), Return Box & Return Rate Box (%), hingga Gross Profit & Margin (%) per produk.',
     },
     {
         category: 'analisa',
@@ -279,8 +279,8 @@ const faqs = [
     },
     {
         category: 'jd',
-        q: 'Apa beda Advertiser Modal Tim dengan Junior Dealer (JD) Modal Sendiri?',
-        a: 'Advertiser Modal Tim memakai modal dealer sehingga mendapat tarif Entry Dealer dan profitnya tidak dicairkan terpisah. Sedangkan Junior Dealer (JD) bermodal sendiri dikenakan tarif Junior Dealer, dan setiap order JD yang statusnya sudah Terkirim otomatis siap dicairkan di menu Portal JD & Advertiser.',
+        q: 'Apa beda tarif Ketua Tim / Upline, Advertiser, dan Junior Dealer (JD)?',
+        a: 'Ketua Tim / Upline mendapat tarif Entry Dealer. Sementara Advertiser (non-leader) dan Junior Dealer (JD) sama-sama dikenakan Tagihan JD. Bedanya hanya di pencairan: hanya anggota berstatus JD (Modal Sendiri) yang profit order Terkirim-nya otomatis masuk daftar siap cair di Portal JD & Advertiser.',
     },
     {
         category: 'akun',
@@ -334,10 +334,10 @@ function formatRp(val: number | string | undefined) {
 
                 <Link
                     :href="route('orders.ai-import')"
-                    class="self-start sm:self-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs transition"
+                    class="self-start sm:self-auto min-h-[44px] sm:min-h-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs transition"
                 >
-                    <Sparkles class="w-3.5 h-3.5" />
-                    <span>Langsung Coba Input Order</span>
+                    <FileText class="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Buka Input Order</span>
                 </Link>
             </div>
         </template>
@@ -411,8 +411,8 @@ function formatRp(val: number | string | undefined) {
                 <div class="om-panel-header border-l-4 border-l-emerald-600">
                     <div>
                         <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                            <ClipboardList class="w-4 h-4 text-emerald-600" />
-                            <span>2. Cara Input Order — Pilih yang Paling Nyaman</span>
+                            <ClipboardList class="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                            <span>2. Cara Input Order (Pilih yang Paling Nyaman)</span>
                         </h3>
                         <p class="text-xs text-slate-500 mt-0.5">
                             Semua mode otomatis memfilter peran akun Anda, menangkap Provinsi/Kota, dan menghitung Profit bersih seketika
@@ -424,8 +424,8 @@ function formatRp(val: number | string | undefined) {
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div class="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 space-y-2">
                             <div class="flex items-center gap-2 text-xs font-extrabold text-indigo-900">
-                                <Sparkles class="w-4 h-4 text-indigo-600" />
-                                <span>A. Paste Chat WA — Paling Cepat</span>
+                                <FileText class="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                                <span>A. Paste Chat WA (Paling Cepat)</span>
                             </div>
                             <p class="text-xs text-slate-600 leading-relaxed">
                                 Tempel banyak chat WhatsApp sekaligus lalu klik <strong>Ekstrak Otomatis</strong> (instan &amp; gratis) untuk format standar, atau <strong>Analisa AI</strong> untuk format bebas. Kecamatan, Kota, &amp; Provinsi ikut terekstrak otomatis.
@@ -434,8 +434,8 @@ function formatRp(val: number | string | undefined) {
 
                         <div class="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-2">
                             <div class="flex items-center gap-2 text-xs font-extrabold text-emerald-900">
-                                <Layers class="w-4 h-4 text-emerald-600" />
-                                <span>B. Tabel Banyak — Batch Grid</span>
+                                <Layers class="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                                <span>B. Tabel Banyak (Batch Grid)</span>
                             </div>
                             <p class="text-xs text-slate-600 leading-relaxed">
                                 Input banyak baris order seperti spreadsheet. Gunakan <strong>Atur Default</strong> untuk Tim, Tanggal, dan Kurir, serta isi kolom <strong>Provinsi &amp; Kota</strong> agar masuk laporan wilayah.
@@ -444,8 +444,8 @@ function formatRp(val: number | string | undefined) {
 
                         <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/80 space-y-2">
                             <div class="flex items-center gap-2 text-xs font-extrabold text-slate-900">
-                                <Plus class="w-4 h-4 text-slate-700" />
-                                <span>C. Form Satuan — 1 Transaksi</span>
+                                <Plus class="w-4 h-4 text-slate-700" aria-hidden="true" />
+                                <span>C. Form Satuan (1 Transaksi)</span>
                             </div>
                             <p class="text-xs text-slate-600 leading-relaxed">
                                 Cocok untuk 1 transaksi cepat dengan preview kalkulasi real-time di sebelah kanan. Buka <strong>Detail Tambahan</strong> bila ingin melengkapi Provinsi, Kota, Kecamatan, dan Resi.
@@ -457,8 +457,8 @@ function formatRp(val: number | string | undefined) {
                     <div class="rounded-2xl border border-slate-200 bg-slate-900 text-slate-100 overflow-hidden">
                         <div class="px-4 py-2.5 bg-slate-800/90 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2">
                             <div class="flex items-center gap-2 text-xs font-bold text-white">
-                                <MessageSquare class="w-3.5 h-3.5 text-emerald-400" />
-                                <span>Contoh Format Chat WA — Ekstrak Otomatis Gratis &amp; Instan</span>
+                                <MessageSquare class="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                                <span>Contoh Format Chat WA (Ekstrak Otomatis Gratis &amp; Instan)</span>
                             </div>
                             <button
                                 type="button"
@@ -557,20 +557,20 @@ function formatRp(val: number | string | undefined) {
                     </div>
                     <div class="p-5 space-y-3 text-xs">
                         <div class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
-                            <div class="font-extrabold text-amber-900">Dealer &amp; Advertiser Modal Tim → Tarif Entry Dealer</div>
+                            <div class="font-extrabold text-amber-900">Ketua Tim / Upline → Tarif Entry Dealer</div>
                             <p class="text-slate-700 mt-1 leading-relaxed">
-                                Baik Dealer maupun Advertiser biasa memakai modal tim/dealer untuk iklan dan belanja produk. Karena itu keduanya mendapat harga modal lebih rendah <strong>Entry Dealer</strong>
+                                Ketua Tim (Upline) mendapat harga modal pokok <strong>Entry Dealer</strong>
                                 <span v-if="sampleBundle"> • misal {{ formatRp(sampleBundle.entry_dealer_cogs) }} pada {{ sampleBundle.code }}</span>
-                                dan <strong>tidak memiliki pencairan dana JD</strong>.
+                                dan tidak memiliki pencairan dana JD terpisah.
                             </p>
                         </div>
 
                         <div class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                            <div class="font-extrabold text-emerald-900">Junior Dealer Modal Sendiri → Tarif Junior Dealer</div>
+                            <div class="font-extrabold text-emerald-900">Advertiser &amp; Junior Dealer → Tarif Tagihan JD</div>
                             <p class="text-slate-700 mt-1 leading-relaxed">
-                                Khusus anggota yang diaktifkan status JD-nya (iklan &amp; modal sendiri), ordernya dikenakan tarif <strong>Junior Dealer</strong>
+                                Order milik Advertiser non-leader maupun anggota berstatus JD dikenakan tarif <strong>Junior Dealer (Tagihan JD)</strong>
                                 (<span v-if="sampleBundle">misal {{ formatRp(sampleBundle.junior_dealer_cogs) }} pada {{ sampleBundle.code }}</span>).
-                                Saat paket berstatus <strong>Terkirim</strong>, profit otomatis siap dicairkan di menu <em>Portal JD &amp; Advertiser</em>.
+                                Khusus anggota berstatus <strong>JD Aktif</strong>, saat paket berstatus <strong>Terkirim</strong> profit otomatis siap dicairkan di menu <em>Portal JD &amp; Advertiser</em>.
                             </p>
                         </div>
                     </div>

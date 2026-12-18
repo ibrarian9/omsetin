@@ -36,6 +36,8 @@ import {
 
 const advViewMode = ref<'card' | 'table'>('card');
 const teamViewMode = ref<'card' | 'table'>('card');
+const activeSectionTab = ref<'advertisers' | 'teams'>('advertisers');
+const showCharts = ref(false);
 
 const props = defineProps<{
     comparison: any[];
@@ -69,6 +71,7 @@ const props = defineProps<{
         adSpend: number[];
         netProfit: number[];
         orders: number[];
+        boxes?: number[];
         chats: number[];
         roas: number[];
     };
@@ -216,8 +219,8 @@ const volumeChartConfig = computed(() => {
                     order: 2,
                 },
                 {
-                    label: 'Closing Order • Paket',
-                    data: cd?.orders || [],
+                    label: 'Closing Box',
+                    data: cd?.boxes || cd?.orders || [],
                     backgroundColor: 'rgba(139, 92, 246, 0.82)',
                     borderColor: '#7c3aed',
                     borderWidth: 1.5,
@@ -249,6 +252,7 @@ const volumeChartConfig = computed(() => {
                 legend: chartLegendOptions('top'),
                 tooltip: chartTooltipOptions((ctx) => {
                     if (ctx.datasetIndex === 2) return ` ROAS: ${ctx.raw}x`;
+                    if (ctx.datasetIndex === 1) return ` Closing: ${formatBox(Number(ctx.raw))} Box`;
                     return ` ${ctx.dataset.label}: ${ctx.raw}`;
                 }),
             },
@@ -272,8 +276,8 @@ const volumeChartConfig = computed(() => {
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
                         Komparasi Tim &amp; Seluruh Advertiser
                     </h2>
-                    <p class="text-xs text-slate-500 mt-1">
-                        Peringkat performa Tim Abdul Aziz beserta seluruh pengiklan berdasarkan Omset, Spend Iklan, ROAS, dan Profit Bersih
+                    <p class="text-xs text-slate-600 mt-1">
+                        Peringkat performa tim dan seluruh pengiklan berdasarkan Box, Omset, Spend Iklan, ROAS, dan Profit Bersih.
                     </p>
                 </div>
 
@@ -295,23 +299,23 @@ const volumeChartConfig = computed(() => {
             </div>
         </template>
 
-        <div class="space-y-6">
-            <!-- 1. KPI Summary Metric Cards -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" v-if="summary">
+        <div class="space-y-5">
+            <!-- 1. 4 Kartu KPI Ringkas (Box-first) -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" v-if="summary">
                 <div class="om-kpi-card border-t-indigo-500">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Pengiklan &amp; Order</span>
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Total Box &amp; Pengiklan</span>
                         <div class="p-2 rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-200/70">
-                            <Users class="w-4 h-4" />
+                            <Users class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
                     <div class="mt-2.5 flex items-baseline gap-2">
-                        <span class="text-2xl font-black text-slate-900">{{ summary.totalAdvertisers }}</span>
-                        <span class="text-xs text-slate-500 font-semibold">Advertiser</span>
+                        <span class="text-2xl font-black text-slate-900">{{ formatBox(summary.totalBox) }}</span>
+                        <span class="text-xs text-indigo-700 font-bold">Box</span>
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100 font-medium space-y-1.5">
+                    <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100 font-medium space-y-1.5">
                         <div>
-                            <strong class="text-indigo-600">{{ summary.totalOrders }} Order</strong> ({{ formatBox(summary.totalBox) }} Box &bull; <strong class="text-violet-700 font-mono">{{ formatPv(summary.totalPv || 0) }} PV</strong>)
+                            {{ summary.totalAdvertisers }} pengiklan &middot; {{ summary.totalOrders }} ord &middot; <strong class="text-violet-700 font-mono">{{ formatPv(summary.totalPv || 0) }} PV</strong>
                         </div>
                         <BoxStatusPills
                             :delivered="summary.deliveredBox"
@@ -324,67 +328,98 @@ const volumeChartConfig = computed(() => {
 
                 <div class="om-kpi-card border-t-violet-500">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Omset Tim</span>
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Total Omset</span>
                         <div class="p-2 rounded-xl bg-violet-50 text-violet-600 ring-1 ring-inset ring-violet-200/70">
-                            <TrendingUp class="w-4 h-4" />
+                            <TrendingUp class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
                     <div class="mt-2.5 text-xl font-black text-slate-900 font-mono">
                         {{ formatCurrency(summary.totalRevenue) }}
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100">
-                        Gross Profit: <strong class="text-emerald-600 font-mono">{{ formatCurrency(summary.totalGrossProfit) }}</strong>
+                    <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
+                        Gross Profit: <strong class="text-emerald-700 font-mono">{{ formatCurrency(summary.totalGrossProfit) }}</strong>
                     </div>
                 </div>
 
                 <div class="om-kpi-card border-t-amber-500">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Spend + PPN</span>
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Spend Iklan + PPN</span>
                         <div class="p-2 rounded-xl bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200/70">
-                            <Megaphone class="w-4 h-4" />
+                            <Megaphone class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-2.5 text-xl font-black text-amber-700 font-mono">
+                    <div class="mt-2.5 text-xl font-black text-amber-800 font-mono">
                         {{ formatCurrency(summary.totalAdSpend) }}
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100">
-                        {{ summary.totalChats }} Chat &bull; Avg CPL <strong class="font-mono text-slate-700">{{ formatCurrency(summary.avgCpl) }}</strong>
+                    <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
+                        {{ summary.totalChats }} Chat &middot; CPL <strong class="font-mono text-slate-800">{{ formatCurrency(summary.avgCpl) }}</strong>
                     </div>
                 </div>
 
                 <div class="om-kpi-card" :class="summary.totalNetProfit >= 0 ? 'border-t-emerald-500' : 'border-t-rose-500'">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Net Profit &amp; ROAS</span>
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Net Profit &amp; ROAS</span>
                         <div class="p-2 rounded-xl ring-1 ring-inset" :class="summary.totalNetProfit >= 0 ? 'bg-emerald-50 text-emerald-600 ring-emerald-200/70' : 'bg-rose-50 text-rose-600 ring-rose-200/70'">
-                            <DollarSign class="w-4 h-4" />
+                            <DollarSign class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-2.5 text-xl font-black font-mono" :class="summary.totalNetProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                    <div class="mt-2.5 text-xl font-black font-mono" :class="summary.totalNetProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'">
                         {{ formatCurrency(summary.totalNetProfit) }}
                     </div>
-                    <div class="text-[11px] text-slate-500 mt-1.5 pt-2 border-t border-slate-100">
-                        ROAS: <strong class="text-indigo-600">{{ summary.avgRoas }}x</strong> &bull; Return {{ summary.avgReturnRate }}%
-                    </div>
-                </div>
-
-                <div class="om-kpi-card border-t-amber-400 bg-gradient-to-br from-white to-amber-50/40">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-amber-700 uppercase tracking-wider">Top Advertiser #1</span>
-                        <div class="p-2 rounded-xl bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-300/70">
-                            <Award class="w-4 h-4" />
-                        </div>
-                    </div>
-                    <div class="mt-2.5 text-base font-black text-slate-900 truncate">
-                        {{ summary.topAdvertiserName }}
-                    </div>
-                    <div class="text-[11px] text-emerald-700 font-bold font-mono mt-1.5 pt-2 border-t border-amber-100">
-                        Net: {{ formatCurrency(summary.topAdvertiserProfit) }}
+                    <div class="text-xs text-slate-600 mt-1.5 pt-2 border-t border-slate-100">
+                        ROAS <strong class="text-indigo-700">{{ summary.avgRoas }}x</strong> &middot; Retur {{ summary.avgReturnRate }}%
                     </div>
                 </div>
             </div>
 
-            <!-- 2. Interactive Charts Section -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6" v-if="chartData && chartData.advNames?.length">
+            <!-- Bar Tab Utama (Peringkat Advertiser | Ringkasan Tim) + Toggle Grafik -->
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs">
+                <div class="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl" role="tablist">
+                    <button
+                        type="button"
+                        role="tab"
+                        :aria-selected="activeSectionTab === 'advertisers'"
+                        @click="activeSectionTab = 'advertisers'"
+                        class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="activeSectionTab === 'advertisers' ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200/80' : 'text-slate-600 hover:text-slate-900'"
+                    >
+                        <ShoppingBag class="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Peringkat Advertiser</span>
+                        <span class="px-1.5 py-0.5 rounded-full text-[11px] font-mono" :class="activeSectionTab === 'advertisers' ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-200 text-slate-700'">
+                            {{ advertisers?.length || 0 }}
+                        </span>
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        :aria-selected="activeSectionTab === 'teams'"
+                        @click="activeSectionTab = 'teams'"
+                        class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer"
+                        :class="activeSectionTab === 'teams' ? 'bg-white text-emerald-700 shadow-xs ring-1 ring-slate-200/80' : 'text-slate-600 hover:text-slate-900'"
+                    >
+                        <Users class="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Ringkasan Tim</span>
+                        <span class="px-1.5 py-0.5 rounded-full text-[11px] font-mono" :class="activeSectionTab === 'teams' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'">
+                            {{ comparison?.length || 0 }}
+                        </span>
+                    </button>
+                </div>
+
+                <button
+                    v-if="chartData && chartData.advNames?.length"
+                    type="button"
+                    @click="showCharts = !showCharts"
+                    :aria-expanded="showCharts"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer"
+                    :class="showCharts ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
+                >
+                    <BarChart3 class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{{ showCharts ? 'Tutup Grafik' : 'Lihat Grafik' }}</span>
+                </button>
+            </div>
+
+            <!-- 2. Interactive Charts Section (Collapsible) -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6" v-if="showCharts && chartData && chartData.advNames?.length">
                 <div class="om-panel p-6 space-y-3">
                     <div class="flex items-center justify-between pb-3 border-b border-slate-200">
                         <div class="flex items-center gap-2">
@@ -416,7 +451,7 @@ const volumeChartConfig = computed(() => {
                                 <PieChart class="w-4 h-4" />
                             </div>
                             <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                                Leads Chat vs Closing Order &amp; ROAS
+                                Leads Chat vs Closing Box &amp; ROAS
                             </h3>
                         </div>
                         <div class="flex items-center gap-2">
@@ -434,8 +469,8 @@ const volumeChartConfig = computed(() => {
                 </div>
             </div>
 
-            <!-- 3. Peringkat Advertiser (Default Card + Toggle Tabel, Pagination 20/50/100 & Tombol Detail) -->
-            <div class="om-panel">
+            <!-- 3. Peringkat Advertiser (Tab 1) -->
+            <div v-if="activeSectionTab === 'advertisers'" class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-indigo-600">
                     <div class="flex items-center gap-2.5">
                         <div class="p-2 rounded-xl bg-indigo-100/80 text-indigo-700 shrink-0">
@@ -520,9 +555,9 @@ const volumeChartConfig = computed(() => {
                             <div class="om-card-body">
                                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                                     <div class="om-card-tile">
-                                        <div class="text-[11px] font-bold text-slate-600">Order &amp; Chat</div>
-                                        <div class="text-sm font-extrabold text-slate-900 mt-1">{{ adv.total_orders }} Order</div>
-                                        <div class="text-xs text-indigo-600 font-semibold mt-0.5">{{ formatBox(adv.total_box) }} Box &bull; <span class="text-violet-700 font-mono font-bold">{{ formatPv(adv.total_pv || 0) }} PV</span></div>
+                                        <div class="text-[11px] font-bold text-slate-600">Box &amp; Chat</div>
+                                        <div class="text-sm font-extrabold text-indigo-700 mt-1">{{ formatBox(adv.total_box) }} Box</div>
+                                        <div class="text-xs text-slate-600 mt-0.5">{{ adv.total_orders }} ord &middot; <span class="text-violet-700 font-mono font-bold">{{ formatPv(adv.total_pv || 0) }} PV</span></div>
                                         <div class="text-xs text-sky-700 mt-0.5">{{ adv.total_chats }} Chat</div>
                                         <BoxStatusPills
                                             :delivered="adv.delivered_box"
@@ -615,35 +650,22 @@ const volumeChartConfig = computed(() => {
                                                     <span>Dealer</span>
                                                 </span>
                                             </div>
-                                            <div class="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                                            <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                                                 <span
-                                                    v-if="!adv.is_leader && adv.team_role !== 'leader'"
-                                                    class="px-1.5 py-0.5 rounded font-bold"
-                                                    :class="modalRoleBadgeClass(adv.is_leader || adv.team_role === 'leader', adv.is_junior_dealer)"
-                                                >
-                                                    {{ modalRoleLabel(adv.is_leader || adv.team_role === 'leader', adv.is_junior_dealer) }}
-                                                </span>
-                                                <span
-                                                    class="inline-flex items-center px-2 py-0.5 rounded-full font-bold ring-1 ring-inset"
-                                                    :class="handlingModeBadgeClass(adv.handling_mode)"
-                                                >
-                                                    {{ formatHandlingLabel(adv.handling_mode) }}
-                                                </span>
-                                                <span
-                                                    class="px-1.5 py-0.5 rounded font-bold"
+                                                    class="px-2 py-0.5 rounded-full font-bold"
                                                     :class="cogsTierBadgeClass(adv.cogs_tier)"
                                                 >
-                                                    {{ cogsTierLabel(adv.cogs_tier) }}
+                                                    {{ modalRoleLabel(adv.is_leader || adv.team_role === 'leader', adv.is_junior_dealer) }} &middot; {{ cogsTierLabel(adv.cogs_tier) }}
                                                 </span>
-                                                <span class="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700 font-bold">
-                                                    {{ adv.cs_details?.length || 0 }} CS
+                                                <span class="text-slate-600">
+                                                    {{ formatHandlingLabel(adv.handling_mode) }} ({{ adv.cs_details?.length || 0 }} CS)
                                                 </span>
                                             </div>
                                         </div>
                                     </div>
                                 </td>
                                 <td class="px-4 py-3.5 whitespace-nowrap">
-                                    <div class="font-bold text-slate-900">{{ adv.total_orders }} Order <span class="text-indigo-600">({{ formatBox(adv.total_box) }} Box)</span></div>
+                                    <div class="font-extrabold text-indigo-700">{{ formatBox(adv.total_box) }} Box <span class="font-normal text-slate-600 text-xs">({{ adv.total_orders }} ord)</span></div>
                                     <div class="text-xs font-bold font-mono text-violet-700 mt-0.5">{{ formatPv(adv.total_pv || 0) }} PV</div>
                                     <BoxStatusPills
                                         :delivered="adv.delivered_box"
@@ -719,8 +741,8 @@ const volumeChartConfig = computed(() => {
                 />
             </div>
 
-            <!-- 4. Ringkasan Performa Agregat Tim (Default Card + Toggle Tabel & Tombol Detail) -->
-            <div class="om-panel">
+            <!-- 4. Ringkasan Performa Agregat Tim (Tab 2) -->
+            <div v-else class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-emerald-600">
                     <div class="flex items-center gap-2.5">
                         <div class="p-2 rounded-xl bg-emerald-100/80 text-emerald-700 shrink-0">
@@ -747,7 +769,7 @@ const volumeChartConfig = computed(() => {
                             <div
                                 class="h-1.5 w-full"
                                 :class="idx === 0 && teamPage === 1
-                                    ? 'bg-gradient-to-r from-indigo-500 to-violet-500'
+                                    ? 'bg-indigo-600'
                                     : (team.is_profitable ? 'bg-emerald-500' : 'bg-rose-500')"
                             ></div>
 
@@ -775,9 +797,9 @@ const volumeChartConfig = computed(() => {
                             <div class="om-card-body">
                                 <div class="grid grid-cols-2 gap-2.5">
                                     <div class="om-card-tile">
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Order &amp; Box</div>
-                                        <div class="text-xs font-extrabold text-slate-900 mt-1">{{ team.total_orders }} Order</div>
-                                        <div class="text-[11px] font-bold text-indigo-600 mt-0.5">{{ formatBox(team.total_box) }} Box &bull; <span class="text-violet-700 font-mono">{{ formatPv(team.total_pv || 0) }} PV</span></div>
+                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-600">Box &amp; PV</div>
+                                        <div class="text-xs font-extrabold text-indigo-700 mt-1">{{ formatBox(team.total_box) }} Box</div>
+                                        <div class="text-[11px] font-semibold text-slate-600 mt-0.5">{{ team.total_orders }} ord &middot; <span class="text-violet-700 font-mono font-bold">{{ formatPv(team.total_pv || 0) }} PV</span></div>
                                         <BoxStatusPills
                                             :delivered="team.delivered_box"
                                             :in-process="team.in_process_box"

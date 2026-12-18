@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue';
 import { router, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
+import { useEscapeKey } from '@/composables/useEscapeKey';
 import { formatDate } from '@/utils/date';
 import {
     notifyError,
@@ -29,7 +30,7 @@ import {
     Clock,
     ShieldCheck,
     Copy,
-    Sparkles,
+    X,
 } from 'lucide-vue-next';
 
 export interface GoogleContactAccountInfo {
@@ -168,10 +169,18 @@ const startCounter = ref<number>(1);
 const ignorePhonesText = ref<string>('');
 
 const showSettings = ref<boolean>(false);
+const showAdvancedTemplate = ref<boolean>(false);
+const showExtraTools = ref<boolean>(false);
 const showHistory = ref<boolean>(false);
 const showSetupGuide = ref<boolean>(false);
 const inputSource = ref<'wa_bridge' | 'txt_upload'>('wa_bridge');
 const uploadedTxtFile = ref<File | null>(null);
+
+useEscapeKey(() => {
+    if (showSettings.value && !savingSettings.value) {
+        showSettings.value = false;
+    }
+});
 
 const savingSettings = ref<boolean>(false);
 const previewBusy = ref<boolean>(false);
@@ -577,54 +586,59 @@ function formatTriggerLabel(source: string): string {
 <template>
     <div v-if="canManageWa" class="om-panel">
         <div class="om-panel-header border-l-4 border-l-emerald-600">
-            <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                <UserPlus class="w-4 h-4 text-emerald-600" />
-                Simpan Kontak ke Google Contacts
-            </h3>
+            <div>
+                <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
+                    <UserPlus class="w-4 h-4 text-emerald-600" />
+                    Langkah 3: Simpan Kontak ke Google
+                </h3>
+                <p class="text-[11px] text-slate-500 mt-0.5">
+                    Format aktif: <strong class="font-mono text-indigo-700">{{ activeFormatBadge }}</strong>
+                </p>
+            </div>
 
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                    type="button"
-                    @click="showSettings = true"
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-bold bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-600/20 hover:bg-indigo-100 transition cursor-pointer"
-                    title="Klik untuk mengubah format nama kontak"
-                >
-                    Format: {{ activeFormatBadge }}
-                </button>
                 <span
                     v-if="activeAccount && activeAccount.auto_sync_enabled"
                     class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-600/25 select-none"
                 >
                     <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                    Auto-Save Tiap {{ formatIntervalLabel(activeAccount.auto_sync_interval_minutes) }}
+                    Auto-Save {{ formatIntervalLabel(activeAccount.auto_sync_interval_minutes) }}
                 </span>
                 <span
                     v-else-if="activeAccount"
                     class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-sky-800 ring-1 ring-inset ring-sky-600/25 select-none"
                 >
-                    <span class="w-2 h-2 rounded-full bg-sky-500"></span>
-                    Terhubung (Auto-Save Nonaktif)
+                    Terhubung (Manual)
                 </span>
                 <span
                     v-else
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-dashed border-slate-300 select-none"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 select-none"
                 >
-                    <span class="w-2 h-2 rounded-full bg-slate-400"></span>
                     Belum Terhubung
                 </span>
+
+                <button
+                    type="button"
+                    @click="showSettings = true"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border hover:bg-slate-50 text-xs font-bold transition cursor-pointer"
+                    :class="hasUnsavedSettings ? 'border-amber-400 text-amber-800 bg-amber-50/70' : 'border-slate-300 text-slate-700'"
+                >
+                    <SlidersHorizontal class="w-3.5 h-3.5 text-slate-500" />
+                    Pengaturan
+                </button>
             </div>
         </div>
 
-        <div class="p-5 space-y-4">
+        <div class="p-4 sm:p-5 space-y-4">
             <!-- OAuth flash error -->
             <div v-if="oauthError" class="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2">
                 <AlertTriangle class="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <span>{{ oauthError }}</span>
             </div>
 
-            <!-- 1. Google Account Connection Card -->
+            <!-- 1. Google Account Card -->
             <div
-                class="rounded-xl border p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
+                class="rounded-xl border p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5"
                 :class="activeAccount ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/80'"
             >
                 <div v-if="activeAccount" class="flex items-start gap-3 min-w-0">
@@ -645,24 +659,19 @@ function formatTriggerLabel(source: string): string {
                     <div class="min-w-0 space-y-1">
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="text-xs font-extrabold text-slate-900 truncate">{{ activeAccount.google_email }}</span>
-                            <span class="px-2 py-0.5 rounded-md bg-white border border-emerald-200 text-[10px] font-bold text-emerald-700">
-                                CS: {{ selectedCsName }}
-                            </span>
                             <span class="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-[10px] font-mono font-bold text-indigo-700">
-                                {{ activeAccount.total_saved_contacts }} Total Tersimpan
+                                {{ activeAccount.total_saved_contacts }} Tersimpan
                             </span>
                         </div>
 
-                        <div class="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
-                            <span class="inline-flex items-center gap-1">
-                                <Clock class="w-3.5 h-3.5 text-slate-400" />
-                                Terakhir sinkron: <strong>{{ formatDateTimeWib(activeAccount.last_synced_at) }}</strong>
-                            </span>
+                        <div class="text-xs text-slate-600 flex items-center gap-1">
+                            <Clock class="w-3.5 h-3.5 text-slate-400" />
+                            Sinkron terakhir: <strong>{{ formatDateTimeWib(activeAccount.last_synced_at) }}</strong>
                         </div>
 
                         <div v-if="!activeAccount.has_refresh_token" class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5">
                             <AlertTriangle class="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                            <span>Refresh token tidak tersedia. Klik <strong>Ganti Akun</strong> untuk otorisasi ulang.</span>
+                            <span>Refresh token hilang. Klik <strong>Ganti Akun</strong>.</span>
                         </div>
 
                         <div v-if="activeAccount.last_error" class="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1">
@@ -674,12 +683,12 @@ function formatTriggerLabel(source: string): string {
                 <div v-else class="space-y-1 min-w-0">
                     <div class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
                         <ShieldCheck class="w-4 h-4 text-indigo-600 shrink-0" />
-                        <span>Akun Google Contacts CS ({{ selectedCsName }})</span>
+                        <span>Akun Google Contacts ({{ selectedCsName }})</span>
                     </div>
                     <p class="text-xs text-slate-600">
-                        Hubungkan Gmail HP CS agar nomor WA baru tersimpan langsung ke Google Contacts.
+                        Hubungkan Gmail CS agar nomor WA baru tersimpan otomatis ke HP CS tanpa impor manual.
                     </p>
-                    <div v-if="!googleContactsConfig?.configured" class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+                    <div v-if="!googleContactsConfig?.configured" class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-2 mt-2">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <span class="font-bold">Google OAuth belum aktif di server ini.</span>
                             <button
@@ -687,12 +696,12 @@ function formatTriggerLabel(source: string): string {
                                 @click="showSetupGuide = !showSetupGuide"
                                 class="text-[11px] font-bold text-amber-800 underline hover:text-amber-950 cursor-pointer"
                             >
-                                {{ showSetupGuide ? 'Tutup Panduan' : 'Lihat Cara Setup (1x)' }}
+                                {{ showSetupGuide ? 'Tutup Panduan' : 'Cara Setup (1x)' }}
                             </button>
                         </div>
                         <div v-if="showSetupGuide" class="space-y-1.5 text-[11px] text-amber-900/90 pt-1 border-t border-amber-200/80">
-                            <p>1. Buka Google Cloud Console &rarr; aktifkan <strong>Google People API</strong>.</p>
-                            <p>2. Buat <strong>OAuth Client ID (Web Application)</strong> dengan Authorized Redirect URI:</p>
+                            <p>1. Google Cloud Console &rarr; aktifkan <strong>Google People API</strong>.</p>
+                            <p>2. Tambahkan Authorized Redirect URI ini:</p>
                             <div class="flex items-center gap-1.5 bg-white border border-amber-200 rounded-lg px-2.5 py-1.5">
                                 <code class="font-mono text-[11px] text-slate-800 break-all flex-1">{{ resolvedRedirectUri }}</code>
                                 <button
@@ -703,7 +712,6 @@ function formatTriggerLabel(source: string): string {
                                     <Copy class="w-3 h-3" /> Salin
                                 </button>
                             </div>
-                            <p>3. Isi <code class="font-mono">GOOGLE_CLIENT_ID</code>, <code class="font-mono">GOOGLE_CLIENT_SECRET</code>, dan <code class="font-mono">GOOGLE_REDIRECT_URI</code> di <code class="font-mono">.env</code> lalu jalankan <code class="font-mono">php artisan config:cache</code>.</p>
                         </div>
                     </div>
                 </div>
@@ -712,10 +720,10 @@ function formatTriggerLabel(source: string): string {
                     <a
                         v-if="googleContactsConfig?.configured"
                         :href="connectUrl"
-                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold shadow-xs transition"
+                        class="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold shadow-xs transition"
                         :class="activeAccount
-                            ? 'bg-white border-2 border-slate-300 text-slate-700 hover:bg-slate-100'
-                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'"
+                            ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                            : 'w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white'"
                     >
                         <UserPlus class="w-3.5 h-3.5" />
                         {{ activeAccount ? 'Ganti Akun' : 'Hubungkan Google Contacts' }}
@@ -725,7 +733,7 @@ function formatTriggerLabel(source: string): string {
                         v-if="activeAccount"
                         type="button"
                         @click="showDisconnectModal = true"
-                        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-bold transition cursor-pointer"
+                        class="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-bold transition cursor-pointer"
                     >
                         <Unlink class="w-3.5 h-3.5" />
                         Putuskan
@@ -733,260 +741,106 @@ function formatTriggerLabel(source: string): string {
                 </div>
             </div>
 
-            <!-- 2. Controls & Actions -->
-            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-                <div class="flex flex-wrap items-center gap-2">
-                    <div class="inline-flex rounded-xl bg-slate-100 p-1 gap-1 border border-slate-200">
-                        <button
-                            type="button"
-                            @click="inputSource = 'wa_bridge'"
-                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer"
-                            :class="inputSource === 'wa_bridge' ? 'bg-white text-indigo-700 shadow-2xs border border-indigo-200' : 'text-slate-600 hover:text-slate-900'"
-                        >
-                            <Wifi class="w-3 h-3" /> Dari WA ({{ rangeLabel }})
-                        </button>
-                        <button
-                            type="button"
-                            @click="inputSource = 'txt_upload'"
-                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer"
-                            :class="inputSource === 'txt_upload' ? 'bg-white text-indigo-700 shadow-2xs border border-indigo-200' : 'text-slate-600 hover:text-slate-900'"
-                        >
-                            <Upload class="w-3 h-3" /> Dari File .txt
-                        </button>
-                    </div>
-
-                    <button
-                        type="button"
-                        @click="showSettings = !showSettings"
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border hover:bg-slate-50 text-xs font-semibold transition cursor-pointer"
-                        :class="hasUnsavedSettings ? 'border-amber-400 text-amber-800 bg-amber-50/70' : 'border-slate-300 text-slate-700'"
-                    >
-                        <SlidersHorizontal class="w-3.5 h-3.5" :class="hasUnsavedSettings ? 'text-amber-600' : 'text-slate-500'" />
-                        {{ showSettings ? 'Tutup Format & Pengaturan' : 'Atur Format & Auto-Save' }}
-                    </button>
-
-                    <button
-                        v-if="csRecentItems.length > 0"
-                        type="button"
-                        @click="showHistory = !showHistory"
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer"
-                    >
-                        <History class="w-3.5 h-3.5 text-indigo-600" />
-                        Riwayat ({{ csRecentItems.length }})
-                        <ChevronUp v-if="showHistory" class="w-3 h-3" />
-                        <ChevronDown v-else class="w-3 h-3" />
-                    </button>
+            <!-- 2. Primary Action Bar (2 Clear Actions for Beginners) -->
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div class="text-xs text-slate-600">
+                    Periode dicek: <strong class="text-slate-900">{{ rangeLabel }}</strong>
+                    <span v-if="inputSource === 'txt_upload'" class="ml-1.5 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">Mode File .txt</span>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-2">
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                     <button
                         type="button"
                         @click="runPreview"
                         :disabled="previewBusy || (inputSource === 'wa_bridge' && (!bridgeReachable || !waConnected))"
-                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border-2 border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold shadow-2xs transition cursor-pointer"
+                        class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold transition cursor-pointer"
                     >
-                        <Loader2 v-if="previewBusy" class="w-3.5 h-3.5 animate-spin" />
-                        <Search v-else class="w-3.5 h-3.5" />
-                        {{ previewBusy ? 'Memeriksa...' : 'Cek & Preview Kontak Baru' }}
-                    </button>
-
-                    <button
-                        type="button"
-                        @click="downloadVcfFallback"
-                        :disabled="vcfBusy || (inputSource === 'wa_bridge' && (!bridgeReachable || !waConnected))"
-                        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold transition cursor-pointer"
-                        title="Alternatif unduh file .vcf vCard 3.0"
-                    >
-                        <Loader2 v-if="vcfBusy" class="w-3.5 h-3.5 animate-spin" />
-                        <Download v-else class="w-3.5 h-3.5" />
-                        Unduh .vcf
+                        <Loader2 v-if="previewBusy" class="w-4 h-4 animate-spin" />
+                        <Search v-else class="w-4 h-4" />
+                        {{ previewBusy ? 'Memeriksa...' : 'Cek Kontak Baru' }}
                     </button>
 
                     <button
                         type="button"
                         @click="runSyncToGoogle"
                         :disabled="!activeAccount || syncBusy || (inputSource === 'wa_bridge' && (!bridgeReachable || !waConnected))"
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold shadow-sm transition cursor-pointer"
+                        class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold shadow-xs transition cursor-pointer"
                     >
-                        <Loader2 v-if="syncBusy" class="w-3.5 h-3.5 animate-spin" />
-                        <RefreshCw v-else class="w-3.5 h-3.5" />
-                        {{ syncBusy ? 'Menyimpan ke Google...' : 'Simpan ke Google Contacts' }}
+                        <Loader2 v-if="syncBusy" class="w-4 h-4 animate-spin" />
+                        <RefreshCw v-else class="w-4 h-4" />
+                        {{ syncBusy ? 'Menyimpan...' : 'Simpan ke Google Contacts' }}
                     </button>
                 </div>
             </div>
 
-            <!-- Optional .txt file picker -->
-            <div v-if="inputSource === 'txt_upload'" class="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3.5 space-y-1.5">
-                <label class="block text-xs font-bold text-slate-700">Pilih File .txt Chat WA Mentah</label>
-                <input
-                    type="file"
-                    accept=".txt,text/plain"
-                    @change="handleTxtFileChange"
-                    class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 file:cursor-pointer"
-                />
-            </div>
-
-            <!-- 3. Settings & Flexible Name Format Drawer -->
-            <div v-if="showSettings" class="rounded-xl border border-slate-200 bg-slate-50/90 p-4 space-y-4">
-                <!-- Flexible Contact Name Builder -->
-                <div class="rounded-xl border border-indigo-200/80 bg-white p-3.5 space-y-3">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
-                            <Sparkles class="w-3.5 h-3.5 text-indigo-600" />
-                            <span>Format Nama Kontak Fleksibel</span>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                            <span class="text-[11px] font-semibold text-slate-500">Contoh hasil:</span>
-                            <span
-                                v-for="(sample, idx) in liveFormatSamples"
-                                :key="idx"
-                                class="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 font-mono text-[11px] font-bold text-indigo-700"
-                            >
-                                {{ sample }}
-                            </span>
-                        </div>
-                    </div>
-
-                    <!-- Quick Presets -->
-                    <div class="flex flex-wrap gap-1.5">
-                        <button
-                            v-for="preset in availablePresets"
-                            :key="preset.key"
-                            type="button"
-                            @click="selectPresetTemplate(preset.template)"
-                            class="px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer"
-                            :class="normalizeClientTemplate(nameTemplate) === preset.template
-                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50'"
-                            :title="preset.label"
-                        >
-                            {{ renderTemplateSample(preset.template, namePrefix || 'A', 1, sampleBaseDate) }}
-                        </button>
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
-                        <div class="md:col-span-3">
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Prefix Kode</label>
-                            <input
-                                type="text"
-                                v-model="namePrefix"
-                                maxlength="12"
-                                placeholder="A atau K"
-                                class="w-full text-xs font-mono rounded-xl border-slate-300 py-2 bg-white"
-                            />
-                        </div>
-
-                        <div class="md:col-span-6">
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Pola Nama Kontak (Bisa Edit Bebas)</label>
-                            <input
-                                type="text"
-                                v-model="nameTemplate"
-                                maxlength="80"
-                                placeholder="{PREFIX}{NO}-{DD}/{MM}/{YY}"
-                                class="w-full text-xs font-mono rounded-xl py-2 bg-white"
-                                :class="templateHasCounter ? 'border-slate-300' : 'border-rose-400 focus:border-rose-500 focus:ring-rose-500'"
-                            />
-                        </div>
-
-                        <div class="md:col-span-3">
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Nomor Awal</label>
-                            <input
-                                type="number"
-                                min="1"
-                                v-model.number="startCounter"
-                                :disabled="resetPerDay"
-                                class="w-full text-xs font-mono rounded-xl border-slate-300 py-2 bg-white disabled:bg-slate-100"
-                            />
-                        </div>
-                    </div>
-
-                    <!-- Clickable Token Chips -->
-                    <div class="flex flex-wrap items-center gap-1.5 pt-1">
-                        <span class="text-[11px] font-semibold text-slate-500 mr-1">Sisipkan kode:</span>
-                        <button
-                            v-for="item in TEMPLATE_TOKENS"
-                            :key="item.token"
-                            type="button"
-                            @click="appendToken(item.token)"
-                            class="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-800 font-mono text-[11px] font-semibold border border-slate-200 transition cursor-pointer"
-                            :title="item.hint"
-                        >
-                            + {{ item.token }}
-                        </button>
-                    </div>
-
-                    <div
-                        v-if="!templateHasCounter"
-                        class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-center justify-between gap-2"
-                    >
-                        <span>Pola wajib mengandung <code class="font-mono font-bold">{NO}</code>, <code class="font-mono font-bold">{NO2}</code>, atau <code class="font-mono font-bold">{NO3}</code> agar nomor urut bertambah otomatis.</span>
-                        <button
-                            type="button"
-                            @click="appendToken('{NO}')"
-                            class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                        >
-                            Tambah {NO}
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Auto-Save & Filter Rules -->
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
-                    <label class="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl p-3 cursor-pointer">
-                        <input type="checkbox" v-model="autoSyncEnabled" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
-                        <span class="font-bold text-slate-900">Aktifkan Auto-Save Otomatis</span>
-                    </label>
-
-                    <label class="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl p-3 cursor-pointer">
-                        <input type="checkbox" v-model="onlyPromoLeads" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
-                        <span class="font-bold text-slate-900">Hanya Chat Ber-ID (4&ndash;12 Angka)</span>
-                    </label>
-
-                    <label class="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl p-3 cursor-pointer">
-                        <input type="checkbox" v-model="resetPerDay" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
-                        <span class="font-bold text-slate-900">Reset Nomor Urut Per Tanggal</span>
-                    </label>
-
-                    <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Interval Auto-Save</label>
-                        <select v-model.number="autoSyncInterval" :disabled="!autoSyncEnabled" class="w-full text-xs rounded-xl border-slate-300 py-2 bg-white disabled:bg-slate-100">
-                            <option :value="5">Setiap 5 menit</option>
-                            <option :value="15">Setiap 15 menit</option>
-                            <option :value="30">Setiap 30 menit</option>
-                            <option :value="60">Setiap 1 jam</option>
-                            <option :value="1440">Setiap 24 jam (1 hari)</option>
-                            <option :value="2880">Setiap 48 jam (2 hari)</option>
-                            <option :value="10080">Setiap 1 minggu (7 hari)</option>
-                        </select>
-                    </div>
-
-                    <div class="md:col-span-2">
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Nomor Diabaikan (Opsional)</label>
-                        <textarea
-                            v-model="ignorePhonesText"
-                            rows="2"
-                            placeholder="+6285274325008&#10;+6581234567"
-                            class="w-full text-xs font-mono rounded-xl border-slate-300 bg-white"
-                        ></textarea>
-                    </div>
-                </div>
-
-                <div v-if="activeAccount" class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
-                    <span v-if="hasUnsavedSettings" class="text-xs font-semibold text-amber-700">
-                        Ada perubahan yang belum disimpan untuk Auto-Save otomatis.
-                    </span>
-                    <span v-else class="text-xs text-slate-500">
-                        Pengaturan tersimpan otomatis dipakai saat Auto-Save berjalan.
-                    </span>
+            <!-- Collapsible Extra Tools (.txt source, .vcf export, history toggle) -->
+            <div class="pt-1 border-t border-slate-100">
+                <div class="flex flex-wrap items-center justify-between gap-2">
                     <button
                         type="button"
-                        @click="saveSettings"
-                        :disabled="savingSettings || !templateHasCounter"
-                        class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                        @click="showExtraTools = !showExtraTools"
+                        class="min-h-[36px] inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-indigo-700 cursor-pointer"
                     >
-                        <Loader2 v-if="savingSettings" class="w-3.5 h-3.5 animate-spin" />
-                        {{ savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan' }}
+                        <ChevronUp v-if="showExtraTools" class="w-3.5 h-3.5" />
+                        <ChevronDown v-else class="w-3.5 h-3.5" />
+                        <span>{{ showExtraTools ? 'Sembunyikan Opsi Lain' : 'Opsi Lain (File .txt, Unduh .vcf & Riwayat)' }}</span>
                     </button>
+                </div>
+
+                <div v-if="showExtraTools" class="mt-3 space-y-3 rounded-xl bg-slate-50 border border-slate-200 p-3.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="inline-flex rounded-xl bg-white p-1 gap-1 border border-slate-200">
+                            <button
+                                type="button"
+                                @click="inputSource = 'wa_bridge'"
+                                class="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer"
+                                :class="inputSource === 'wa_bridge' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'"
+                            >
+                                <Wifi class="w-3.5 h-3.5" /> Dari WA Terhubung
+                            </button>
+                            <button
+                                type="button"
+                                @click="inputSource = 'txt_upload'"
+                                class="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer"
+                                :class="inputSource === 'txt_upload' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'"
+                            >
+                                <Upload class="w-3.5 h-3.5" /> Upload File .txt
+                            </button>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                @click="downloadVcfFallback"
+                                :disabled="vcfBusy || (inputSource === 'wa_bridge' && (!bridgeReachable || !waConnected))"
+                                class="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold transition cursor-pointer"
+                            >
+                                <Loader2 v-if="vcfBusy" class="w-3.5 h-3.5 animate-spin" />
+                                <Download v-else class="w-3.5 h-3.5" />
+                                Unduh .vcf Manual
+                            </button>
+
+                            <button
+                                v-if="csRecentItems.length > 0"
+                                type="button"
+                                @click="showHistory = !showHistory"
+                                class="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer"
+                            >
+                                <History class="w-3.5 h-3.5 text-indigo-600" />
+                                Riwayat ({{ csRecentItems.length }})
+                            </button>
+                        </div>
+                    </div>
+
+                    <div v-if="inputSource === 'txt_upload'" class="rounded-xl border border-dashed border-slate-300 bg-white p-3 space-y-1.5">
+                        <label class="block text-xs font-bold text-slate-700">Pilih File .txt Chat WA Mentah</label>
+                        <input
+                            type="file"
+                            accept=".txt,text/plain"
+                            @change="handleTxtFileChange"
+                            class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 file:cursor-pointer"
+                        />
+                    </div>
                 </div>
             </div>
 
@@ -1001,7 +855,7 @@ function formatTriggerLabel(source: string): string {
                 <span>{{ lastSyncBanner.text }}</span>
             </div>
 
-            <!-- 5. Preview / Result Summary & Table -->
+            <!-- 5. Preview / Result Summary (Mobile Cards + Desktop Table) -->
             <div v-if="previewResult" class="rounded-xl border border-slate-200 bg-white overflow-hidden">
                 <div class="p-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                     <div class="text-xs font-extrabold text-slate-800">
@@ -1041,13 +895,30 @@ function formatTriggerLabel(source: string): string {
                         <span class="text-[11px] text-amber-700 block">Tanpa ID</span>
                         <strong class="font-mono text-amber-800">{{ previewResult.skipped_non_promo }}</strong>
                     </div>
-                    <div class="rounded-lg bg-indigo-50/80 border border-indigo-200 px-2.5 py-2">
+                    <div class="rounded-lg bg-indigo-50/80 border border-indigo-200 px-2.5 py-2 col-span-2 sm:col-span-1">
                         <span class="text-[11px] text-indigo-700 block">Siap Disave</span>
                         <strong class="font-mono text-indigo-800">{{ previewResult.unsaved_count }}</strong>
                     </div>
                 </div>
 
-                <div v-if="previewResult.items?.length > 0" class="max-h-64 overflow-auto border-t border-slate-200">
+                <!-- Mobile Preview Cards -->
+                <div v-if="previewResult.items?.length > 0" class="md:hidden divide-y divide-slate-100 border-t border-slate-200 max-h-80 overflow-auto">
+                    <div v-for="item in previewResult.items" :key="`mp-${item.phone}-${item.assigned_name}`" class="p-3.5 space-y-1 text-xs">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-mono font-bold text-indigo-700">{{ item.assigned_name }}</span>
+                            <span class="font-mono text-[11px] text-slate-500">{{ formatDate(item.chat_date) }} {{ item.first_time }}</span>
+                        </div>
+                        <div class="font-mono font-semibold text-slate-900">
+                            {{ item.phone }}
+                            <span v-if="item.country_code" class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-sans font-bold text-slate-600">{{ item.country_code }}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500">
+                            ID: <strong class="font-mono text-slate-700">{{ item.detected_lead_id || '-' }}</strong> &bull; WA: {{ item.original_wa_name || '-' }}
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="previewResult.items?.length > 0" class="hidden md:block max-h-64 overflow-auto border-t border-slate-200">
                     <table class="w-full text-left text-xs">
                         <thead class="bg-slate-50 text-[10px] uppercase text-slate-500 font-bold sticky top-0 border-b border-slate-200">
                             <tr>
@@ -1088,11 +959,32 @@ function formatTriggerLabel(source: string): string {
             <div v-if="showHistory && csRecentItems.length > 0" class="rounded-xl border border-slate-200 bg-white overflow-hidden">
                 <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                     <span class="text-xs font-extrabold text-slate-800">
-                        Riwayat Kontak Tersimpan ke Google Contacts ({{ selectedCsName }})
+                        Riwayat Tersimpan ({{ selectedCsName }})
                     </span>
                     <span class="text-[11px] text-slate-500">{{ csRecentItems.length }} terbaru</span>
                 </div>
-                <div class="max-h-60 overflow-auto">
+
+                <!-- Mobile History Cards -->
+                <div class="md:hidden divide-y divide-slate-100 max-h-72 overflow-auto">
+                    <div v-for="row in csRecentItems" :key="`mh-${row.id}`" class="p-3.5 space-y-1 text-xs">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-mono font-bold text-indigo-700">{{ row.assigned_name }}</span>
+                            <span
+                                class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                :class="row.status === 'saved' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'"
+                            >
+                                {{ row.status === 'saved' ? 'Tersimpan' : 'Gagal' }}
+                            </span>
+                        </div>
+                        <div class="font-mono text-slate-900">{{ row.customer_phone }}</div>
+                        <div class="flex items-center justify-between text-[11px] text-slate-500">
+                            <span>{{ formatTriggerLabel(row.trigger_source) }}</span>
+                            <span class="font-mono">{{ formatDateTimeWib(row.synced_at) }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="hidden md:block max-h-60 overflow-auto">
                     <table class="w-full text-left text-xs">
                         <thead class="bg-slate-50/70 text-[10px] uppercase text-slate-500 font-bold sticky top-0 border-b border-slate-200">
                             <tr>
@@ -1129,6 +1021,207 @@ function formatTriggerLabel(source: string): string {
                             </tr>
                         </tbody>
                     </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Settings Modal (Beginner Presets + Collapsible Advanced Mode) -->
+        <div
+            v-if="showSettings"
+            @click.self="!savingSettings && (showSettings = false)"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pengaturan Simpan Kontak Google"
+            class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs sm:p-4"
+        >
+            <div class="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
+                    <div>
+                        <h3 class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                            <SlidersHorizontal class="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                            <span>Pengaturan Simpan Kontak</span>
+                        </h3>
+                        <p class="text-[11px] text-slate-500 mt-0.5">
+                            Pilih contoh format nama kontak dan jadwalkan Auto-Save jika perlu.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        @click="showSettings = false"
+                        aria-label="Tutup pengaturan"
+                        class="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200/70 cursor-pointer"
+                    >
+                        <X class="w-4 h-4" />
+                    </button>
+                </div>
+
+                <div class="flex-1 overflow-auto p-5 space-y-4">
+                    <!-- Format Preset Picker (Simple for beginners) -->
+                    <div class="rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-4 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-xs font-extrabold text-slate-900">1. Pilih Gaya Nama Kontak</span>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span
+                                    v-for="(sample, idx) in liveFormatSamples.slice(0, 2)"
+                                    :key="idx"
+                                    class="px-2 py-0.5 rounded-md bg-white border border-indigo-200 font-mono text-[11px] font-bold text-indigo-700"
+                                >
+                                    {{ sample }}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            <button
+                                v-for="preset in availablePresets"
+                                :key="preset.key"
+                                type="button"
+                                @click="selectPresetTemplate(preset.template)"
+                                class="min-h-[44px] px-3 py-2 rounded-xl text-left border transition cursor-pointer"
+                                :class="normalizeClientTemplate(nameTemplate) === preset.template
+                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'"
+                            >
+                                <div class="text-xs font-mono font-bold">
+                                    {{ renderTemplateSample(preset.template, namePrefix || 'A', 1, sampleBaseDate) }}
+                                </div>
+                                <div class="text-[10px] opacity-80 truncate">{{ preset.label }}</div>
+                            </button>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
+                            <div>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Awalan Huruf (Prefix)</label>
+                                <input
+                                    type="text"
+                                    v-model="namePrefix"
+                                    maxlength="12"
+                                    placeholder="A atau K"
+                                    class="w-full min-h-[42px] text-xs font-mono rounded-xl border-slate-300 py-2 bg-white"
+                                />
+                            </div>
+
+                            <label class="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl px-3 py-2.5 sm:mt-5 cursor-pointer min-h-[42px]">
+                                <input type="checkbox" v-model="resetPerDay" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                                <span class="font-bold text-slate-800">Reset nomor mulai 1 setiap hari</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Auto-Save Rules -->
+                    <div class="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs">
+                        <div class="font-extrabold text-slate-900">2. Jadwal &amp; Penyaringan</div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label class="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3 cursor-pointer min-h-[44px]">
+                                <input type="checkbox" v-model="autoSyncEnabled" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
+                                <span class="font-bold text-slate-900">Aktifkan Auto-Save Otomatis</span>
+                            </label>
+
+                            <select v-model.number="autoSyncInterval" :disabled="!autoSyncEnabled" class="min-h-[44px] text-xs rounded-xl border-slate-300 py-2 bg-white disabled:bg-slate-100 font-semibold">
+                                <option :value="1440">Jalan tiap 24 jam (1 hari)</option>
+                                <option :value="2880">Jalan tiap 48 jam (2 hari)</option>
+                                <option :value="10080">Jalan tiap 1 minggu (7 hari)</option>
+                                <option :value="60">Jalan tiap 1 jam</option>
+                                <option :value="30">Jalan tiap 30 menit</option>
+                                <option :value="15">Jalan tiap 15 menit</option>
+                                <option :value="5">Jalan tiap 5 menit</option>
+                            </select>
+                        </div>
+
+                        <label class="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3 cursor-pointer min-h-[44px]">
+                            <input type="checkbox" v-model="onlyPromoLeads" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
+                            <span class="font-bold text-slate-900">Hanya simpan chat prospek ber-ID (4 sampai 12 angka)</span>
+                        </label>
+                    </div>
+
+                    <!-- Collapsible Advanced Section -->
+                    <div class="border border-slate-200 rounded-xl overflow-hidden">
+                        <button
+                            type="button"
+                            @click="showAdvancedTemplate = !showAdvancedTemplate"
+                            class="w-full px-4 py-3 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-xs font-bold text-slate-700 cursor-pointer"
+                        >
+                            <span>Pengaturan Lanjutan (Pola Custom &amp; Nomor Diabaikan)</span>
+                            <ChevronUp v-if="showAdvancedTemplate" class="w-4 h-4" />
+                            <ChevronDown v-else class="w-4 h-4" />
+                        </button>
+
+                        <div v-if="showAdvancedTemplate" class="p-4 space-y-3 bg-white text-xs border-t border-slate-200">
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div class="sm:col-span-2">
+                                    <label class="block text-xs font-bold text-slate-700 mb-1">Pola Custom</label>
+                                    <input
+                                        type="text"
+                                        v-model="nameTemplate"
+                                        maxlength="80"
+                                        class="w-full text-xs font-mono rounded-xl py-2 bg-white"
+                                        :class="templateHasCounter ? 'border-slate-300' : 'border-rose-400'"
+                                    />
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-bold text-slate-700 mb-1">Nomor Awal</label>
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        v-model.number="startCounter"
+                                        :disabled="resetPerDay"
+                                        class="w-full text-xs font-mono rounded-xl border-slate-300 py-2 bg-white disabled:bg-slate-100"
+                                    />
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <button
+                                    v-for="item in TEMPLATE_TOKENS"
+                                    :key="item.token"
+                                    type="button"
+                                    @click="appendToken(item.token)"
+                                    class="px-2 py-1 rounded-md bg-slate-100 hover:bg-indigo-100 text-slate-700 font-mono text-[11px] font-semibold border border-slate-200 cursor-pointer"
+                                    :title="item.hint"
+                                >
+                                    + {{ item.token }}
+                                </button>
+                            </div>
+
+                            <div v-if="!templateHasCounter" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-center justify-between gap-2">
+                                <span>Wajib ada <code class="font-mono font-bold">{NO}</code>.</span>
+                                <button type="button" @click="appendToken('{NO}')" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold cursor-pointer">
+                                    Tambah {NO}
+                                </button>
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Daftar Nomor Diabaikan (1 per baris)</label>
+                                <textarea
+                                    v-model="ignorePhonesText"
+                                    rows="2"
+                                    placeholder="+6285274325008"
+                                    class="w-full text-xs font-mono rounded-xl border-slate-300 bg-white"
+                                ></textarea>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2">
+                    <button
+                        type="button"
+                        @click="showSettings = false"
+                        class="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200/70 cursor-pointer"
+                    >
+                        Batal
+                    </button>
+                    <button
+                        v-if="activeAccount"
+                        type="button"
+                        @click="saveSettings(); showSettings = false"
+                        :disabled="savingSettings || !templateHasCounter"
+                        class="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                    >
+                        <Loader2 v-if="savingSettings" class="w-3.5 h-3.5 animate-spin" />
+                        {{ savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan' }}
+                    </button>
                 </div>
             </div>
         </div>

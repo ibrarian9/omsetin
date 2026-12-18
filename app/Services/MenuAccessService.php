@@ -96,14 +96,14 @@ class MenuAccessService
                 'label' => 'Scorecard CS',
                 'group' => 'Performa & Master',
                 'route_name' => 'performance.members',
-                'description' => 'Scorecard anggota CS & Advertiser per tim',
+                'description' => 'Scorecard performa CS dan PV penjual berbasis Box',
             ],
             [
                 'key' => 'analytics_products_regions',
                 'label' => 'Produk & Wilayah',
                 'group' => 'Performa & Master',
                 'route_name' => 'analytics.products-regions',
-                'description' => 'Analisa produk terlaris, repeat, return, & persebaran wilayah',
+                'description' => 'Analisa produk terlaris, repeat, return, dan persebaran wilayah berbasis Box',
             ],
             [
                 'key' => 'teams',

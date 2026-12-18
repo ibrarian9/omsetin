@@ -69,14 +69,14 @@ function formatServerLinkLabel(rawLabel: string): string {
                 Menampilkan <strong class="text-slate-900">{{ from || 0 }}–{{ to || 0 }}</strong> dari <strong class="text-slate-900">{{ total }}</strong> {{ itemLabel }}
             </span>
 
-            <div class="inline-flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200 shadow-2xs">
-                <span class="text-[11px] font-semibold text-slate-500">Tampilkan:</span>
+            <div class="inline-flex items-center gap-1 bg-white px-2.5 py-1 rounded-xl border border-slate-200 shadow-2xs">
+                <span class="text-[11px] font-semibold text-slate-500 mr-0.5">Tampilkan:</span>
                 <button
                     v-for="opt in perPageOptions"
                     :key="opt"
                     type="button"
                     @click="emit('update:perPage', opt)"
-                    class="px-2 py-0.5 rounded-lg text-[11px] font-bold transition cursor-pointer"
+                    class="min-h-[36px] sm:min-h-0 min-w-[32px] sm:min-w-0 px-2.5 sm:px-2 py-1 sm:py-0.5 rounded-lg text-[11px] font-bold transition cursor-pointer"
                     :class="Number(perPage) === opt
                         ? 'bg-indigo-600 text-white shadow-2xs'
                         : 'text-slate-600 hover:bg-slate-100'"
@@ -92,7 +92,7 @@ function formatServerLinkLabel(rawLabel: string): string {
                 type="button"
                 @click="emit('update:currentPage', Math.max(1, currentPage - 1))"
                 :disabled="currentPage <= 1"
-                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer transition"
+                class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer transition"
             >
                 <ChevronLeft class="w-3.5 h-3.5" />
                 <span>Prev</span>
@@ -104,7 +104,7 @@ function formatServerLinkLabel(rawLabel: string): string {
                     v-else
                     type="button"
                     @click="emit('update:currentPage', item)"
-                    class="min-w-[30px] h-8 px-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                    class="min-w-[38px] sm:min-w-[30px] h-10 sm:h-8 px-2 rounded-xl text-xs font-bold transition cursor-pointer"
                     :class="item === currentPage
                         ? 'bg-indigo-600 text-white shadow-xs'
                         : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'"
@@ -117,7 +117,7 @@ function formatServerLinkLabel(rawLabel: string): string {
                 type="button"
                 @click="emit('update:currentPage', Math.min(totalPages, currentPage + 1))"
                 :disabled="currentPage >= totalPages"
-                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer transition"
+                class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer transition"
             >
                 <span>Next</span>
                 <ChevronRight class="w-3.5 h-3.5" />
@@ -131,7 +131,7 @@ function formatServerLinkLabel(rawLabel: string): string {
                     v-if="link.url"
                     :href="link.url"
                     preserve-scroll
-                    class="px-3 py-1.5 text-xs rounded-xl border font-semibold transition"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center px-3 py-1.5 text-xs rounded-xl border font-semibold transition"
                     :class="link.active
                         ? 'bg-indigo-600 text-white border-indigo-600 font-bold shadow-xs'
                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'"
@@ -140,7 +140,7 @@ function formatServerLinkLabel(rawLabel: string): string {
                 </Link>
                 <span
                     v-else
-                    class="px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
                 >
                     {{ formatServerLinkLabel(link.label) }}
                 </span>

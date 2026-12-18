@@ -173,16 +173,16 @@ const emit = defineEmits<{
                     {{ liveSession.last_error }}
                 </div>
 
-                <div class="w-full pt-1 flex flex-wrap items-center justify-center gap-2">
+                <div class="w-full pt-1 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-2">
                     <button
                         v-if="liveSession.status !== 'connected'"
                         type="button"
                         :disabled="connectBusy"
                         @click="emit('connect', liveSession.status === 'error' || liveSession.status === 'qr')"
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                        class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
                     >
-                        <Loader2 v-if="connectBusy" class="w-3.5 h-3.5 animate-spin" />
-                        <QrCode v-else class="w-3.5 h-3.5" />
+                        <Loader2 v-if="connectBusy" class="w-4 h-4 animate-spin" />
+                        <QrCode v-else class="w-4 h-4" />
                         {{ liveSession.status === 'qr' ? 'Buat QR Baru' : liveSession.status === 'error' ? 'Scan QR Baru' : liveSession.status === 'connecting' ? 'Muat Ulang Koneksi' : 'Hubungkan WA Business' }}
                     </button>
 
@@ -191,7 +191,7 @@ const emit = defineEmits<{
                         type="button"
                         :disabled="connectBusy"
                         @click="emit('connect', false)"
-                        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-50 border-2 border-sky-300 hover:bg-sky-100 text-sky-800 text-xs font-bold shadow-xs transition cursor-pointer"
+                        class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-300 hover:bg-sky-100 text-sky-800 text-xs font-bold transition cursor-pointer"
                     >
                         Sambung Ulang
                     </button>
@@ -200,35 +200,33 @@ const emit = defineEmits<{
                         type="button"
                         :disabled="pollingBusy"
                         @click="emit('refresh')"
-                        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border-2 border-slate-300 hover:bg-slate-100 disabled:opacity-60 text-slate-700 text-xs font-bold shadow-xs transition cursor-pointer"
+                        class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-60 text-slate-700 text-xs font-bold transition cursor-pointer"
                     >
                         <RefreshCw class="w-3.5 h-3.5" :class="pollingBusy ? 'animate-spin' : ''" />
                         {{ pollingBusy ? 'Memeriksa...' : 'Cek Status' }}
                     </button>
 
-                    <button
-                        v-if="liveSession.status === 'connected'"
-                        type="button"
-                        :disabled="connectBusy || disconnectBusy"
-                        @click="emit('connect', true)"
-                        title="Buat QR baru tanpa menghapus data chat yang sudah tersimpan untuk menarik ulang pesan terbaru dari HP"
-                        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-800 border-2 border-amber-300 hover:bg-amber-100 disabled:opacity-50 text-xs font-bold shadow-xs transition cursor-pointer"
-                    >
-                        <Loader2 v-if="connectBusy" class="w-3.5 h-3.5 animate-spin" />
-                        <QrCode v-else class="w-3.5 h-3.5" />
-                        Scan QR Ulang
-                    </button>
-
-                    <button
-                        v-if="liveSession.status !== 'disconnected' || Boolean(liveSession.cs_phone)"
-                        type="button"
-                        :disabled="disconnectBusy"
-                        @click="emit('disconnect')"
-                        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 text-rose-700 border-2 border-rose-300 hover:bg-rose-100 text-xs font-bold shadow-xs transition cursor-pointer"
-                    >
-                        <WifiOff class="w-3.5 h-3.5" />
-                        Putuskan
-                    </button>
+                    <div v-if="liveSession.status === 'connected' || Boolean(liveSession.cs_phone)" class="w-full flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <button
+                            v-if="liveSession.status === 'connected'"
+                            type="button"
+                            :disabled="connectBusy || disconnectBusy"
+                            @click="emit('connect', true)"
+                            class="min-h-[36px] text-xs font-semibold text-amber-700 hover:text-amber-900 underline underline-offset-2 transition cursor-pointer disabled:opacity-50"
+                        >
+                            Scan QR Ulang
+                        </button>
+                        <button
+                            v-if="liveSession.status !== 'disconnected' || Boolean(liveSession.cs_phone)"
+                            type="button"
+                            :disabled="disconnectBusy"
+                            @click="emit('disconnect')"
+                            class="min-h-[36px] inline-flex items-center gap-1 text-xs font-semibold text-rose-700 hover:text-rose-900 underline underline-offset-2 transition cursor-pointer disabled:opacity-50"
+                        >
+                            <WifiOff class="w-3.5 h-3.5" />
+                            Putuskan
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>

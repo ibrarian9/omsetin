@@ -350,8 +350,8 @@ class FinancialSystemTest extends TestCase
         $this->assertDatabaseHas('orders', [
             'advertiser_user_id' => $adv2->id,
             'cs_user_id' => $adv2->id,
-            'cogs_tier' => 'entry_dealer',
-            'cogs_total' => (float) $bundle->entry_dealer_cogs,
+            'cogs_tier' => 'junior_dealer',
+            'cogs_total' => (float) $bundle->junior_dealer_cogs,
         ]);
 
         // Verifikasi menu Input Budget Iklan Harian menampilkan penjualan, profit & margin produk per advertiser pada detail
@@ -382,7 +382,7 @@ class FinancialSystemTest extends TestCase
         );
     }
 
-    public function test_entry_dealer_for_team_leader_and_advertiser_while_junior_dealer_for_jd(): void
+    public function test_entry_dealer_for_team_leader_while_junior_dealer_for_advertiser_and_jd(): void
     {
         $this->seed([
             \Database\Seeders\MasterDataSeeder::class,
@@ -403,22 +403,22 @@ class FinancialSystemTest extends TestCase
 
         $calculator = new OrderFinancialCalculator();
 
-        // 1. Ketua Tim -> Entry Dealer (481.000, modal tim/dealer)
+        // 1. Ketua Tim / Upline -> Entry Dealer (481.000)
         $leaderRes = $calculator->resolveBundleCogs($bundle, $team, $leader->id);
         $this->assertEquals('entry_dealer', $leaderRes['tier']);
         $this->assertEquals(481000.00, $leaderRes['cogs']);
 
-        // 2. Advertiser Biasa (Modal Tim / Dealer, bukan JD) -> Entry Dealer (481.000, tidak setara JD)
+        // 2. Advertiser Biasa (non-leader, bukan JD) -> Tagihan JD / Junior Dealer (511.000)
         $advRes = $calculator->resolveBundleCogs($bundle, $team, $advertiser->id);
-        $this->assertEquals('entry_dealer', $advRes['tier']);
-        $this->assertEquals(481000.00, $advRes['cogs']);
+        $this->assertEquals('junior_dealer', $advRes['tier']);
+        $this->assertEquals(511000.00, $advRes['cogs']);
 
         // 3. Junior Dealer / JD (Modal Sendiri) -> Junior Dealer (511.000)
         $jdRes = $calculator->resolveBundleCogs($bundle, $team, $juniorDealer->id);
         $this->assertEquals('junior_dealer', $jdRes['tier']);
         $this->assertEquals(511000.00, $jdRes['cogs']);
 
-        // 4. Verifikasi single POST /orders untuk Ketua Tim, Advertiser (Modal Tim), & Junior Dealer (Modal Sendiri)
+        // 4. Verifikasi single POST /orders untuk Ketua Tim, Advertiser Biasa (Tagihan JD), & JD (Modal Sendiri)
         $this->actingAs($owner)->post('/orders', [
             'team_id' => $team->id,
             'order_date' => '2026-11-25',
@@ -437,7 +437,7 @@ class FinancialSystemTest extends TestCase
         $this->actingAs($owner)->post('/orders', [
             'team_id' => $team->id,
             'order_date' => '2026-11-25',
-            'customer_name' => 'Single Order Advertiser Modal Tim',
+            'customer_name' => 'Single Order Advertiser Tagihan JD',
             'customer_phone' => '081277770002',
             'cs_user_id' => $cs->id,
             'advertiser_user_id' => $advertiser->id,
@@ -471,10 +471,11 @@ class FinancialSystemTest extends TestCase
             'jd_payout_status' => 'belum_sampai',
         ]);
 
+        // Advertiser non-JD tetap memakai tarif junior_dealer (511.000) dan TIDAK masuk pencairan JD
         $this->assertDatabaseHas('orders', [
             'advertiser_user_id' => $advertiser->id,
-            'cogs_tier' => 'entry_dealer',
-            'cogs_total' => 481000.00,
+            'cogs_tier' => 'junior_dealer',
+            'cogs_total' => 511000.00,
             'jd_payout_status' => 'belum_sampai',
         ]);
 
@@ -1530,6 +1531,63 @@ TXT;
                 ->where('stats.inProcessBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
                 ->where('stats.returnBox', fn ($v) => abs((float) $v - 0.2) < 0.0001)
             );
+    }
+
+    public function test_recalculate_advertiser_jd_cogs_action_updates_historical_orders_and_snapshots(): void
+    {
+        $this->seed([
+            \Database\Seeders\MasterDataSeeder::class,
+            \Database\Seeders\UserAndTeamSeeder::class,
+        ]);
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $owner = User::where('global_role', 'owner')->firstOrFail();
+        $advNabila = User::where('email', 'adv-nabila@gmail.com')->firstOrFail();
+        $csViona = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $bundle = ProductBundle::where('code', '1-BOX-DVN')->firstOrFail();
+        $courier = Courier::firstOrFail();
+        $payment = PaymentMethod::where('code', 'TRANSFER')->firstOrFail();
+
+        $this->actingAs($owner)->post('/orders', [
+            'team_id' => $team->id,
+            'order_date' => '2026-11-28',
+            'customer_name' => 'Histori Adv Old Tier',
+            'customer_phone' => '081288889999',
+            'cs_user_id' => $csViona->id,
+            'advertiser_user_id' => $advNabila->id,
+            'closing_type' => 'O',
+            'product_bundle_id' => $bundle->id,
+            'courier_id' => $courier->id,
+            'payment_method_id' => $payment->id,
+            'shipping_cost' => 15000,
+            'shipping_status' => 'terkirim',
+        ])->assertRedirect('/orders');
+
+        $order = \App\Models\Order::withoutGlobalScopes()
+            ->where('advertiser_user_id', $advNabila->id)
+            ->where('order_date', '2026-11-28')
+            ->firstOrFail();
+
+        // Simulasikan histori lama yang masih memakai entry_dealer (481.000)
+        $order->update([
+            'cogs_tier' => 'entry_dealer',
+            'cogs_total' => 481000,
+            'gross_profit' => 659000 - 481000 - 15000,
+        ]);
+
+        $this->artisan('orders:sync-advertiser-jd-cogs', ['--dry-run' => true])
+            ->assertExitCode(0);
+
+        $this->assertSame('entry_dealer', $order->fresh()->cogs_tier);
+
+        $this->artisan('orders:sync-advertiser-jd-cogs', ['--team' => $team->id])
+            ->assertExitCode(0);
+
+        $freshOrder = $order->fresh();
+        $this->assertSame('junior_dealer', $freshOrder->cogs_tier);
+        $this->assertSame((float) $bundle->junior_dealer_cogs, (float) $freshOrder->cogs_total);
+        $this->assertSame((float) $bundle->selling_price - (float) $bundle->junior_dealer_cogs - 15000.0, (float) $freshOrder->gross_profit);
+        $this->assertSame('belum_sampai', $freshOrder->jd_payout_status);
     }
 }
 

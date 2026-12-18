@@ -7,6 +7,7 @@ use App\Models\AdDailyMetric;
 use App\Models\DailyFinancialSnapshot;
 use App\Models\Order;
 use App\Models\Team;
+use App\Models\TeamUser;
 use App\Models\User;
 use Illuminate\Support\Collection;
 
@@ -263,26 +264,35 @@ class AdDailyAnalysisQueryService
                         'is_junior_dealer' => $isJd,
                         'is_cs' => (bool) $u->pivot->is_cs,
                         'handling_mode' => $u->pivot->handling_mode ?? 'shared_cs',
-                        'cogs_tier' => $isJd ? 'junior_dealer' : 'entry_dealer',
+                        'cogs_tier' => $isLeader ? 'entry_dealer' : 'junior_dealer',
                     ];
                 })
                 ->values();
         }
 
+        $leaderIds = TeamUser::where('team_role', 'leader')
+            ->where('is_active', true)
+            ->pluck('user_id')
+            ->flip();
+
         return User::query()
             ->advertiserMembersForTeam(null)
             ->orderBy('name')
             ->get(['id', 'name', 'cs_code'])
-            ->map(fn ($u) => [
-                'id' => $u->id,
-                'name' => $u->name,
-                'cs_code' => $u->cs_code,
-                'team_role' => 'advertiser',
-                'is_junior_dealer' => false,
-                'is_cs' => false,
-                'handling_mode' => 'shared_cs',
-                'cogs_tier' => 'entry_dealer',
-            ]);
+            ->map(function ($u) use ($leaderIds) {
+                $isLeader = $leaderIds->has($u->id);
+
+                return [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'cs_code' => $u->cs_code,
+                    'team_role' => $isLeader ? 'leader' : 'advertiser',
+                    'is_junior_dealer' => false,
+                    'is_cs' => false,
+                    'handling_mode' => 'shared_cs',
+                    'cogs_tier' => $isLeader ? 'entry_dealer' : 'junior_dealer',
+                ];
+            });
     }
 
     /**

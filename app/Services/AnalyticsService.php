@@ -147,6 +147,10 @@ class AnalyticsService
         $followupOrders = 0;
         $newOrders = 0;
         $filledProvinceOrders = 0;
+        $newBoxSum = 0.0;
+        $followupBoxSum = 0.0;
+        $repeatBoxSum = 0.0;
+        $filledProvinceBoxSum = 0.0;
 
         $query->chunkById(500, function (Collection $chunk) use (
             &$orders,
@@ -165,40 +169,49 @@ class AnalyticsService
             &$repeatOrders,
             &$followupOrders,
             &$newOrders,
-            &$filledProvinceOrders
+            &$filledProvinceOrders,
+            &$newBoxSum,
+            &$followupBoxSum,
+            &$repeatBoxSum,
+            &$filledProvinceBoxSum
         ) {
             foreach ($chunk as $order) {
                 $orders->push($order);
                 $totalOrders++;
+                $orderBox = (float) $order->total_box;
                 $grossProfitSum += (float) $order->gross_profit;
 
                 if ($order->shipping_status === 'return') {
                     $returnOrders++;
-                    $returnBoxSum += (float) $order->total_box;
+                    $returnBoxSum += $orderBox;
                     $returnPvSum += (int) $order->total_pv;
                 } else {
-                    $totalBoxSum += (float) $order->total_box;
+                    $totalBoxSum += $orderBox;
                     $totalPvSum += (int) $order->total_pv;
                     $grossRevenueSum += (float) $order->gross_revenue;
                     if ($order->shipping_status === 'terkirim') {
-                        $deliveredBoxSum += (float) $order->total_box;
+                        $deliveredBoxSum += $orderBox;
                         $deliveredPvSum += (int) $order->total_pv;
                     } else {
-                        $inProcessBoxSum += (float) $order->total_box;
+                        $inProcessBoxSum += $orderBox;
                         $inProcessPvSum += (int) $order->total_pv;
                     }
                 }
 
                 if ($order->closing_type === 'O') {
                     $newOrders++;
+                    $newBoxSum += $orderBox;
                 } elseif (in_array($order->closing_type, ['F', 'F_DB'], true)) {
                     $followupOrders++;
+                    $followupBoxSum += $orderBox;
                 } elseif (in_array($order->closing_type, ['R', 'R_DB'], true)) {
                     $repeatOrders++;
+                    $repeatBoxSum += $orderBox;
                 }
 
                 if (trim((string) ($order->customer?->province ?? '')) !== '') {
                     $filledProvinceOrders++;
+                    $filledProvinceBoxSum += $orderBox;
                 }
             }
         });
@@ -211,9 +224,18 @@ class AnalyticsService
         $regionsByCity = $this->aggregateRegions($orders, 'city');
         $regionsBySubdistrict = $this->aggregateRegions($orders, 'subdistrict');
 
+        $allBoxSum = round($totalBoxSum + $returnBoxSum, 2);
         $topProduct = $products[0] ?? null;
-        $topRepeatProduct = collect($products)->sortByDesc('closing_R')->first();
-        $highestReturnProduct = collect($products)->filter(fn ($p) => $p['return_orders'] > 0)->sortByDesc('return_orders')->first();
+        $topRepeatProduct = collect($products)
+            ->sort(fn ($a, $b) => ($b['closing_box_R'] <=> $a['closing_box_R'])
+                ?: ($b['closing_R'] <=> $a['closing_R'])
+                ?: ($b['gross_revenue'] <=> $a['gross_revenue']))
+            ->first();
+        $highestReturnProduct = collect($products)
+            ->filter(fn ($p) => $p['return_box'] > 0 || $p['return_orders'] > 0)
+            ->sort(fn ($a, $b) => ($b['return_box'] <=> $a['return_box'])
+                ?: ($b['return_orders'] <=> $a['return_orders']))
+            ->first();
         $topProvince = collect($regionsByProvince)->first(fn ($r) => !$r['is_missing']) ?? ($regionsByProvince[0] ?? null);
 
         // Release temporary collections & caches immediately for Octane worker memory hygiene
@@ -225,6 +247,7 @@ class AnalyticsService
             'summary' => [
                 'total_orders' => $totalOrders,
                 'total_box' => round($totalBoxSum, 2),
+                'all_box' => $allBoxSum,
                 'delivered_box' => round($deliveredBoxSum, 2),
                 'in_process_box' => round($inProcessBoxSum, 2),
                 'return_box' => round($returnBoxSum, 2),
@@ -238,19 +261,29 @@ class AnalyticsService
                 'followup_orders' => $followupOrders,
                 'repeat_orders' => $repeatOrders,
                 'repeat_rate' => $totalOrders > 0 ? round(($repeatOrders / $totalOrders) * 100, 1) : 0.0,
+                'new_box' => round($newBoxSum, 2),
+                'followup_box' => round($followupBoxSum, 2),
+                'repeat_box' => round($repeatBoxSum, 2),
+                'repeat_box_rate' => $allBoxSum > 0 ? round(($repeatBoxSum / $allBoxSum) * 100, 1) : 0.0,
                 'return_orders' => $returnOrders,
                 'return_rate' => $totalOrders > 0 ? round(($returnOrders / $totalOrders) * 100, 1) : 0.0,
+                'return_box_rate' => $allBoxSum > 0 ? round(($returnBoxSum / $allBoxSum) * 100, 1) : 0.0,
                 'unique_products_count' => count($products),
                 'unique_provinces_count' => collect($regionsByProvince)->where('is_missing', false)->count(),
                 'province_coverage_rate' => $totalOrders > 0 ? round(($filledProvinceOrders / $totalOrders) * 100, 1) : 0.0,
+                'province_box_coverage_rate' => $allBoxSum > 0 ? round(($filledProvinceBoxSum / $allBoxSum) * 100, 1) : 0.0,
                 'top_product_name' => $topProduct['label'] ?? '-',
                 'top_product_orders' => $topProduct['orders_count'] ?? 0,
-                'top_repeat_product_name' => ($topRepeatProduct['closing_R'] ?? 0) > 0 ? $topRepeatProduct['label'] : '-',
+                'top_product_box' => $topProduct['box_qty'] ?? 0,
+                'top_repeat_product_name' => (($topRepeatProduct['closing_box_R'] ?? 0) > 0 || ($topRepeatProduct['closing_R'] ?? 0) > 0) ? $topRepeatProduct['label'] : '-',
                 'top_repeat_product_count' => $topRepeatProduct['closing_R'] ?? 0,
+                'top_repeat_product_box' => $topRepeatProduct['closing_box_R'] ?? 0,
                 'top_return_product_name' => $highestReturnProduct['label'] ?? '-',
                 'top_return_product_count' => $highestReturnProduct['return_orders'] ?? 0,
+                'top_return_product_box' => $highestReturnProduct['return_box'] ?? 0,
                 'top_province_name' => $topProvince && !$topProvince['is_missing'] ? $topProvince['region_name'] : '-',
                 'top_province_orders' => $topProvince && !$topProvince['is_missing'] ? $topProvince['orders_count'] : 0,
+                'top_province_box' => $topProvince && !$topProvince['is_missing'] ? $topProvince['box_qty'] : 0,
             ],
             'products' => $products,
             'regions' => [
@@ -355,10 +388,16 @@ class AnalyticsService
             'productNewAndFu' => array_map(fn ($p) => $p['closing_O'] + $p['closing_F'], $top10Products),
             'productRepeat' => array_map(fn ($p) => $p['closing_R'], $top10Products),
             'productReturn' => array_map(fn ($p) => $p['return_orders'], $top10Products),
+            'productNewAndFuBox' => array_map(fn ($p) => round($p['active_closing_box_O'] + $p['active_closing_box_F'], 2), $top10Products),
+            'productRepeatBox' => array_map(fn ($p) => round($p['active_closing_box_R'], 2), $top10Products),
+            'productReturnBox' => array_map(fn ($p) => round($p['return_box'], 2), $top10Products),
             'provinceLabels' => array_map(fn ($r) => $r['region_name'], $top10Provinces),
             'provinceOrders' => array_map(fn ($r) => $r['orders_count'], $top10Provinces),
             'provinceRepeat' => array_map(fn ($r) => $r['closing_R'], $top10Provinces),
             'provinceReturn' => array_map(fn ($r) => $r['return_orders'], $top10Provinces),
+            'provinceBox' => array_map(fn ($r) => round($r['box_qty'], 2), $top10Provinces),
+            'provinceRepeatBox' => array_map(fn ($r) => round($r['active_closing_box_R'], 2), $top10Provinces),
+            'provinceReturnBox' => array_map(fn ($r) => round($r['return_box'], 2), $top10Provinces),
         ];
     }
 
@@ -379,6 +418,7 @@ class AnalyticsService
 
             $items = $order->items;
             if ($items->isEmpty()) {
+                $orderBox = (float) $order->total_box;
                 $this->accumulateProductRow($map, 'Paket Lainnya', null, [
                     'new_order_row' => true,
                     'is_return' => $isReturn,
@@ -386,10 +426,11 @@ class AnalyticsService
                     'is_new' => $isNew,
                     'is_fu' => $isFu,
                     'is_repeat' => $isRepeat,
-                    'box_qty' => $isReturn ? 0.0 : (float) $order->total_box,
-                    'delivered_box' => $isDelivered ? (float) $order->total_box : 0.0,
-                    'in_process_box' => (!$isReturn && !$isDelivered) ? (float) $order->total_box : 0.0,
-                    'return_box' => $isReturn ? (float) $order->total_box : 0.0,
+                    'item_box' => $orderBox,
+                    'box_qty' => $isReturn ? 0.0 : $orderBox,
+                    'delivered_box' => $isDelivered ? $orderBox : 0.0,
+                    'in_process_box' => (!$isReturn && !$isDelivered) ? $orderBox : 0.0,
+                    'return_box' => $isReturn ? $orderBox : 0.0,
                     'total_pv' => $isReturn ? 0 : (int) $order->total_pv,
                     'delivered_pv' => $isDelivered ? (int) $order->total_pv : 0,
                     'in_process_pv' => (!$isReturn && !$isDelivered) ? (int) $order->total_pv : 0,
@@ -416,6 +457,7 @@ class AnalyticsService
                     ? ((float) $item->subtotal_revenue / $itemsRevSum)
                     : (1 / max(1, $itemsCount));
 
+                $itemBox = (float) $item->box_qty;
                 $itemPv = (int) ($item->subtotal_pv ?: ($item->bundle?->pv ?? $order->total_pv));
                 $unitPv = (int) ($item->unit_pv ?: ($item->bundle?->pv ?? $itemPv));
 
@@ -426,10 +468,11 @@ class AnalyticsService
                     'is_new' => $isNew,
                     'is_fu' => $isFu,
                     'is_repeat' => $isRepeat,
-                    'box_qty' => $isReturn ? 0.0 : (float) $item->box_qty,
-                    'delivered_box' => $isDelivered ? (float) $item->box_qty : 0.0,
-                    'in_process_box' => (!$isReturn && !$isDelivered) ? (float) $item->box_qty : 0.0,
-                    'return_box' => $isReturn ? (float) $item->box_qty : 0.0,
+                    'item_box' => $itemBox,
+                    'box_qty' => $isReturn ? 0.0 : $itemBox,
+                    'delivered_box' => $isDelivered ? $itemBox : 0.0,
+                    'in_process_box' => (!$isReturn && !$isDelivered) ? $itemBox : 0.0,
+                    'return_box' => $isReturn ? $itemBox : 0.0,
                     'total_pv' => $isReturn ? 0 : $itemPv,
                     'delivered_pv' => $isDelivered ? $itemPv : 0,
                     'in_process_pv' => (!$isReturn && !$isDelivered) ? $itemPv : 0,
@@ -443,12 +486,18 @@ class AnalyticsService
         }
 
         $totalAllOrders = max(1, $orders->count());
+        $totalActiveBox = array_sum(array_column($map, 'box_qty'));
+        $totalAllBox = array_sum(array_map(fn ($r) => $r['box_qty'] + $r['return_box'], $map));
         $result = [];
 
         foreach ($map as $row) {
             $cnt = max(1, $row['orders_count']);
+            $allBox = round($row['box_qty'] + $row['return_box'], 2);
             $rev = round($row['revenue'], 2);
             $profit = round($row['profit'], 2);
+            $boxShare = $totalActiveBox > 0
+                ? round(($row['box_qty'] / $totalActiveBox) * 100, 1)
+                : ($totalAllBox > 0 ? round(($allBox / $totalAllBox) * 100, 1) : 0.0);
 
             $result[] = [
                 'label' => $row['label'],
@@ -456,6 +505,8 @@ class AnalyticsService
                 'orders_count' => $row['orders_count'],
                 'order_share' => round(($row['orders_count'] / $totalAllOrders) * 100, 1),
                 'box_qty' => round($row['box_qty'], 2),
+                'all_box' => $allBox,
+                'box_share' => $boxShare,
                 'delivered_box' => round($row['delivered_box'], 2),
                 'in_process_box' => round($row['in_process_box'], 2),
                 'return_box' => round($row['return_box'], 2),
@@ -467,11 +518,19 @@ class AnalyticsService
                 'closing_O' => $row['closing_O'],
                 'closing_F' => $row['closing_F'],
                 'closing_R' => $row['closing_R'],
+                'closing_box_O' => round($row['closing_box_O'], 2),
+                'closing_box_F' => round($row['closing_box_F'], 2),
+                'closing_box_R' => round($row['closing_box_R'], 2),
+                'active_closing_box_O' => round($row['active_closing_box_O'], 2),
+                'active_closing_box_F' => round($row['active_closing_box_F'], 2),
+                'active_closing_box_R' => round($row['active_closing_box_R'], 2),
                 'repeat_rate' => round(($row['closing_R'] / $cnt) * 100, 1),
+                'repeat_box_rate' => $allBox > 0 ? round(($row['closing_box_R'] / $allBox) * 100, 1) : 0.0,
                 'delivered_orders' => $row['delivered_orders'],
                 'in_process_orders' => max(0, $row['orders_count'] - $row['delivered_orders'] - $row['return_orders']),
                 'return_orders' => $row['return_orders'],
                 'return_rate' => round(($row['return_orders'] / $cnt) * 100, 1),
+                'return_box_rate' => $allBox > 0 ? round(($row['return_box'] / $allBox) * 100, 1) : 0.0,
                 'gross_revenue' => $rev,
                 'cogs_total' => round($row['cogs'], 2),
                 'gross_profit' => $profit,
@@ -479,7 +538,12 @@ class AnalyticsService
             ];
         }
 
-        usort($result, fn ($a, $b) => $b['orders_count'] <=> $a['orders_count'] ?: $b['gross_revenue'] <=> $a['gross_revenue']);
+        usort(
+            $result,
+            fn ($a, $b) => ($b['box_qty'] <=> $a['box_qty'])
+                ?: ($b['all_box'] <=> $a['all_box'])
+                ?: ($b['gross_revenue'] <=> $a['gross_revenue'])
+        );
 
         return $result;
     }
@@ -508,6 +572,12 @@ class AnalyticsService
                 'closing_O' => 0,
                 'closing_F' => 0,
                 'closing_R' => 0,
+                'closing_box_O' => 0.0,
+                'closing_box_F' => 0.0,
+                'closing_box_R' => 0.0,
+                'active_closing_box_O' => 0.0,
+                'active_closing_box_F' => 0.0,
+                'active_closing_box_R' => 0.0,
                 'delivered_orders' => 0,
                 'return_orders' => 0,
                 'revenue' => 0.0,
@@ -532,6 +602,26 @@ class AnalyticsService
             }
             if ($delta['is_repeat']) {
                 $map[$key]['closing_R']++;
+            }
+        }
+
+        $itemBox = (float) ($delta['item_box'] ?? ($delta['box_qty'] + $delta['return_box']));
+        if ($delta['is_new']) {
+            $map[$key]['closing_box_O'] += $itemBox;
+            if (!$delta['is_return']) {
+                $map[$key]['active_closing_box_O'] += $itemBox;
+            }
+        }
+        if ($delta['is_fu']) {
+            $map[$key]['closing_box_F'] += $itemBox;
+            if (!$delta['is_return']) {
+                $map[$key]['active_closing_box_F'] += $itemBox;
+            }
+        }
+        if ($delta['is_repeat']) {
+            $map[$key]['closing_box_R'] += $itemBox;
+            if (!$delta['is_return']) {
+                $map[$key]['active_closing_box_R'] += $itemBox;
             }
         }
 
@@ -593,56 +683,95 @@ class AnalyticsService
                     'closing_O' => 0,
                     'closing_F' => 0,
                     'closing_R' => 0,
+                    'closing_box_O' => 0.0,
+                    'closing_box_F' => 0.0,
+                    'closing_box_R' => 0.0,
+                    'active_closing_box_O' => 0.0,
+                    'active_closing_box_F' => 0.0,
+                    'active_closing_box_R' => 0.0,
                     'delivered_orders' => 0,
                     'return_orders' => 0,
                     'revenue' => 0.0,
                     'profit' => 0.0,
-                    'product_counts' => [],
+                    'product_boxes' => [],
+                    'product_boxes_all' => [],
                 ];
             }
 
             $isReturn = $order->shipping_status === 'return';
+            $orderBox = (float) $order->total_box;
             $map[$key]['orders_count']++;
             if ($order->customer_id) {
                 $map[$key]['customer_ids'][(int) $order->customer_id] = true;
             }
             if ($order->closing_type === 'O') {
                 $map[$key]['closing_O']++;
+                $map[$key]['closing_box_O'] += $orderBox;
+                if (!$isReturn) {
+                    $map[$key]['active_closing_box_O'] += $orderBox;
+                }
             } elseif (in_array($order->closing_type, ['F', 'F_DB'], true)) {
                 $map[$key]['closing_F']++;
+                $map[$key]['closing_box_F'] += $orderBox;
+                if (!$isReturn) {
+                    $map[$key]['active_closing_box_F'] += $orderBox;
+                }
             } elseif (in_array($order->closing_type, ['R', 'R_DB'], true)) {
                 $map[$key]['closing_R']++;
+                $map[$key]['closing_box_R'] += $orderBox;
+                if (!$isReturn) {
+                    $map[$key]['active_closing_box_R'] += $orderBox;
+                }
             }
 
             if ($order->shipping_status === 'terkirim') {
                 $map[$key]['delivered_orders']++;
-                $map[$key]['delivered_box'] += (float) $order->total_box;
+                $map[$key]['delivered_box'] += $orderBox;
             } elseif ($isReturn) {
                 $map[$key]['return_orders']++;
-                $map[$key]['return_box'] += (float) $order->total_box;
+                $map[$key]['return_box'] += $orderBox;
             } else {
-                $map[$key]['in_process_box'] += (float) $order->total_box;
+                $map[$key]['in_process_box'] += $orderBox;
             }
 
             if (!$isReturn) {
-                $map[$key]['box_qty'] += (float) $order->total_box;
+                $map[$key]['box_qty'] += $orderBox;
                 $map[$key]['revenue'] += (float) $order->gross_revenue;
             }
             $map[$key]['profit'] += (float) $order->gross_profit;
 
-            $firstLabel = $order->items->first()?->item_label;
-            if ($firstLabel) {
-                $map[$key]['product_counts'][$firstLabel] = ($map[$key]['product_counts'][$firstLabel] ?? 0) + 1;
+            if ($order->items->isEmpty()) {
+                $map[$key]['product_boxes_all']['Paket Lainnya'] = ($map[$key]['product_boxes_all']['Paket Lainnya'] ?? 0.0) + $orderBox;
+                if (!$isReturn) {
+                    $map[$key]['product_boxes']['Paket Lainnya'] = ($map[$key]['product_boxes']['Paket Lainnya'] ?? 0.0) + $orderBox;
+                }
+            } else {
+                foreach ($order->items as $item) {
+                    $itemLabel = trim((string) ($item->item_label ?: ($item->bundle?->name ?? 'Produk Lainnya')));
+                    $itemBox = (float) $item->box_qty;
+                    $map[$key]['product_boxes_all'][$itemLabel] = ($map[$key]['product_boxes_all'][$itemLabel] ?? 0.0) + $itemBox;
+                    if (!$isReturn) {
+                        $map[$key]['product_boxes'][$itemLabel] = ($map[$key]['product_boxes'][$itemLabel] ?? 0.0) + $itemBox;
+                    }
+                }
             }
         }
 
         $totalOrders = max(1, $orders->count());
+        $totalActiveBox = array_sum(array_column($map, 'box_qty'));
+        $totalAllBox = array_sum(array_map(fn ($r) => $r['box_qty'] + $r['return_box'], $map));
         $result = [];
 
         foreach ($map as $row) {
             $cnt = max(1, $row['orders_count']);
-            arsort($row['product_counts']);
-            $topProduct = array_key_first($row['product_counts']) ?: '-';
+            $allBox = round($row['box_qty'] + $row['return_box'], 2);
+            $boxMap = !empty($row['product_boxes']) ? $row['product_boxes'] : $row['product_boxes_all'];
+            arsort($boxMap);
+            $topProduct = array_key_first($boxMap) ?: '-';
+            $topProductBox = $topProduct !== '-' ? round((float) $boxMap[$topProduct], 2) : 0.0;
+            $boxShare = $totalActiveBox > 0
+                ? round(($row['box_qty'] / $totalActiveBox) * 100, 1)
+                : ($totalAllBox > 0 ? round(($allBox / $totalAllBox) * 100, 1) : 0.0);
 
             $result[] = [
                 'region_name' => $row['region_name'],
@@ -652,19 +781,30 @@ class AnalyticsService
                 'order_share' => round(($row['orders_count'] / $totalOrders) * 100, 1),
                 'unique_customers' => count($row['customer_ids']),
                 'box_qty' => round($row['box_qty'], 2),
+                'all_box' => $allBox,
+                'box_share' => $boxShare,
                 'delivered_box' => round($row['delivered_box'], 2),
                 'in_process_box' => round($row['in_process_box'], 2),
                 'return_box' => round($row['return_box'], 2),
                 'closing_O' => $row['closing_O'],
                 'closing_F' => $row['closing_F'],
                 'closing_R' => $row['closing_R'],
+                'closing_box_O' => round($row['closing_box_O'], 2),
+                'closing_box_F' => round($row['closing_box_F'], 2),
+                'closing_box_R' => round($row['closing_box_R'], 2),
+                'active_closing_box_O' => round($row['active_closing_box_O'], 2),
+                'active_closing_box_F' => round($row['active_closing_box_F'], 2),
+                'active_closing_box_R' => round($row['active_closing_box_R'], 2),
                 'repeat_rate' => round(($row['closing_R'] / $cnt) * 100, 1),
+                'repeat_box_rate' => $allBox > 0 ? round(($row['closing_box_R'] / $allBox) * 100, 1) : 0.0,
                 'delivered_orders' => $row['delivered_orders'],
                 'return_orders' => $row['return_orders'],
                 'return_rate' => round(($row['return_orders'] / $cnt) * 100, 1),
+                'return_box_rate' => $allBox > 0 ? round(($row['return_box'] / $allBox) * 100, 1) : 0.0,
                 'gross_revenue' => round($row['revenue'], 2),
                 'gross_profit' => round($row['profit'], 2),
                 'top_product' => $topProduct,
+                'top_product_box' => $topProductBox,
             ];
         }
 
@@ -672,7 +812,9 @@ class AnalyticsService
             if ($a['is_missing'] !== $b['is_missing']) {
                 return $a['is_missing'] <=> $b['is_missing'];
             }
-            return $b['orders_count'] <=> $a['orders_count'] ?: $b['gross_revenue'] <=> $a['gross_revenue'];
+            return ($b['box_qty'] <=> $a['box_qty'])
+                ?: ($b['all_box'] <=> $a['all_box'])
+                ?: ($b['gross_revenue'] <=> $a['gross_revenue']);
         });
 
         return $result;
@@ -720,6 +862,7 @@ class AnalyticsService
             'summary' => [
                 'total_orders' => 0,
                 'total_box' => 0,
+                'all_box' => 0,
                 'delivered_box' => 0,
                 'in_process_box' => 0,
                 'return_box' => 0,
@@ -733,19 +876,29 @@ class AnalyticsService
                 'followup_orders' => 0,
                 'repeat_orders' => 0,
                 'repeat_rate' => 0,
+                'new_box' => 0,
+                'followup_box' => 0,
+                'repeat_box' => 0,
+                'repeat_box_rate' => 0,
                 'return_orders' => 0,
                 'return_rate' => 0,
+                'return_box_rate' => 0,
                 'unique_products_count' => 0,
                 'unique_provinces_count' => 0,
                 'province_coverage_rate' => 0,
+                'province_box_coverage_rate' => 0,
                 'top_product_name' => '-',
                 'top_product_orders' => 0,
+                'top_product_box' => 0,
                 'top_repeat_product_name' => '-',
                 'top_repeat_product_count' => 0,
+                'top_repeat_product_box' => 0,
                 'top_return_product_name' => '-',
                 'top_return_product_count' => 0,
+                'top_return_product_box' => 0,
                 'top_province_name' => '-',
                 'top_province_orders' => 0,
+                'top_province_box' => 0,
             ],
             'products' => [],
             'regions' => [
@@ -758,10 +911,16 @@ class AnalyticsService
                 'productNewAndFu' => [],
                 'productRepeat' => [],
                 'productReturn' => [],
+                'productNewAndFuBox' => [],
+                'productRepeatBox' => [],
+                'productReturnBox' => [],
                 'provinceLabels' => [],
                 'provinceOrders' => [],
                 'provinceRepeat' => [],
                 'provinceReturn' => [],
+                'provinceBox' => [],
+                'provinceRepeatBox' => [],
+                'provinceReturnBox' => [],
             ],
         ];
     }

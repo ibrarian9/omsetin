@@ -13,6 +13,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ExcelReportImportController;
 use App\Http\Controllers\FinanceController;
 use App\Http\Controllers\GuideController;
+use App\Http\Controllers\LegalController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProfileController;
@@ -30,6 +31,12 @@ Route::get('/', function (Request $request) {
 
     return redirect()->route('login');
 });
+
+// Halaman Legal Publik (dapat diakses tanpa login)
+Route::get('/privacy-policy', [LegalController::class, 'privacyPolicy'])->name('legal.privacy');
+Route::get('/terms-of-service', [LegalController::class, 'termsOfService'])->name('legal.terms');
+Route::redirect('/privacy', '/privacy-policy', 301);
+Route::redirect('/terms', '/terms-of-service', 301);
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // Team Switcher Context (selalu aktif untuk semua user berhak)
@@ -176,6 +183,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Tracker Return (Posisi Paket Return, Box & Sachet, Ongkir Balik, & Rekap Bulanan)
     Route::middleware('menu:return_tracker')->group(function () {
         Route::get('/returns', [ReturnTrackerController::class, 'index'])->name('returns.index');
+        Route::post('/returns/ai-parse', [ReturnTrackerController::class, 'aiParse'])
+            ->middleware('throttle:ai-parse')
+            ->name('returns.ai-parse');
+        Route::post('/returns/batch-store', [ReturnTrackerController::class, 'batchStore'])->name('returns.batch-store');
         Route::post('/returns', [ReturnTrackerController::class, 'store'])->name('returns.store');
         Route::post('/returns/sync-from-orders', [ReturnTrackerController::class, 'syncFromOrders'])->name('returns.sync-orders');
         Route::get('/returns/export', [ReturnTrackerController::class, 'exportCsv'])->name('returns.export');

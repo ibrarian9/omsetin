@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, router, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
-import { Gift, PackageCheck, Truck, CheckCircle2, Clock } from 'lucide-vue-next';
+import { Gift, PackageCheck, Truck, CheckCircle2, Clock, Wallet } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
@@ -71,19 +71,101 @@ function statusBadge(status: string) {
             </div>
         </template>
 
+        <div class="space-y-5">
+            <!-- Tab Navigasi Keuangan: Rekon COD | Pengiriman Bonus -->
+            <div class="inline-flex items-center gap-1 rounded-2xl bg-white p-1.5 border border-slate-200 shadow-2xs">
+                <Link
+                    :href="route('finance.cod-reconciliation')"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+                >
+                    <Wallet class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Rekonsiliasi COD</span>
+                </Link>
+                <Link
+                    :href="route('finance.bonus-shipments')"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white shadow-xs"
+                >
+                    <Gift class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Pengiriman Bonus</span>
+                </Link>
+            </div>
+
         <div class="om-panel">
             <div class="om-panel-header border-l-4 border-l-indigo-600">
                 <div>
-                    <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
+                    <h3 class="text-sm font-extrabold text-slate-900">
                         Daftar Antrian Bonus ({{ shipments?.total || 0 }})
                     </h3>
-                    <p class="text-xs text-slate-500 mt-0.5">
-                        Finance &amp; Ketua Tim dapat memperbarui status kemasan, nomor resi, dan pengiriman bonus
+                    <p class="text-xs text-slate-600 mt-0.5">
+                        Finance dan Ketua Tim dapat memperbarui status kemasan, nomor resi, dan pengiriman bonus.
                     </p>
                 </div>
             </div>
 
-            <div class="overflow-x-auto">
+            <!-- Kartu Mobile Bonus -->
+            <div class="md:hidden p-4 bg-slate-100/70 space-y-3">
+                <div v-for="s in (shipments?.data || [])" :key="`m-${s.id}`" class="bg-white rounded-xl border border-slate-200 p-3.5 space-y-3 shadow-2xs">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="font-bold text-sm text-slate-900 truncate">{{ s.customer?.name || '-' }}</div>
+                            <div class="text-xs text-slate-600 mt-0.5">{{ formatDate(s.order?.order_date || s.created_at) }}</div>
+                        </div>
+                        <select
+                            v-if="canManage"
+                            :value="s.status"
+                            aria-label="Status kirim bonus"
+                            @change="updateStatus(s, ($event.target as HTMLSelectElement).value)"
+                            class="min-h-[40px] text-xs rounded-xl border-0 py-1.5 px-2.5 font-bold ring-1 ring-inset cursor-pointer shrink-0"
+                            :class="statusBadge(s.status).cls"
+                        >
+                            <option value="pending">Pending</option>
+                            <option value="packed">Dikemas</option>
+                            <option value="shipped">Dikirim</option>
+                            <option value="delivered">Diterima</option>
+                        </select>
+                        <span
+                            v-else
+                            class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ring-1 ring-inset shrink-0"
+                            :class="statusBadge(s.status).cls"
+                        >
+                            {{ statusBadge(s.status).label }}
+                        </span>
+                    </div>
+
+                    <div class="text-xs text-slate-600 line-clamp-2">
+                        {{ s.shipping_address || s.customer?.address_detail || '-' }}
+                    </div>
+
+                    <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                        <div>
+                            <ProductBrandBadges :label="s.product?.name || 'Merchandise'" :code="s.product?.sku" display="full" size="xs" />
+                            <div class="text-[11px] text-slate-600 mt-0.5">Qty: {{ s.quantity }} unit</div>
+                        </div>
+                        <div v-if="editingTrackingId === s.id" class="flex items-center gap-1.5">
+                            <input v-model="trackingDraft" type="text" placeholder="No. Resi" class="min-h-[40px] text-xs rounded-lg border-slate-300 py-1 px-2 w-32 font-mono" />
+                            <button type="button" @click="saveTracking(s)" class="min-h-[40px] px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer">Simpan</button>
+                            <button type="button" @click="editingTrackingId = null" class="min-h-[40px] px-2 py-1 text-xs text-slate-600 cursor-pointer">Batal</button>
+                        </div>
+                        <div v-else class="flex items-center gap-2 text-xs">
+                            <span class="font-mono text-slate-700">{{ s.tracking_number || '-' }}</span>
+                            <button
+                                v-if="canManage"
+                                type="button"
+                                @click="editingTrackingId = s.id; trackingDraft = s.tracking_number || ''"
+                                class="min-h-[40px] px-2 text-indigo-700 font-bold hover:underline cursor-pointer"
+                            >
+                                Ubah
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="!(shipments?.data?.length)" class="text-center py-10 text-xs text-slate-600 bg-white rounded-xl border border-slate-200">
+                    Belum ada catatan pengiriman bonus merchandise.
+                </div>
+            </div>
+
+            <div class="hidden md:block overflow-x-auto">
                 <table class="om-table">
                     <thead>
                         <tr>
@@ -171,6 +253,7 @@ function statusBadge(status: string) {
                 :links="shipments?.links || []"
                 item-label="bonus"
             />
+        </div>
         </div>
     </AuthenticatedLayout>
 </template>

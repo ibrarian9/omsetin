@@ -283,13 +283,13 @@ class AiOrderStressTest extends TestCase
             'Seluruh nomor order hasil batch store harus unik tanpa bentrok.'
         );
 
-        // Pastikan Ketua Tim & Advertiser Modal Tim = entry_dealer (belum_sampai), JD Modal Sendiri = junior_dealer (siap_cair)
+        // Pastikan Ketua Tim = entry_dealer (belum_sampai), Advertiser = junior_dealer (belum_sampai), JD Modal Sendiri = junior_dealer (siap_cair)
         $advOrders = $inserted->where('advertiser_user_id', $advModalTim->id);
         $jdOrders = $inserted->where('advertiser_user_id', $jdMember->id);
         $leaderOrders = $inserted->where('advertiser_user_id', $leader->id);
 
         $this->assertTrue($leaderOrders->every(fn ($o) => $o->cogs_tier === 'entry_dealer' && (float) $o->cogs_total === 481000.0 && $o->jd_payout_status === 'belum_sampai'));
-        $this->assertTrue($advOrders->every(fn ($o) => $o->cogs_tier === 'entry_dealer' && (float) $o->cogs_total === 481000.0 && $o->jd_payout_status === 'belum_sampai'));
+        $this->assertTrue($advOrders->every(fn ($o) => $o->cogs_tier === 'junior_dealer' && (float) $o->cogs_total === 511000.0 && $o->jd_payout_status === 'belum_sampai'));
         $this->assertTrue($jdOrders->every(fn ($o) => $o->cogs_tier === 'junior_dealer' && (float) $o->cogs_total === 511000.0 && $o->jd_payout_status === 'siap_cair'));
     }
 }

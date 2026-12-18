@@ -3,16 +3,21 @@
 namespace App\Http\Controllers;
 
 use App\Concerns\TeamScope;
+use App\Models\AiSetting;
 use App\Models\Order;
 use App\Models\ReturnShipment;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\NineRouterOrderParserService;
+use App\Services\NineRouterReturnParserService;
 use App\Services\ReturnTrackerService;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -22,6 +27,7 @@ class ReturnTrackerController extends Controller
     public function __construct(
         protected ReturnTrackerService $trackerService,
         protected ActivityLogger $activityLogger,
+        protected NineRouterReturnParserService $returnParser,
     ) {}
 
     public function index(Request $request): Response
@@ -136,6 +142,8 @@ class ReturnTrackerController extends Controller
         $canManage = $user->canAccessAllTeams()
             || ($defaultTeamId !== null && $user->canManageTeamData((int) $defaultTeamId));
 
+        $aiResolved = AiSetting::resolvedConfig();
+
         return Inertia::render('Returns/Index', [
             'returns' => $returns,
             'summary' => $summary,
@@ -145,6 +153,10 @@ class ReturnTrackerController extends Controller
             'teams' => $teams->map(fn (Team $t) => ['id' => $t->id, 'code' => $t->code, 'name' => $t->name])->values(),
             'defaultTeamId' => $defaultTeamId,
             'teamMembers' => $teamMembers,
+            'aiConfig' => [
+                'default_model' => $aiResolved['default_model'],
+                'curated_models' => NineRouterOrderParserService::CURATED_ANTIGRAVITY_MODELS,
+            ],
             'options' => [
                 'statuses' => collect(ReturnShipment::STATUS_LABELS)->map(fn ($label, $key) => [
                     'key' => $key,
@@ -238,6 +250,209 @@ class ReturnTrackerController extends Controller
         );
 
         return back()->with('success', "Data return {$record->customer_name} berhasil dicatat.");
+    }
+
+    public function aiParse(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'raw_text' => ['nullable', 'string', 'max:250000'],
+            'file' => ['nullable', 'file', 'mimes:xlsx,csv,txt,tsv', 'max:10240'],
+            'mode' => ['nullable', 'in:ai,local'],
+            'model' => ['nullable', 'string', 'max:150'],
+            'team_id' => ['nullable', 'integer', 'exists:teams,id'],
+        ]);
+
+        if (trim((string) ($validated['raw_text'] ?? '')) === '' && ! $request->hasFile('file')) {
+            throw ValidationException::withMessages([
+                'raw_text' => 'Harap tempel teks laporan return atau unggah file Excel/CSV/TXT.',
+            ]);
+        }
+
+        $teamId = $this->resolveAuthorizedTeamIdForWrite(
+            $request,
+            isset($validated['team_id']) ? (int) $validated['team_id'] : null
+        );
+
+        $result = $this->returnParser->parseReturnsInput(
+            $validated['raw_text'] ?? null,
+            $request->file('file'),
+            [
+                'mode' => $validated['mode'] ?? 'ai',
+                'model' => $validated['model'] ?? null,
+                'team_id' => $teamId,
+            ]
+        );
+
+        return response()->json($result);
+    }
+
+    public function batchStore(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        $allowedStatuses = array_keys(ReturnShipment::STATUS_LABELS);
+
+        $validated = $request->validate([
+            'skip_existing' => ['nullable', 'boolean'],
+            'entries' => ['required', 'array', 'min:1', 'max:500'],
+            'entries.*.team_id' => ['nullable', 'integer', 'exists:teams,id'],
+            'entries.*.order_id' => ['nullable', 'integer', 'exists:orders,id'],
+            'entries.*.order_ref' => ['nullable', 'string', 'max:64'],
+            'entries.*.tracking_number' => ['nullable', 'string', 'max:100'],
+            'entries.*.order_date' => ['nullable', 'date'],
+            'entries.*.return_reported_date' => ['required', 'date'],
+            'entries.*.customer_name' => ['required', 'string', 'max:150'],
+            'entries.*.product_label' => ['required', 'string', 'max:191'],
+            'entries.*.whole_boxes' => ['required', 'numeric', 'min:0', 'max:9999'],
+            'entries.*.sachets' => ['required', 'integer', 'min:0', 'max:999'],
+            'entries.*.pic_user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'entries.*.pic_name' => ['required', 'string', 'max:120'],
+            'entries.*.division' => ['required', 'string', 'max:60'],
+            'entries.*.closing_type' => ['required', 'string', 'in:O,F,R,F_DB,R_DB'],
+            'entries.*.shipping_cost' => ['required', 'numeric', 'min:0', 'max:99999999'],
+            'entries.*.return_shipping_cost' => ['required', 'numeric', 'min:0', 'max:99999999'],
+            'entries.*.return_reason' => ['required', 'string', 'max:100'],
+            'entries.*.return_status' => ['required', 'string', 'in:' . implode(',', $allowedStatuses)],
+            'entries.*.notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $skipExisting = (bool) ($validated['skip_existing'] ?? true);
+
+        // Enforce team authorization upfront across all submitted rows before writing
+        $preparedRows = [];
+        foreach ($validated['entries'] as $row) {
+            $teamId = $this->resolveAuthorizedTeamIdForWrite(
+                $request,
+                isset($row['team_id']) ? (int) $row['team_id'] : null
+            );
+            $row['resolved_team_id'] = $teamId;
+            $preparedRows[] = $row;
+        }
+
+        $createdCount = 0;
+        $skippedCount = 0;
+        $affectedTeams = [];
+
+        DB::transaction(function () use ($preparedRows, $skipExisting, $user, &$createdCount, &$skippedCount, &$affectedTeams) {
+            $teamIds = collect($preparedRows)->pluck('resolved_team_id')->unique()->values()->all();
+
+            $existingResis = ReturnShipment::withoutGlobalScope(TeamScope::class)
+                ->whereIn('team_id', $teamIds)
+                ->whereNotNull('tracking_number')
+                ->where('tracking_number', '!=', '')
+                ->get(['team_id', 'tracking_number'])
+                ->mapWithKeys(fn (ReturnShipment $r) => [
+                    $r->team_id . '|' . strtoupper(trim((string) $r->tracking_number)) => true,
+                ])
+                ->all();
+
+            $existingOrders = ReturnShipment::withoutGlobalScope(TeamScope::class)
+                ->whereIn('team_id', $teamIds)
+                ->whereNotNull('order_id')
+                ->get(['team_id', 'order_id'])
+                ->mapWithKeys(fn (ReturnShipment $r) => [$r->team_id . '|' . $r->order_id => true])
+                ->all();
+
+            $existingComposites = ReturnShipment::withoutGlobalScope(TeamScope::class)
+                ->whereIn('team_id', $teamIds)
+                ->get(['team_id', 'customer_name', 'return_reported_date', 'order_ref'])
+                ->mapWithKeys(fn (ReturnShipment $r) => [
+                    $r->team_id . '|' . mb_strtolower(trim($r->customer_name)) . '|' . ($r->return_reported_date?->toDateString() ?? '') . '|' . strtoupper(trim((string) ($r->order_ref ?? ''))) => true,
+                ])
+                ->all();
+
+            foreach ($preparedRows as $row) {
+                $teamId = (int) $row['resolved_team_id'];
+                $tracking = trim((string) ($row['tracking_number'] ?? '')) ?: null;
+                $orderRef = trim((string) ($row['order_ref'] ?? '')) ?: null;
+                $orderId = $this->resolveLinkedOrderId($teamId, $row['order_id'] ?? null, $tracking);
+
+                $resiKey = $tracking ? ($teamId . '|' . strtoupper($tracking)) : null;
+                $orderKey = $orderId ? ($teamId . '|' . $orderId) : null;
+                $compositeKey = $teamId . '|' . mb_strtolower(trim((string) $row['customer_name'])) . '|' . $row['return_reported_date'] . '|' . strtoupper((string) ($orderRef ?? ''));
+
+                if ($skipExisting && (
+                    ($resiKey !== null && isset($existingResis[$resiKey]))
+                    || ($orderKey !== null && isset($existingOrders[$orderKey]))
+                    || isset($existingComposites[$compositeKey])
+                )) {
+                    $skippedCount++;
+                    continue;
+                }
+
+                $derived = ReturnShipment::calculateDerivedMetrics(
+                    (float) $row['whole_boxes'],
+                    (int) $row['sachets'],
+                    (float) $row['shipping_cost'],
+                    (float) $row['return_shipping_cost'],
+                    $row['order_date'] ?? null,
+                    (string) $row['return_reported_date']
+                );
+
+                ReturnShipment::withoutGlobalScopes()->create([
+                    'team_id' => $teamId,
+                    'order_id' => $orderId,
+                    'order_ref' => $orderRef,
+                    'tracking_number' => $tracking,
+                    'order_date' => $row['order_date'] ?? null,
+                    'return_reported_date' => $row['return_reported_date'],
+                    'days_to_return' => $derived['days_to_return'],
+                    'customer_name' => trim((string) $row['customer_name']),
+                    'product_label' => trim((string) $row['product_label']),
+                    'whole_boxes' => round((float) $row['whole_boxes'], 2),
+                    'sachets' => (int) $row['sachets'],
+                    'total_box' => $derived['total_box'],
+                    'pic_user_id' => $row['pic_user_id'] ?? null,
+                    'pic_name' => trim((string) $row['pic_name']),
+                    'division' => trim((string) $row['division']),
+                    'closing_type' => $row['closing_type'],
+                    'shipping_cost' => round((float) $row['shipping_cost'], 2),
+                    'return_shipping_cost' => round((float) $row['return_shipping_cost'], 2),
+                    'profit_loss' => $derived['profit_loss'],
+                    'return_reason' => trim((string) $row['return_reason']),
+                    'return_status' => ReturnShipment::normalizeStatusKey((string) $row['return_status']),
+                    'notes' => $row['notes'] ?? null,
+                    'created_by_user_id' => $user->id,
+                    'updated_by_user_id' => $user->id,
+                ]);
+
+                if ($resiKey !== null) {
+                    $existingResis[$resiKey] = true;
+                }
+                if ($orderKey !== null) {
+                    $existingOrders[$orderKey] = true;
+                }
+                $existingComposites[$compositeKey] = true;
+
+                $createdCount++;
+                $affectedTeams[$teamId] = true;
+            }
+        });
+
+        if ($createdCount > 0) {
+            $primaryTeamId = (int) (array_key_first($affectedTeams) ?? 0);
+            $this->activityLogger->log(
+                'return_tracker',
+                'return_batch_imported',
+                "Mengimpor {$createdCount} paket return via AI/Upload" . ($skippedCount > 0 ? " ({$skippedCount} duplikat dilewati)" : ''),
+                [
+                    'team_id' => $primaryTeamId ?: null,
+                    'after' => [
+                        'created_count' => $createdCount,
+                        'skipped_count' => $skippedCount,
+                    ],
+                    'request' => $request,
+                ]
+            );
+        }
+
+        if ($createdCount === 0 && $skippedCount > 0) {
+            return back()->with('warning', "Semua {$skippedCount} baris return dilewati karena sudah tercatat di sistem.");
+        }
+
+        return back()->with(
+            'success',
+            "Berhasil mengimpor {$createdCount} paket return." . ($skippedCount > 0 ? " ({$skippedCount} duplikat dilewati)." : '')
+        );
     }
 
     public function update(Request $request, ReturnShipment $returnShipment): RedirectResponse

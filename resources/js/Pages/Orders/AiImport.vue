@@ -5,7 +5,7 @@ import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
 import axios from 'axios';
 import {
-    Sparkles, Zap, Settings2, RefreshCw, CheckCircle2, AlertTriangle,
+    FileText, Zap, Settings2, RefreshCw, CheckCircle2, AlertTriangle,
     Trash2, Save, ArrowLeft, Loader2, ClipboardPaste, Cpu, Server, KeyRound, X, ChevronDown, ChevronUp, HelpCircle, Lock
 } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo } from '@/utils/performance';
@@ -274,7 +274,7 @@ async function fetchModels() {
             liveModels.value = data.models;
             settingsNotice.value = {
                 ok: true,
-                text: `Berhasil terhubung ke ${data.base_url} — ditemukan ${data.models.length} model (${data.models.filter((m: any) => m.is_antigravity).length} model Antigravity/Gemini/Claude).`,
+                text: `Berhasil terhubung ke ${data.base_url}: ditemukan ${data.models.length} model (${data.models.filter((m: any) => m.is_antigravity).length} model Antigravity/Gemini/Claude).`,
             };
         } else {
             settingsNotice.value = {
@@ -477,54 +477,58 @@ function saveDraftOrders() {
         </template>
 
         <div class="space-y-4 max-w-6xl mx-auto">
-            <!-- 1. Compact Engine Bar (hanya tampil untuk Owner/Pengelola AI agar ruang kerja CS bersih) -->
-            <div v-if="canManageAiSettings" class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-                <div class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
-                    <div class="flex flex-wrap items-center gap-2.5 text-xs">
-                        <span class="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                            <Cpu class="w-3.5 h-3.5 text-indigo-600" />
-                            <span>Model AI:</span>
-                        </span>
-                        <select
-                            v-model="configModel"
-                            class="text-xs rounded-lg border-slate-300 py-1 px-2.5 bg-white font-semibold text-slate-800 max-w-[230px]"
-                        >
-                            <option v-for="m in combinedModelOptions" :key="m.id" :value="m.id">
-                                {{ m.label }} {{ m.is_antigravity ? '★' : '' }}
-                            </option>
-                        </select>
+            <!-- 1. Pengaturan AI Ringkas (terlipat secara default agar area tempel chat langsung jadi fokus) -->
+            <div v-if="canManageAiSettings" class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                <div class="px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+                    <div class="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <Cpu class="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
+                        <span class="font-semibold text-slate-700">AI:</span>
+                        <span class="font-mono text-slate-800 truncate max-w-[200px]">{{ configModel }}</span>
                         <span
                             class="px-2 py-0.5 rounded-full text-[11px] font-bold"
-                            :class="hasApiKey ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'"
+                            :class="hasApiKey ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'"
                         >
-                            {{ hasApiKey ? 'API Siap' : 'API Key Belum Diset' }}
+                            {{ hasApiKey ? 'Siap' : 'Belum Diset' }}
                         </span>
                     </div>
 
-                    <div class="flex items-center gap-2">
-                        <button
-                            type="button"
-                            @click="fetchModels"
-                            :disabled="fetchingModels"
-                            class="px-2.5 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                        >
-                            <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': fetchingModels }" />
-                            <span>{{ fetchingModels ? 'Memuat...' : 'Muat Model' }}</span>
-                        </button>
-                        <button
-                            type="button"
-                            @click="showSettings = !showSettings"
-                            class="px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition flex items-center gap-1 cursor-pointer"
-                            :class="showSettings ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
-                        >
-                            <Settings2 class="w-3.5 h-3.5" />
-                            <span>{{ showSettings ? 'Tutup Pengaturan' : 'Pengaturan AI' }}</span>
-                        </button>
-                    </div>
+                    <button
+                        type="button"
+                        @click="showSettings = !showSettings"
+                        :aria-expanded="showSettings"
+                        class="min-h-[38px] md:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg border transition flex items-center gap-1.5 cursor-pointer"
+                        :class="showSettings ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
+                    >
+                        <Settings2 class="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{{ showSettings ? 'Tutup Pengaturan AI' : 'Pengaturan AI' }}</span>
+                    </button>
                 </div>
 
                 <!-- Expandable 9Router & API Key Settings Panel -->
                 <div v-if="showSettings" class="p-5 border-t border-slate-100 bg-white space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                        <div class="flex flex-wrap items-center gap-2 text-xs">
+                            <span class="font-bold text-slate-700">Pilih Model Cepat:</span>
+                            <select
+                                v-model="configModel"
+                                aria-label="Pilih model AI"
+                                class="text-xs rounded-lg border-slate-300 py-1.5 px-2.5 bg-white font-semibold text-slate-800 max-w-[260px]"
+                            >
+                                <option v-for="m in combinedModelOptions" :key="m.id" :value="m.id">
+                                    {{ m.label }}
+                                </option>
+                            </select>
+                        </div>
+                        <button
+                            type="button"
+                            @click="fetchModels"
+                            :disabled="fetchingModels"
+                            class="px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                            <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': fetchingModels }" aria-hidden="true" />
+                            <span>{{ fetchingModels ? 'Memuat...' : 'Muat Daftar Model' }}</span>
+                        </button>
+                    </div>
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
                             <label class="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-1">
@@ -564,7 +568,7 @@ function saveDraftOrders() {
                                 <input
                                     type="password"
                                     v-model="configApiKeyInput"
-                                    :placeholder="hasApiKey ? `Tersimpan (${maskedApiKey}) — kosongkan jika tidak diubah` : 'Masukkan token sk-... dari dashboard 9Router'"
+                                    :placeholder="hasApiKey ? `Tersimpan (${maskedApiKey}), kosongkan jika tidak diubah` : 'Masukkan token sk-... dari dashboard 9Router'"
                                     class="w-full text-xs rounded-xl border-slate-300 py-2 px-3 font-mono"
                                 />
                                 <button
@@ -687,8 +691,8 @@ function saveDraftOrders() {
                             :disabled="parsing || !rawText.trim()"
                             class="px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
-                            <Loader2 v-if="parsing" class="w-4 h-4 animate-spin" />
-                            <Sparkles v-else class="w-4 h-4" />
+                            <Loader2 v-if="parsing" class="w-4 h-4 animate-spin" aria-hidden="true" />
+                            <FileText v-else class="w-4 h-4" aria-hidden="true" />
                             <span>{{ parsing ? 'Sedang Menganalisa...' : 'Analisa dengan AI' }}</span>
                         </button>
                     </div>
@@ -719,7 +723,7 @@ function saveDraftOrders() {
                 <CheckCircle2 v-else class="w-4 h-4 text-emerald-600 shrink-0" />
                 <div>
                     <span v-if="parseStatus.used_fallback">
-                        <strong>{{ parseStatus.ai_error }}</strong> — Menampilkan {{ drafts.length }} order hasil ekstraksi <strong>Parser Lokal (cadangan)</strong> agar Anda tetap bisa memeriksa dan menyimpan data.
+                        <strong>{{ parseStatus.ai_error }}.</strong> Menampilkan {{ drafts.length }} order hasil ekstraksi <strong>Parser Lokal (cadangan)</strong> agar Anda tetap bisa memeriksa dan menyimpan data.
                     </span>
                     <span v-else>
                         Berhasil mengekstrak <strong>{{ drafts.length }} order</strong> menggunakan
@@ -804,7 +808,7 @@ function saveDraftOrders() {
                                 >
                                     <option v-if="!lockAdvToSelf" value="">Tanpa Advertiser</option>
                                     <option v-for="adv in getAdvertisersForRow(row.team_id)" :key="adv.id" :value="adv.id">
-                                        {{ adv.name }} • {{ adv.pivot?.team_role === 'leader' ? 'Dealer' : (adv.pivot?.is_junior_dealer ? 'JD' : 'Modal Tim') }}
+                                        {{ adv.name }} • {{ adv.pivot?.team_role === 'leader' ? 'Ketua Tim' : (adv.pivot?.is_junior_dealer ? 'JD' : 'Adv (JD)') }}
                                     </option>
                                 </select>
                             </div>
@@ -844,7 +848,7 @@ function saveDraftOrders() {
                                 </label>
                                 <select v-model="row.product_bundle_id" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2 font-semibold text-slate-800">
                                     <option v-for="b in bundles" :key="b.id" :value="b.id">
-                                        {{ b.name }} — {{ formatCurrency(b.selling_price) }} ({{ b.total_box }} Box)
+                                        {{ b.name }} ({{ formatCurrency(b.selling_price) }} · {{ b.total_box }} Box)
                                     </option>
                                 </select>
                                 <div v-if="getBundle(row.product_bundle_id)" class="mt-1 flex items-center gap-1.5">
@@ -922,11 +926,11 @@ function saveDraftOrders() {
                             <div>
                                 <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tipe Closing *</label>
                                 <select v-model="row.closing_type" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2">
-                                    <option value="O">O — Order Baru</option>
-                                    <option value="F">F — Follow Up</option>
-                                    <option value="R">R — Repeat Order</option>
-                                    <option value="F_DB">F-DB — FU Database</option>
-                                    <option value="R_DB">R-DB — Repeat Database</option>
+                                    <option value="O">O: Order Baru</option>
+                                    <option value="F">F: Follow Up</option>
+                                    <option value="R">R: Repeat Order</option>
+                                    <option value="F_DB">F-DB: FU Database</option>
+                                    <option value="R_DB">R-DB: Repeat Database</option>
                                 </select>
                             </div>
                             <div>

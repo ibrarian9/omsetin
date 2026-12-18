@@ -6,8 +6,9 @@ import {
     Plus, Layers, CheckCircle2, Clock, Trash2,
     Wallet, DollarSign, MessageSquare, BarChart3, Users,
     Eye, ShoppingBag, ChevronDown, ChevronRight, Lock,
-    Sparkles,
+    FileText, SlidersHorizontal,
 } from 'lucide-vue-next';
+import ActionMenuDropdown from '@/Components/ActionMenuDropdown.vue';
 import { formatDate, formatDayName, todayJakartaYmd } from '@/utils/date';
 import { formatBox, formatCurrency } from '@/utils/number';
 import MetaDateRangePicker from '@/Components/MetaDateRangePicker.vue';
@@ -98,6 +99,15 @@ const canEditAds = computed(() => Boolean(effectivePermissions.value?.can_edit_a
 const canDeleteAds = computed(() => Boolean(effectivePermissions.value?.can_delete_ads));
 const canVerifyAds = computed(() => Boolean(effectivePermissions.value?.can_verify_ads));
 const lockAdvToSelf = computed(() => Boolean(effectivePermissions.value?.lock_advertiser_to_self));
+const showAdsChart = ref(false);
+const showMobileFilters = ref(false);
+
+const activeTeamLabel = computed(() => {
+    const id = selectedTeamId.value;
+    if (!id) return 'Semua Tim';
+    const found = (props.teams || []).find((t: any) => String(t.id) === String(id));
+    return found?.name || 'Tim Aktif';
+});
 
 const selectableAdvertisers = computed(() => {
     const list = props.advertisers || [];
@@ -264,7 +274,7 @@ function openDetailModal(item: any, mode: 'daily' | 'advertiser') {
     if (mode === 'daily') {
         detailPayload.value = {
             mode: 'daily',
-            title: item.advertiser?.name || item.team?.name || 'Tim Aziz',
+            title: item.advertiser?.name || item.team?.name || activeTeamLabel.value,
             subtitle: `${formatDate(item.metric_date)} (${formatDayName(item.metric_date)})`,
             spend_before_tax: Number(item.spend_before_tax || 0),
             tax_amount: Number(item.tax_amount || 0),
@@ -274,9 +284,9 @@ function openDetailModal(item: any, mode: 'daily' | 'advertiser') {
             sales_detail: item.sales_detail || { summary: {}, product_breakdown: [], orders: [] },
         };
     } else {
-        const tierText = item.cogs_tier === 'junior_dealer'
-            ? 'Junior Dealer • Modal Sendiri'
-            : (item.team_role === 'leader' ? 'Entry Dealer • Dealer' : 'Entry Dealer • Adv Modal Tim');
+        const tierText = item.cogs_tier === 'entry_dealer'
+            ? 'Entry Dealer • Ketua Tim'
+            : (item.is_junior_dealer ? 'Junior Dealer • Modal Sendiri' : 'Tagihan JD • Advertiser');
         detailPayload.value = {
             mode: 'advertiser',
             title: item.name,
@@ -387,27 +397,37 @@ const trendChartConfig = computed(() => {
                     </p>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-2" v-if="canInputAds">
+                <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto" v-if="canInputAds">
+                    <ActionMenuDropdown label="Opsi Input">
+                        <template #default="{ close }">
+                            <button
+                                type="button"
+                                @click="close(); openAiModal()"
+                                role="menuitem"
+                                class="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition cursor-pointer"
+                            >
+                                <FileText class="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
+                                <span>Paste Chat / AI Iklan</span>
+                            </button>
+                            <button
+                                type="button"
+                                @click="close(); openBatchModal()"
+                                role="menuitem"
+                                class="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
+                            >
+                                <Layers class="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                                <span>Input Batch Iklan</span>
+                            </button>
+                        </template>
+                    </ActionMenuDropdown>
+
                     <button
-                        @click="openAiModal()"
-                        class="bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
-                    >
-                        <Sparkles class="w-4 h-4 shrink-0" />
-                        <span>Paste Chat / AI Iklan</span>
-                    </button>
-                    <button
-                        @click="openBatchModal()"
-                        class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
-                    >
-                        <Layers class="w-4 h-4 shrink-0" />
-                        <span>Input Batch Iklan</span>
-                    </button>
-                    <button
+                        type="button"
                         @click="openCreateModal()"
-                        class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
+                        class="min-h-[44px] sm:min-h-[38px] bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
                     >
-                        <Plus class="w-4 h-4 shrink-0" />
-                        <span>Input Metrik Iklan</span>
+                        <Plus class="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Catat Spend</span>
                     </button>
                 </div>
                 <div v-else class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-600 font-semibold">
@@ -418,34 +438,69 @@ const trendChartConfig = computed(() => {
         </template>
 
         <div class="space-y-6">
-            <!-- Filter Bar -->
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-wrap items-end gap-3">
-                <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Tim</label>
-                    <select v-model="selectedTeamId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
-                        <option value="">Semua Tim</option>
-                        <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
-                    </select>
-                </div>
-
-                <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Advertiser</label>
-                    <select v-model="selectedAdvertiserId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-2 px-3">
-                        <option value="">Semua Advertiser ({{ advertisers?.length || 0 }})</option>
-                        <option v-for="adv in (advertisers || [])" :key="adv.id" :value="adv.id">
-                            {{ adv.name }} ({{ adv.team_role === 'leader' ? 'Dealer' : (adv.is_junior_dealer ? 'JD' : 'Tim') }})
-                        </option>
-                    </select>
-                </div>
-
-                <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Periode Tanggal</label>
+            <!-- Filter Bar (Drawer di Mobile + 1 Baris di Desktop + Toggle Grafik) -->
+            <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
+                <div class="flex items-center justify-between gap-2 md:hidden">
                     <MetaDateRangePicker
                         v-model:start-date="startDate"
                         v-model:end-date="endDate"
                         align="left"
                         @apply="applyFilter"
                     />
+                    <button
+                        type="button"
+                        @click="showMobileFilters = !showMobileFilters"
+                        :aria-expanded="showMobileFilters"
+                        class="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer shrink-0"
+                    >
+                        <SlidersHorizontal class="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                        <span>{{ showMobileFilters ? 'Tutup' : 'Filter' }}</span>
+                    </button>
+                </div>
+
+                <div :class="showMobileFilters ? 'flex flex-wrap items-end justify-between gap-3' : 'hidden md:flex flex-wrap items-end justify-between gap-3'">
+                    <div class="flex flex-wrap items-end gap-3 w-full md:w-auto">
+                        <div class="flex-1 sm:flex-initial">
+                            <label class="block text-[11px] font-bold text-slate-600 mb-1">Tim</label>
+                            <select v-model="selectedTeamId" @change="applyFilter" class="w-full min-h-[44px] md:min-h-0 text-xs rounded-xl border-slate-300 py-2 px-3">
+                                <option value="">Semua Tim</option>
+                                <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
+                            </select>
+                        </div>
+
+                        <div class="flex-1 sm:flex-initial">
+                            <label class="block text-[11px] font-bold text-slate-600 mb-1">Advertiser</label>
+                            <select v-model="selectedAdvertiserId" @change="applyFilter" class="w-full min-h-[44px] md:min-h-0 text-xs rounded-xl border-slate-300 py-2 px-3">
+                                <option value="">Semua Advertiser ({{ advertisers?.length || 0 }})</option>
+                                <option v-for="adv in (advertisers || [])" :key="adv.id" :value="adv.id">
+                                    {{ adv.name }} ({{ adv.team_role === 'leader' ? 'Ketua Tim' : (adv.is_junior_dealer ? 'JD' : 'Adv') }})
+                                </option>
+                            </select>
+                        </div>
+
+                        <div class="hidden md:block">
+                            <label class="block text-[11px] font-bold text-slate-600 mb-1">Periode Tanggal</label>
+                            <MetaDateRangePicker
+                                v-model:start-date="startDate"
+                                v-model:end-date="endDate"
+                                align="left"
+                                @apply="applyFilter"
+                            />
+                        </div>
+                    </div>
+
+                    <button
+                        type="button"
+                        @click="showAdsChart = !showAdsChart"
+                        :aria-expanded="showAdsChart"
+                        class="min-h-[42px] md:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer"
+                        :class="showAdsChart
+                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
+                    >
+                        <BarChart3 class="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>{{ showAdsChart ? 'Tutup Grafik' : 'Lihat Grafik Tren' }}</span>
+                    </button>
                 </div>
             </div>
 
@@ -545,14 +600,101 @@ const trendChartConfig = computed(() => {
                             <Users class="w-4 h-4" />
                         </div>
                         <div>
-                            <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                                Rekap Spend Harian, Penjualan &amp; Rincian CS per Advertiser • Tim Aziz
+                            <h3 class="text-sm font-extrabold text-slate-900">
+                                Rekap Spend, Penjualan &amp; CS per Advertiser ({{ activeTeamLabel }})
                             </h3>
-                            <p class="text-[11px] text-slate-500 mt-0.5">Klik tombol panah di kolom CS untuk membuka rincian CS penangan</p>
+                            <p class="text-xs text-slate-600 mt-0.5">Ketuk panah di kiri nama untuk membuka rincian CS penangan.</p>
                         </div>
                     </div>
                 </div>
-                <div class="overflow-x-auto">
+
+                <!-- Kartu Mobile Rekap Advertiser -->
+                <div class="md:hidden p-4 bg-slate-100/70 space-y-3">
+                    <div
+                        v-for="adv in advertiserStats"
+                        :key="`m-adv-${adv.advertiser_id || 'none'}`"
+                        class="bg-white rounded-xl border border-slate-200 p-3.5 space-y-3 shadow-2xs"
+                    >
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="font-extrabold text-sm text-slate-900 truncate">{{ adv.name }}</div>
+                                <div class="mt-1 flex flex-wrap items-center gap-1">
+                                    <span
+                                        class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                        :class="adv.cogs_tier === 'entry_dealer' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-100 text-indigo-800'"
+                                    >
+                                        {{ adv.cogs_tier === 'entry_dealer' ? 'Ketua Tim · Entry Dealer' : (adv.is_junior_dealer ? 'JD · Tagihan JD' : 'Adv · Tagihan JD') }}
+                                    </span>
+                                    <span class="text-[11px] text-slate-600">{{ formatHandlingMode(adv.handling_mode) }} ({{ adv.cs_breakdown?.length || 0 }} CS)</span>
+                                </div>
+                            </div>
+                            <span
+                                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-extrabold ring-1 ring-inset shrink-0"
+                                :class="(adv.sales_summary?.roas || 0) >= 2.5 ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' : ((adv.sales_summary?.roas || 0) >= 1.5 ? 'bg-amber-50 text-amber-800 ring-amber-600/20' : 'bg-rose-50 text-rose-700 ring-rose-600/20')"
+                            >
+                                ROAS {{ adv.sales_summary?.roas || 0 }}x
+                            </span>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 text-xs">
+                            <div class="om-card-tile">
+                                <div class="text-[11px] font-bold text-slate-600">Spend + PPN</div>
+                                <div class="font-mono font-bold text-slate-900 mt-0.5">{{ formatCurrency(adv.total_spend_with_tax) }}</div>
+                                <div class="text-[11px] text-sky-700 mt-0.5">{{ adv.total_chats }} Chat &middot; CPL {{ formatCurrency(adv.avg_cpl) }}</div>
+                            </div>
+                            <div class="om-card-tile">
+                                <div class="text-[11px] font-bold text-slate-600">Omset &amp; Box</div>
+                                <div class="font-mono font-bold text-slate-900 mt-0.5">{{ formatCurrency(adv.sales_summary?.gross_revenue || 0) }}</div>
+                                <div class="text-[11px] text-indigo-700 font-semibold mt-0.5">{{ formatBox(adv.sales_summary?.total_box) }} Box ({{ adv.sales_summary?.total_orders || 0 }} ord)</div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold font-mono" :class="(adv.sales_summary?.net_profit || 0) >= 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'">
+                                Net {{ formatCurrency(adv.sales_summary?.net_profit || 0) }}
+                            </span>
+                            <div class="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    @click="toggleAdvExpand(adv.advertiser_id)"
+                                    class="min-h-[40px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer"
+                                >
+                                    {{ isAdvSectionOpen(adv.advertiser_id) ? 'Tutup CS' : `CS (${adv.cs_breakdown?.length || 0})` }}
+                                </button>
+                                <button
+                                    type="button"
+                                    @click="openDetailModal(adv, 'advertiser')"
+                                    class="min-h-[40px] inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold cursor-pointer"
+                                >
+                                    <Eye class="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Detail</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-if="isAdvSectionOpen(adv.advertiser_id)" class="pt-2 border-t border-indigo-100 space-y-1.5">
+                            <div
+                                v-for="cs in (adv.cs_breakdown || [])"
+                                :key="`m-cs-${cs.cs_user_id}`"
+                                class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between text-xs"
+                            >
+                                <div class="min-w-0">
+                                    <div class="font-bold text-slate-900 truncate">{{ cs.name }}</div>
+                                    <div class="text-[11px] text-indigo-700 font-semibold">{{ formatBox(cs.total_box) }} Box ({{ cs.total_orders }} ord)</div>
+                                </div>
+                                <div class="text-right font-mono shrink-0">
+                                    <div class="font-bold text-slate-900">{{ formatCurrency(cs.gross_revenue) }}</div>
+                                    <div class="text-[11px] text-emerald-700 font-bold">GP {{ formatCurrency(cs.gross_profit) }}</div>
+                                </div>
+                            </div>
+                            <div v-if="!(adv.cs_breakdown?.length)" class="text-xs text-slate-600 text-center py-2">
+                                Belum ada closing CS untuk advertiser ini.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="hidden md:block overflow-x-auto">
                     <table class="om-table text-xs">
                         <thead>
                             <tr>
@@ -585,32 +727,15 @@ const trendChartConfig = computed(() => {
                                     </td>
                                     <td class="px-3 py-2.5">
                                         <div class="font-bold text-slate-900">{{ adv.name }}</div>
-                                        <div class="mt-0.5 flex flex-wrap items-center gap-1">
+                                        <div class="mt-1 flex flex-wrap items-center gap-1.5">
                                             <span
-                                                class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold ring-1 ring-inset"
-                                                :class="{
-                                                    'bg-purple-50 text-purple-700 ring-purple-600/20': adv.handling_mode === 'self_cs',
-                                                    'bg-cyan-50 text-cyan-700 ring-cyan-600/20': adv.handling_mode === 'dedicated_cs',
-                                                    'bg-indigo-50 text-indigo-700 ring-indigo-600/20': adv.handling_mode === 'shared_cs',
-                                                }"
-                                            >
-                                                {{ formatHandlingMode(adv.handling_mode) }}
-                                            </span>
-                                            <span
-                                                v-if="adv.team_role !== 'leader'"
-                                                class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold"
-                                                :class="adv.is_junior_dealer ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700'"
-                                            >
-                                                {{ adv.is_junior_dealer ? 'JD (Modal Sendiri)' : 'Adv (Modal Tim)' }}
-                                            </span>
-                                            <span
-                                                class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold"
+                                                class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold"
                                                 :class="adv.cogs_tier === 'entry_dealer' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-100 text-indigo-800'"
                                             >
-                                                {{ adv.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer (JD)' }}
+                                                {{ adv.cogs_tier === 'entry_dealer' ? 'Ketua · Entry Dealer' : (adv.is_junior_dealer ? 'JD · Tagihan JD' : 'Adv · Tagihan JD') }}
                                             </span>
-                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9px] font-bold">
-                                                {{ adv.cs_breakdown?.length || 0 }} CS
+                                            <span class="text-[11px] text-slate-600">
+                                                {{ formatHandlingMode(adv.handling_mode) }} ({{ adv.cs_breakdown?.length || 0 }} CS)
                                             </span>
                                         </div>
                                     </td>
@@ -671,9 +796,9 @@ const trendChartConfig = computed(() => {
                                         <div class="bg-white rounded-xl border border-indigo-100/80 shadow-2xs overflow-hidden">
                                             <div class="px-3.5 py-1.5 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between">
                                                 <span class="text-[11px] font-bold text-slate-700">
-                                                    Table CS Penangan — {{ adv.name }}
-                                                    <span class="text-slate-400 font-normal">
-                                                        (Menampilkan {{ getVisibleCsList(adv).length }} dari {{ adv.cs_breakdown?.length || 0 }} CS)
+                                                    CS Penangan: {{ adv.name }}
+                                                    <span class="text-slate-600 font-normal">
+                                                        ({{ getVisibleCsList(adv).length }} dari {{ adv.cs_breakdown?.length || 0 }} CS)
                                                     </span>
                                                 </span>
                                                 <span class="text-[10px] text-indigo-600 font-semibold">
@@ -762,8 +887,8 @@ const trendChartConfig = computed(() => {
                 </div>
             </div>
 
-            <!-- Interactive Chart Section -->
-            <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+            <!-- Interactive Chart Section (Collapsible) -->
+            <div v-if="showAdsChart" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-slate-100 gap-2">
                     <div class="flex items-center gap-2">
                         <div class="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
@@ -807,15 +932,100 @@ const trendChartConfig = computed(() => {
             <div class="om-panel">
                 <div class="om-panel-header border-l-4 border-l-indigo-600">
                     <div>
-                        <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
+                        <h3 class="text-sm font-extrabold text-slate-900">
                             Log Harian Spend Iklan, Penjualan &amp; Margin Produk
                         </h3>
-                        <p class="text-xs text-slate-500 mt-0.5">
-                            Tampil {{ pageSize }} data per halaman (opsi 20 / 50 / 100 tersedia di bagian bawah tabel)
+                        <p class="text-xs text-slate-600 mt-0.5">
+                            Tampil {{ pageSize }} data per halaman (opsi 20 / 50 / 100 di bagian bawah).
                         </p>
                     </div>
                 </div>
-                <div class="overflow-x-auto">
+
+                <!-- Kartu Mobile Log Harian Spend Iklan -->
+                <div class="md:hidden p-4 bg-slate-100/70 space-y-3">
+                    <div
+                        v-for="m in paginatedMetrics"
+                        :key="`m-log-${m.id}`"
+                        class="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5 shadow-2xs"
+                    >
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="font-bold text-sm text-slate-900 truncate">{{ m.advertiser?.name || m.team?.name }}</div>
+                                <div class="text-xs text-slate-600 mt-0.5">
+                                    {{ formatDate(m.metric_date) }} &middot; {{ adPlatformMeta(m.platform?.code || m.platform?.name).label }}
+                                </div>
+                            </div>
+                            <button
+                                v-if="canVerifyAds"
+                                type="button"
+                                @click="toggleVerify(m.id)"
+                                class="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-full ring-1 ring-inset cursor-pointer shrink-0"
+                                :class="m.verified_by_accounting_at ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/30' : 'bg-slate-100 text-slate-700 ring-slate-300'"
+                            >
+                                {{ m.verified_by_accounting_at ? 'Verified' : 'Unverified' }}
+                            </button>
+                            <span
+                                v-else
+                                class="inline-flex items-center px-2.5 py-1 text-[11px] font-bold rounded-full ring-1 ring-inset shrink-0"
+                                :class="m.verified_by_accounting_at ? 'bg-emerald-50 text-emerald-800 ring-emerald-600/30' : 'bg-slate-100 text-slate-600 ring-slate-200'"
+                            >
+                                {{ m.verified_by_accounting_at ? 'Verified' : 'Unverified' }}
+                            </span>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 text-xs">
+                            <div class="om-card-tile">
+                                <div class="text-[11px] font-bold text-slate-600">Spend + PPN</div>
+                                <div class="font-mono font-bold text-slate-900 mt-0.5">{{ formatCurrency(m.total_spend_with_tax) }}</div>
+                                <div class="text-[11px] text-indigo-700 mt-0.5">{{ m.total_chats }} Chat &middot; CPL {{ formatCurrency(m.cost_per_chat) }}</div>
+                            </div>
+                            <div class="om-card-tile">
+                                <div class="text-[11px] font-bold text-slate-600">Omset &amp; Net</div>
+                                <div class="font-mono font-bold text-slate-900 mt-0.5">{{ formatCurrency(m.sales_summary?.gross_revenue || 0) }}</div>
+                                <div class="text-[11px] font-mono font-bold mt-0.5" :class="(m.sales_summary?.net_profit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'">
+                                    Net {{ formatCurrency(m.sales_summary?.net_profit || 0) }}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+                            <span class="text-xs text-slate-600">{{ formatBox(m.sales_summary?.total_box) }} Box &middot; ROAS <strong>{{ m.sales_summary?.roas || 0 }}x</strong></span>
+                            <div class="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    @click="openDetailModal(m, 'daily')"
+                                    class="min-h-[40px] inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold cursor-pointer"
+                                >
+                                    <Eye class="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Detail</span>
+                                </button>
+                                <button
+                                    v-if="canEditAds"
+                                    type="button"
+                                    @click="openCreateModal(m.metric_date, m)"
+                                    class="min-h-[40px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer"
+                                >
+                                    Edit
+                                </button>
+                                <button
+                                    v-if="canDeleteAds"
+                                    type="button"
+                                    @click="requestDeleteMetric(m)"
+                                    aria-label="Hapus spend iklan"
+                                    class="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-rose-700 bg-rose-50 cursor-pointer"
+                                >
+                                    <Trash2 class="w-4 h-4" aria-hidden="true" />
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div v-if="paginatedMetrics.length === 0" class="text-center py-10 text-xs text-slate-600 bg-white rounded-xl border border-slate-200">
+                        Belum ada data input iklan harian pada rentang tanggal ini.
+                    </div>
+                </div>
+
+                <div class="hidden md:block overflow-x-auto">
                     <table class="om-table">
                         <thead>
                             <tr>

@@ -16,7 +16,9 @@ import {
     Eye,
     RotateCcw,
     Monitor,
+    SlidersHorizontal,
 } from 'lucide-vue-next';
+import { useDebouncedCallback } from '@/composables/useDebounce';
 
 const props = defineProps<{
     logs: any;
@@ -45,6 +47,8 @@ const startDate = ref(props.filters.start_date || '');
 const endDate = ref(props.filters.end_date || '');
 const perPage = ref(props.filters.per_page || 20);
 const selectedLog = ref<any | null>(null);
+const showMobileFilters = ref(false);
+const debouncedSearch = useDebouncedCallback(() => applyFilter(), 350);
 
 watch(
     () => props.filters,
@@ -178,12 +182,51 @@ function formatDateTime(ts?: string): string {
                 </div>
             </div>
 
-            <!-- Filter Bar -->
-            <div class="om-panel p-4">
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-                    <div>
-                        <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Kategori Aktivitas</label>
-                        <select v-model="category" @change="applyFilter" class="w-full text-xs rounded-xl border-slate-300 py-2 px-3">
+            <!-- Filter Bar (Drawer di Mobile + 1 Baris Auto-Filter di Desktop) -->
+            <div class="om-panel p-4 space-y-3">
+                <div class="flex items-center gap-2 md:hidden">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                        <input
+                            v-model="search"
+                            @input="debouncedSearch"
+                            @keyup.enter="applyFilter"
+                            type="text"
+                            aria-label="Cari keterangan atau subjek"
+                            placeholder="Cari nama, email, order..."
+                            class="w-full min-h-[44px] pl-9 pr-3 py-2 text-xs rounded-xl border-slate-300"
+                        />
+                    </div>
+                    <button
+                        type="button"
+                        @click="showMobileFilters = !showMobileFilters"
+                        :aria-expanded="showMobileFilters"
+                        class="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer shrink-0"
+                    >
+                        <SlidersHorizontal class="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                        <span>{{ showMobileFilters ? 'Tutup' : 'Filter' }}</span>
+                    </button>
+                </div>
+
+                <div :class="showMobileFilters ? 'flex flex-wrap items-end gap-3' : 'hidden md:flex flex-wrap items-end gap-3'">
+                    <div class="hidden md:block flex-1 min-w-[200px]">
+                        <label class="block text-[10px] font-bold uppercase text-slate-600 mb-1">Cari Keterangan</label>
+                        <div class="relative">
+                            <Search class="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                            <input
+                                v-model="search"
+                                @input="debouncedSearch"
+                                @keyup.enter="applyFilter"
+                                type="text"
+                                placeholder="Nama, email, no order..."
+                                class="w-full pl-8 pr-3 py-2 text-xs rounded-xl border-slate-300"
+                            />
+                        </div>
+                    </div>
+
+                    <div class="flex-1 sm:flex-initial min-w-[160px]">
+                        <label class="block text-[10px] font-bold uppercase text-slate-600 mb-1">Kategori</label>
+                        <select v-model="category" @change="applyFilter" class="w-full min-h-[44px] md:min-h-0 text-xs rounded-xl border-slate-300 py-2 px-3">
                             <option value="">Semua Kategori</option>
                             <option value="auth">Login &amp; Sesi</option>
                             <option value="order">Order &amp; Closing</option>
@@ -196,18 +239,18 @@ function formatDateTime(ts?: string): string {
                         </select>
                     </div>
 
-                    <div>
-                        <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Pelaku / Pengguna</label>
-                        <select v-model="userId" @change="applyFilter" class="w-full text-xs rounded-xl border-slate-300 py-2 px-3">
-                            <option value="">Semua Anggota &amp; Aktor</option>
+                    <div class="flex-1 sm:flex-initial min-w-[170px]">
+                        <label class="block text-[10px] font-bold uppercase text-slate-600 mb-1">Pelaku</label>
+                        <select v-model="userId" @change="applyFilter" class="w-full min-h-[44px] md:min-h-0 text-xs rounded-xl border-slate-300 py-2 px-3">
+                            <option value="">Semua Anggota</option>
                             <option v-for="actor in actors" :key="actor.user_id" :value="actor.user_id">
-                                {{ actor.actor_name }} • {{ actor.actor_role || 'Anggota' }}
+                                {{ actor.actor_name }} ({{ actor.actor_role || 'Anggota' }})
                             </option>
                         </select>
                     </div>
 
                     <div>
-                        <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Rentang Tanggal</label>
+                        <label class="block text-[10px] font-bold uppercase text-slate-600 mb-1">Tanggal</label>
                         <MetaDateRangePicker
                             v-model:start-date="startDate"
                             v-model:end-date="endDate"
@@ -218,37 +261,15 @@ function formatDateTime(ts?: string): string {
                         />
                     </div>
 
-                    <div>
-                        <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Cari Keterangan / Subjek</label>
-                        <div class="relative">
-                            <Search class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                            <input
-                                v-model="search"
-                                @keyup.enter="applyFilter"
-                                type="text"
-                                placeholder="Nama, email, no order..."
-                                class="w-full pl-8 pr-3 py-2 text-xs rounded-xl border-slate-300"
-                            />
-                        </div>
-                    </div>
-
-                    <div class="flex items-center gap-2">
-                        <button
-                            type="button"
-                            @click="applyFilter"
-                            class="flex-1 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer"
-                        >
-                            Terapkan
-                        </button>
-                        <button
-                            type="button"
-                            @click="resetFilter"
-                            title="Reset Filter"
-                            class="p-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 transition cursor-pointer"
-                        >
-                            <RotateCcw class="w-4 h-4" />
-                        </button>
-                    </div>
+                    <button
+                        v-if="category || userId || search || startDate || endDate"
+                        type="button"
+                        @click="resetFilter"
+                        class="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                    >
+                        <RotateCcw class="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Reset</span>
+                    </button>
                 </div>
             </div>
 
@@ -265,7 +286,45 @@ function formatDateTime(ts?: string): string {
                     </div>
                 </div>
 
-                <div class="overflow-x-auto">
+                <!-- Kartu Mobile Log Aktivitas -->
+                <div class="md:hidden p-4 bg-slate-100/70 space-y-3">
+                    <div
+                        v-for="log in logs.data"
+                        :key="`m-log-${log.id}`"
+                        class="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2 shadow-2xs"
+                    >
+                        <div class="flex items-start justify-between gap-2">
+                            <span
+                                class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ring-1 ring-inset"
+                                :class="categoryMeta(log.category).cls"
+                            >
+                                {{ categoryMeta(log.category).label }}
+                            </span>
+                            <span class="text-[11px] font-mono text-slate-600 shrink-0">{{ formatDateTime(log.created_at) }}</span>
+                        </div>
+                        <div class="text-xs font-medium text-slate-900 leading-snug">{{ log.description }}</div>
+                        <div v-if="log.subject_label" class="text-[11px] font-mono text-indigo-700">{{ log.subject_label }}</div>
+                        <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
+                            <span class="text-slate-600 truncate pr-2">
+                                <strong class="text-slate-800">{{ log.actor_name || 'Sistem' }}</strong>
+                                &middot; {{ log.team?.name || 'Global' }}
+                            </span>
+                            <button
+                                type="button"
+                                @click="selectedLog = log"
+                                class="min-h-[40px] inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold cursor-pointer shrink-0"
+                            >
+                                <Eye class="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Detail</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div v-if="!logs.data || logs.data.length === 0" class="text-center py-10 text-xs text-slate-600 bg-white rounded-xl border border-slate-200">
+                        Belum ada catatan aktivitas untuk filter ini.
+                    </div>
+                </div>
+
+                <div class="hidden md:block overflow-x-auto">
                     <table class="om-table">
                         <thead>
                             <tr>
@@ -296,12 +355,11 @@ function formatDateTime(ts?: string): string {
                                 </td>
                                 <td class="px-4 py-3 whitespace-nowrap">
                                     <span
-                                        class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ring-1 ring-inset"
+                                        class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ring-1 ring-inset"
                                         :class="categoryMeta(log.category).cls"
                                     >
                                         {{ categoryMeta(log.category).label }}
                                     </span>
-                                    <div class="text-[10px] font-mono text-slate-400 mt-1">{{ log.action }}</div>
                                 </td>
                                 <td class="px-4 py-3">
                                     <div class="text-xs font-medium text-slate-800">{{ log.description }}</div>

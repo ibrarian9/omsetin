@@ -59,7 +59,9 @@ class TeamController extends Controller
     public function index(Request $request): Response
     {
         $user = $request->user();
-        $teamsQuery = Team::with(['leader', 'activeMembers'])->withCount('orders');
+        $teamsQuery = Team::with(['leader', 'activeMembers'])
+            ->withCount('orders')
+            ->withSum(['orders as active_box_total' => fn ($q) => $q->where('shipping_status', '!=', 'return')], 'total_box');
         if (!$user->canAccessAllTeams()) {
             $teamsQuery->whereIn('id', $user->activeTeamIds() ?: [-1]);
         }
@@ -158,7 +160,7 @@ class TeamController extends Controller
 
         $user->flushRequestTeamAccessCache();
 
-        $label = $isJd ? 'Junior Dealer / JD (Bisa Cairkan Profit)' : 'Advertiser Biasa (Modal Tim - Tanpa Pencairan)';
+        $label = $isJd ? 'Junior Dealer / JD (Bisa Cairkan Profit)' : 'Advertiser Biasa (Tagihan JD - Tanpa Pencairan)';
 
         app(ActivityLogger::class)->log(
             'team',

@@ -3,7 +3,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import OrderInputModeTabs from '@/Components/OrderInputModeTabs.vue';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
-import { Plus, Copy, Trash2, AlertTriangle, Sparkles, Save, ArrowLeft, Loader2, X, SlidersHorizontal, HelpCircle, Lock } from 'lucide-vue-next';
+import { Plus, Copy, Trash2, AlertTriangle, Check, Save, ArrowLeft, Loader2, X, SlidersHorizontal, HelpCircle, Lock } from 'lucide-vue-next';
 import { resolveAdvertiserCogsInfo } from '@/utils/performance';
 import { INDONESIA_PROVINCES } from '@/utils/regions';
 import { todayJakartaYmd } from '@/utils/date';
@@ -131,7 +131,7 @@ const rows = ref<OrderBatchRow[]>([
 
 const submitting = ref(false);
 const errorMessage = ref('');
-const showDefaultBar = ref(true);
+const showDefaultBar = ref(false);
 const showPerRowAssign = ref(false);
 
 // When per-row Tim & CS columns are hidden, keep all rows automatically synced with the top default bar
@@ -420,7 +420,7 @@ function submitBatch() {
                             type="button"
                             class="text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer"
                         >
-                            <Sparkles class="w-3 h-3" />
+                            <Check class="w-3 h-3" aria-hidden="true" />
                             <span>Terapkan ke Semua</span>
                         </button>
                     </div>
@@ -457,11 +457,11 @@ function submitBatch() {
                     <div>
                         <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tipe Closing</label>
                         <select v-model="preset.closing_type" class="w-full text-xs rounded-lg border-slate-300 py-1.5 px-2">
-                            <option value="O">Order Baru — O</option>
-                            <option value="F">Follow Up — F</option>
-                            <option value="R">Repeat — R</option>
-                            <option value="F_DB">FU Database — F-DB</option>
-                            <option value="R_DB">Repeat Database — R-DB</option>
+                            <option value="O">O: Order Baru</option>
+                            <option value="F">F: Follow Up</option>
+                            <option value="R">R: Repeat</option>
+                            <option value="F_DB">F-DB: FU Database</option>
+                            <option value="R_DB">R-DB: Repeat Database</option>
                         </select>
                     </div>
 
@@ -573,7 +573,7 @@ function submitBatch() {
                                     <select v-model="row.advertiser_user_id" @change="onRowAdvertiserChange(row)" :disabled="lockAdvToSelf" class="w-full text-xs rounded-md border-indigo-200 bg-indigo-50/40 py-1 px-1.5 font-medium text-indigo-900 disabled:bg-slate-100 disabled:text-slate-700">
                                         <option v-if="!lockAdvToSelf" value="">Tanpa Advertiser</option>
                                         <option v-for="adv in advertiserUsers" :key="adv.id" :value="adv.id">
-                                            {{ adv.name }} ({{ adv.pivot?.team_role === 'leader' ? 'Dealer' : (adv.pivot?.is_junior_dealer ? 'JD' : 'Tim') }})
+                                            {{ adv.name }} ({{ adv.pivot?.team_role === 'leader' ? 'Ketua Tim' : (adv.pivot?.is_junior_dealer ? 'JD' : 'Adv') }})
                                         </option>
                                     </select>
                                     <select v-model="row.cs_user_id" :disabled="lockCsToSelf" class="w-full text-xs rounded-md border-slate-300 py-1 px-1.5 disabled:bg-slate-100 disabled:text-slate-700">

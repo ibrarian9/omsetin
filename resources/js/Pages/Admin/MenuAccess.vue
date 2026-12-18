@@ -233,24 +233,28 @@ function saveUserMenus() {
 
         <div class="space-y-6">
             <!-- Submenu Switcher -->
-            <div class="inline-flex flex-wrap items-center gap-1.5 rounded-2xl bg-white p-1.5 border border-slate-300/90 shadow-xs">
+            <div class="inline-flex flex-wrap items-center gap-1 rounded-2xl bg-white p-1.5 border border-slate-200 shadow-2xs" role="tablist">
                 <button
                     type="button"
+                    role="tab"
+                    :aria-selected="activeTab === 'roles'"
                     @click="activeTab = 'roles'"
-                    class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer"
                     :class="activeTab === 'roles' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
                 >
-                    <Users class="w-4 h-4" />
-                    Pembatasan Per Peran (Ketua Tim, Adv, CS, dll.)
+                    <Users class="w-4 h-4" aria-hidden="true" />
+                    <span>Per Peran</span>
                 </button>
                 <button
                     type="button"
+                    role="tab"
+                    :aria-selected="activeTab === 'users'"
                     @click="activeTab = 'users'"
-                    class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer"
                     :class="activeTab === 'users' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
                 >
-                    <UserCog class="w-4 h-4" />
-                    Pembatasan Khusus Per User ({{ users.length }})
+                    <UserCog class="w-4 h-4" aria-hidden="true" />
+                    <span>Per User ({{ users.length }})</span>
                 </button>
             </div>
 
@@ -423,7 +427,47 @@ function saveUserMenus() {
                     </div>
                 </div>
 
-                <div class="overflow-x-auto">
+                <!-- Kartu Mobile Daftar User -->
+                <div class="md:hidden p-4 bg-slate-100/70 space-y-3">
+                    <div
+                        v-for="u in filteredUsers"
+                        :key="`m-u-${u.id}`"
+                        class="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5 shadow-2xs"
+                    >
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="font-bold text-sm text-slate-900 truncate">
+                                    {{ u.name }}
+                                    <span v-if="!u.is_active" class="ml-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Nonaktif</span>
+                                </div>
+                                <div class="text-xs text-slate-600 truncate">{{ u.email }}</div>
+                            </div>
+                            <span
+                                class="px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 border border-dashed"
+                                :class="u.has_custom_override ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-slate-50 border-slate-300 text-slate-600'"
+                            >
+                                {{ u.has_custom_override ? 'Khusus' : 'Ikuti Peran' }}
+                            </span>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">{{ u.effective_role_label }}</span>
+                            <span class="font-mono font-bold text-indigo-700">{{ u.effective_allowed_menus.length }} / {{ menus.length }} menu</span>
+                        </div>
+                        <button
+                            type="button"
+                            @click="openEditUser(u)"
+                            class="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-indigo-300 hover:bg-indigo-50 text-indigo-700 text-xs font-bold transition cursor-pointer"
+                        >
+                            <UserCog class="w-4 h-4" aria-hidden="true" />
+                            <span>Atur Akses User</span>
+                        </button>
+                    </div>
+                    <div v-if="!filteredUsers.length" class="text-center py-8 text-xs text-slate-600 bg-white rounded-xl border border-slate-200">
+                        Tidak ada user yang sesuai dengan pencarian Anda.
+                    </div>
+                </div>
+
+                <div class="hidden md:block overflow-x-auto">
                     <table class="om-table">
                         <thead>
                             <tr>

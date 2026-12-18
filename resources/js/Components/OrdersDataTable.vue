@@ -207,7 +207,131 @@ function disbursementBadge(order: any) {
 </script>
 
 <template>
-    <div class="bg-white rounded-xl border border-slate-300/90 shadow-sm overflow-x-auto">
+    <div class="bg-white rounded-xl border border-slate-300/90 shadow-sm overflow-hidden">
+        <!-- Mobile Card List View (<768px) -->
+        <div class="md:hidden divide-y divide-slate-200">
+            <div
+                v-for="order in displayedOrders"
+                :key="`mord-${order.id}`"
+                @click="emit('detail', order)"
+                class="p-4 space-y-2.5 border-l-4 transition-colors cursor-pointer"
+                :class="[
+                    shippingStatusMeta(order.shipping_status).rowBorderClass,
+                    showSelectionColumn && selectedIds.includes(Number(order.id)) ? 'bg-indigo-50/40' : 'bg-white',
+                ]"
+            >
+                <div class="flex items-start justify-between gap-2">
+                    <div class="flex items-start gap-2.5 min-w-0">
+                        <input
+                            v-if="showSelectionColumn"
+                            type="checkbox"
+                            :checked="selectedIds.includes(Number(order.id))"
+                            :disabled="!canSelectRow(order)"
+                            @click.stop
+                            @change="toggleSelectRow(Number(order.id), ($event.target as HTMLInputElement).checked)"
+                            :aria-label="`Pilih Order ${order.customer?.name || order.id}`"
+                            class="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer disabled:opacity-35 shrink-0"
+                        />
+                        <div class="min-w-0">
+                            <div class="font-extrabold text-sm text-slate-900 truncate">{{ order.customer?.name }}</div>
+                            <div class="text-xs font-mono text-slate-500">{{ order.customer?.phone_normalized }}</div>
+                            <div v-if="showDate" class="text-[11px] text-slate-500 mt-0.5">
+                                <span class="capitalize">{{ formatDayName(order.order_date) }}</span>, {{ formatDate(order.order_date) }}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="text-right shrink-0">
+                        <div class="text-sm font-black font-mono" :class="order.gross_profit >= 0 ? 'text-emerald-600' : 'text-rose-600'">
+                            {{ formatCurrency(order.gross_profit) }}
+                        </div>
+                        <div class="text-[11px] text-slate-500 font-mono">Omset {{ formatCurrency(order.gross_revenue) }}</div>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 rounded-xl px-3 py-2 border border-slate-200/80">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="uppercase font-bold text-[10px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                            {{ order.courier?.code || '-' }}
+                        </span>
+                        <span class="font-semibold text-slate-700">{{ formatBox(order.total_box) }} Box</span>
+                        <span v-if="order.tracking_number" class="font-mono text-[11px] text-indigo-700">{{ order.tracking_number }}</span>
+                    </div>
+                    <span class="text-[11px] text-slate-600">
+                        CS: <strong>{{ order.cs?.name }}</strong>
+                        <template v-if="order.advertiser"> &bull; {{ order.advertiser.name }}</template>
+                    </span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 pt-0.5" @click.stop>
+                    <select
+                        v-if="canUpdateRowStatus(order)"
+                        :value="order.shipping_status"
+                        @change="updateOrderStatus(order, $event)"
+                        class="flex-1 min-h-[42px] text-xs rounded-xl py-1.5 pl-3 pr-7 font-bold cursor-pointer ring-1 ring-inset"
+                        :class="shippingStatusMeta(order.shipping_status).selectClass"
+                    >
+                        <option value="dalam_proses">Dalam Proses</option>
+                        <option value="terkirim">Terkirim</option>
+                        <option value="proses_cair">Proses Cair</option>
+                        <option value="return">Return</option>
+                        <option value="bermasalah">Bermasalah</option>
+                    </select>
+                    <span
+                        v-else
+                        class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold ring-1 ring-inset"
+                        :class="shippingStatusMeta(order.shipping_status).badgeClass"
+                    >
+                        <span class="w-1.5 h-1.5 rounded-full" :class="shippingStatusMeta(order.shipping_status).dotClass"></span>
+                        <span>{{ shippingStatusMeta(order.shipping_status).label }}</span>
+                    </span>
+
+                    <button
+                        v-if="order.advertiser_is_jd && canMarkRowPayout(order)"
+                        type="button"
+                        @click="emit('mark-payout', order)"
+                        class="min-h-[42px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                    >
+                        <Banknote class="w-3.5 h-3.5" />
+                        <span>Cair</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        @click="emit('detail', order)"
+                        class="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                        aria-label="Detail order"
+                    >
+                        <Eye class="w-4 h-4" />
+                    </button>
+
+                    <template v-if="isManager">
+                        <button
+                            type="button"
+                            @click="emit('edit', order)"
+                            class="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                            aria-label="Edit order"
+                        >
+                            <Pencil class="w-4 h-4" />
+                        </button>
+                        <button
+                            type="button"
+                            @click="emit('delete', order)"
+                            class="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                            aria-label="Hapus order"
+                        >
+                            <Trash2 class="w-4 h-4" />
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <div v-if="!orders || orders.length === 0" class="text-center py-10 px-4 text-xs text-slate-400">
+                {{ emptyText }}
+            </div>
+        </div>
+
+        <div class="hidden md:block overflow-x-auto">
         <table class="om-table">
             <thead>
                 <tr>
@@ -524,5 +648,6 @@ function disbursementBadge(order: any) {
                 </tr>
             </tbody>
         </table>
+        </div>
     </div>
 </template>

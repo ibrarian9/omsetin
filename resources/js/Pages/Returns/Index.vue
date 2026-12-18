@@ -19,9 +19,14 @@ import {
     Table2,
     BarChart3,
     ExternalLink,
+    SlidersHorizontal,
+    Upload,
 } from 'lucide-vue-next';
+import ActionMenuDropdown from '@/Components/ActionMenuDropdown.vue';
 import TablePaginationBar from '@/Components/TablePaginationBar.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
+import ReturnAiImportModal from '@/Components/Returns/ReturnAiImportModal.vue';
+import { useEscapeKey } from '@/composables/useEscapeKey';
 import { formatDate } from '@/utils/date';
 import { formatBox } from '@/utils/number';
 import { formatFullCurrency } from '@/utils/chart';
@@ -62,6 +67,10 @@ const props = defineProps<{
     teams: Array<{ id: number; code: string; name: string }>;
     defaultTeamId: number | null;
     teamMembers: Array<{ id: number; team_id: number; name: string; division: string }>;
+    aiConfig?: {
+        default_model: string;
+        curated_models: Array<{ id: string; label: string }>;
+    };
     options: {
         statuses: Array<{ key: string; label: string }>;
         reasons: string[];
@@ -89,6 +98,8 @@ const props = defineProps<{
 
 const activeTab = ref<'list' | 'recap' | 'guide'>('list');
 const recapPicMetric = ref<'box' | 'loss'>('box');
+const showAiModal = ref(false);
+const showMobileFilters = ref(false);
 
 const year = ref<number>(props.filters.year);
 const month = ref<string>(props.filters.month || 'all');
@@ -257,6 +268,12 @@ const showFormModal = ref(false);
 const editingRow = ref<any | null>(null);
 const returnShippingManuallyEdited = ref(false);
 
+useEscapeKey(() => {
+    if (showFormModal.value && !form.processing) {
+        showFormModal.value = false;
+    }
+});
+
 const todayStr = new Date().toISOString().slice(0, 10);
 
 const form = useForm({
@@ -421,37 +438,59 @@ function formatCompactMoney(val: number): string {
                     </p>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+                    <ActionMenuDropdown
+                        label="Opsi Lain"
+                        :badge-count="permissions.can_create ? unsyncedReturnOrdersCount : 0"
+                    >
+                        <template #default="{ close }">
+                            <button
+                                v-if="permissions.can_create"
+                                type="button"
+                                @click="close(); syncFromOrders()"
+                                :disabled="syncBusy"
+                                role="menuitem"
+                                class="w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-amber-50 hover:text-amber-900 transition cursor-pointer disabled:opacity-60"
+                            >
+                                <span class="inline-flex items-center gap-2">
+                                    <RefreshCw class="w-3.5 h-3.5 text-amber-600" :class="{ 'animate-spin': syncBusy }" aria-hidden="true" />
+                                    <span>Tarik Order Return</span>
+                                </span>
+                                <span
+                                    v-if="unsyncedReturnOrdersCount > 0"
+                                    class="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-mono"
+                                >{{ unsyncedReturnOrdersCount }}</span>
+                            </button>
+
+                            <a
+                                :href="exportUrl"
+                                @click="close()"
+                                role="menuitem"
+                                class="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                            >
+                                <Download class="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                                <span>Ekspor CSV</span>
+                            </a>
+                        </template>
+                    </ActionMenuDropdown>
+
                     <button
                         v-if="permissions.can_create"
                         type="button"
-                        @click="syncFromOrders"
-                        :disabled="syncBusy"
-                        class="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 px-3 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                        @click="showAiModal = true"
+                        class="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2 text-xs font-bold shadow-2xs transition cursor-pointer"
                     >
-                        <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': syncBusy }" />
-                        <span>Tarik Order Return</span>
-                        <span
-                            v-if="unsyncedReturnOrdersCount > 0"
-                            class="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[11px] font-mono"
-                        >{{ unsyncedReturnOrdersCount }}</span>
+                        <Upload class="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                        <span>Upload / AI Return</span>
                     </button>
-
-                    <a
-                        :href="exportUrl"
-                        class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3 py-2 text-xs font-bold transition"
-                    >
-                        <Download class="w-3.5 h-3.5" />
-                        <span>Ekspor CSV</span>
-                    </a>
 
                     <button
                         v-if="permissions.can_create"
                         type="button"
                         @click="openCreateModal"
-                        class="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 text-xs font-bold shadow-xs transition cursor-pointer"
+                        class="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 text-xs font-bold shadow-xs transition cursor-pointer"
                     >
-                        <Plus class="w-4 h-4" />
+                        <Plus class="w-4 h-4" aria-hidden="true" />
                         <span>Catat Return</span>
                     </button>
                 </div>
@@ -571,75 +610,170 @@ function formatCompactMoney(val: number): string {
             <!-- TAB 1: DATA RETURN LIST -->
             <template v-if="activeTab === 'list'">
                 <div class="om-panel p-4 space-y-3">
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-                        <div class="relative lg:col-span-2">
+                    <div class="flex items-center gap-2 md:hidden">
+                        <div class="relative flex-1">
                             <Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                             <input
                                 v-model="search"
                                 type="text"
-                                placeholder="Cari customer, resi, Order ID, atau PIC..."
+                                placeholder="Cari customer, resi, Order ID, PIC..."
                                 @keyup.enter="applyFilters"
-                                class="w-full pl-9 pr-3 py-2 text-xs rounded-xl border-slate-300 bg-white"
+                                class="w-full min-h-[44px] pl-9 pr-3 py-2 text-xs rounded-xl border-slate-300 bg-white"
                             />
                         </div>
-
-                        <select v-model="month" @change="applyFilters" class="text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-medium">
-                            <option value="all">Semua Bulan</option>
-                            <option v-for="m in monthNumbers" :key="m" :value="String(m)">{{ recap.months[m] }}</option>
-                        </select>
-
-                        <select v-model="status" @change="applyFilters" class="text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-medium">
-                            <option value="">Semua Status Posisi</option>
-                            <option v-for="st in options.statuses" :key="st.key" :value="st.key">{{ st.label }}</option>
-                        </select>
-
-                        <select v-model="pic" @change="applyFilters" class="text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-medium">
-                            <option value="">Semua PIC</option>
-                            <option v-for="p in options.pics" :key="p" :value="p">{{ p }}</option>
-                        </select>
-
-                        <select v-model="division" @change="applyFilters" class="text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-medium">
-                            <option value="">Semua Divisi</option>
-                            <option v-for="d in options.divisions" :key="d" :value="d">{{ d }}</option>
-                        </select>
+                        <button
+                            type="button"
+                            @click="showMobileFilters = !showMobileFilters"
+                            class="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer shrink-0"
+                        >
+                            <SlidersHorizontal class="w-4 h-4 text-indigo-600" />
+                            <span>{{ showMobileFilters ? 'Tutup' : 'Filter' }}</span>
+                        </button>
                     </div>
 
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="flex flex-wrap items-center gap-2">
-                            <select v-model="product" @change="applyFilters" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium">
-                                <option value="">Semua Produk</option>
-                                <option v-for="pr in options.products" :key="pr" :value="pr">{{ pr }}</option>
+                    <div :class="showMobileFilters ? 'block space-y-2.5' : 'hidden md:block space-y-2.5'">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+                            <div class="hidden md:block relative lg:col-span-2">
+                                <Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                <input
+                                    v-model="search"
+                                    type="text"
+                                    placeholder="Cari customer, resi, Order ID, atau PIC..."
+                                    @keyup.enter="applyFilters"
+                                    class="w-full pl-9 pr-3 py-2 text-xs rounded-xl border-slate-300 bg-white"
+                                />
+                            </div>
+
+                            <select v-model="month" @change="applyFilters" class="min-h-[42px] md:min-h-0 text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-medium">
+                                <option value="all">Semua Bulan</option>
+                                <option v-for="m in monthNumbers" :key="m" :value="String(m)">{{ recap.months[m] }}</option>
                             </select>
 
-                            <select v-model="reason" @change="applyFilters" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium">
-                                <option value="">Semua Alasan Return</option>
-                                <option v-for="rs in options.reasons" :key="rs" :value="rs">{{ rs }}</option>
+                            <select v-model="status" @change="applyFilters" class="min-h-[42px] md:min-h-0 text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-medium">
+                                <option value="">Semua Status Posisi</option>
+                                <option v-for="st in options.statuses" :key="st.key" :value="st.key">{{ st.label }}</option>
+                            </select>
+
+                            <select v-model="pic" @change="applyFilters" class="min-h-[42px] md:min-h-0 text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-medium">
+                                <option value="">Semua PIC</option>
+                                <option v-for="p in options.pics" :key="p" :value="p">{{ p }}</option>
+                            </select>
+
+                            <select v-model="division" @change="applyFilters" class="min-h-[42px] md:min-h-0 text-xs rounded-xl border-slate-300 py-2 px-3 bg-white font-medium">
+                                <option value="">Semua Divisi</option>
+                                <option v-for="d in options.divisions" :key="d" :value="d">{{ d }}</option>
                             </select>
                         </div>
 
-                        <div class="flex items-center gap-2">
-                            <button
-                                type="button"
-                                @click="applyFilters"
-                                class="text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
-                            >
-                                Cari
-                            </button>
-                            <button
-                                v-if="hasActiveFilters"
-                                type="button"
-                                @click="resetFilters"
-                                class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
-                            >
-                                <RotateCcw class="w-3.5 h-3.5" />
-                                <span>Reset</span>
-                            </button>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                                <select v-model="product" @change="applyFilters" class="min-h-[42px] md:min-h-0 flex-1 sm:flex-initial text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium">
+                                    <option value="">Semua Produk</option>
+                                    <option v-for="pr in options.products" :key="pr" :value="pr">{{ pr }}</option>
+                                </select>
+
+                                <select v-model="reason" @change="applyFilters" class="min-h-[42px] md:min-h-0 flex-1 sm:flex-initial text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium">
+                                    <option value="">Semua Alasan Return</option>
+                                    <option v-for="rs in options.reasons" :key="rs" :value="rs">{{ rs }}</option>
+                                </select>
+                            </div>
+
+                            <div class="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    @click="applyFilters"
+                                    class="min-h-[40px] md:min-h-0 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
+                                >
+                                    Cari
+                                </button>
+                                <button
+                                    v-if="hasActiveFilters"
+                                    type="button"
+                                    @click="resetFilters"
+                                    class="min-h-[40px] md:min-h-0 inline-flex items-center gap-1 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
+                                >
+                                    <RotateCcw class="w-3.5 h-3.5" />
+                                    <span>Reset</span>
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
 
                 <div class="om-panel">
-                    <div class="overflow-x-auto">
+                    <!-- Mobile Card List -->
+                    <div class="md:hidden divide-y divide-slate-200">
+                        <div v-for="row in returns.data" :key="`mob-${row.id}`" class="p-4 space-y-2.5 bg-white">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <div class="font-extrabold text-sm text-slate-900 truncate">{{ row.customer_name }}</div>
+                                    <div class="text-[11px] font-mono text-slate-500 mt-0.5">
+                                        {{ row.tracking_number || row.order_ref || '-' }}
+                                        <span v-if="row.days_to_return !== null && row.days_to_return !== undefined" class="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">{{ row.days_to_return }} hr</span>
+                                    </div>
+                                </div>
+                                <span
+                                    :class="reasonBadgeClass(row.return_reason)"
+                                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ring-1 ring-inset shrink-0"
+                                >
+                                    {{ row.return_reason }}
+                                </span>
+                            </div>
+
+                            <div class="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 rounded-xl px-3 py-2 border border-slate-200/80">
+                                <div>
+                                    <span class="font-bold text-slate-800">{{ row.product_label }}</span>
+                                    <span class="text-indigo-700 font-bold ml-1.5">{{ formatBox(row.total_box) }} Box</span>
+                                </div>
+                                <div class="font-mono font-extrabold text-rose-600">
+                                    {{ formatFullCurrency(row.profit_loss) }}
+                                </div>
+                            </div>
+
+                            <div class="flex items-center justify-between text-[11px] text-slate-500">
+                                <span>Lapor: <strong class="text-slate-800">{{ formatDate(row.return_reported_date) }}</strong></span>
+                                <span>PIC: <strong class="text-slate-800">{{ row.pic_name }}</strong> ({{ row.closing_type }})</span>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-2 pt-1">
+                                <select
+                                    :value="row.return_status"
+                                    :disabled="updatingStatusId === row.id"
+                                    @change="handleInlineStatusChange(row, ($event.target as HTMLSelectElement).value)"
+                                    :class="statusBadgeClass(row.return_status)"
+                                    class="flex-1 min-h-[44px] text-xs font-bold rounded-xl border py-2 pl-3 pr-7 cursor-pointer transition disabled:opacity-60"
+                                    aria-label="Ubah posisi paket return"
+                                >
+                                    <option v-for="st in options.statuses" :key="st.key" :value="st.key">
+                                        {{ st.label }}
+                                    </option>
+                                </select>
+                                <button
+                                    type="button"
+                                    @click="openEditModal(row)"
+                                    class="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                                    aria-label="Ubah catatan return"
+                                >
+                                    <Pencil class="w-4 h-4" />
+                                </button>
+                                <button
+                                    v-if="permissions.can_delete"
+                                    type="button"
+                                    @click="deleteTarget = row"
+                                    class="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                    aria-label="Hapus catatan return"
+                                >
+                                    <Trash2 class="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-if="!returns.data || returns.data.length === 0" class="text-center py-10 text-xs text-slate-400">
+                            Belum ada data paket return untuk filter ini.
+                        </div>
+                    </div>
+
+                    <div class="hidden md:block overflow-x-auto">
                         <table class="om-table">
                             <thead>
                                 <tr>
@@ -1216,6 +1350,15 @@ function formatCompactMoney(val: number): string {
             :busy="deleteBusy"
             @confirm="confirmDelete"
             @cancel="deleteTarget = null"
+        />
+
+        <ReturnAiImportModal
+            :show="showAiModal"
+            :teams="teams"
+            :default-team-id="defaultTeamId"
+            :options="options"
+            :ai-config="aiConfig"
+            @close="showAiModal = false"
         />
     </AuthenticatedLayout>
 </template>

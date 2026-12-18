@@ -183,7 +183,7 @@ class OrdersIndexQueryService
     public function getDailyRollupRows(Builder $baseQuery): Collection
     {
         return (clone $baseQuery)
-            ->selectRaw('order_date as d, COUNT(*) as orders_count, COALESCE(SUM(gross_revenue), 0) as daily_revenue, COALESCE(SUM(gross_profit), 0) as daily_profit')
+            ->selectRaw("order_date as d, COUNT(*) as orders_count, COALESCE(SUM(CASE WHEN shipping_status != 'return' THEN total_box ELSE 0 END), 0) as daily_boxes, COALESCE(SUM(gross_revenue), 0) as daily_revenue, COALESCE(SUM(gross_profit), 0) as daily_profit")
             ->groupBy('order_date')
             ->orderByDesc('order_date')
             ->get();
@@ -399,6 +399,7 @@ class OrdersIndexQueryService
             })->values()->toArray(),
             'dailyRevenue' => $dailyTrendAsc->map(fn ($r) => (float) $r->daily_revenue)->values()->toArray(),
             'dailyOrdersCount' => $dailyTrendAsc->map(fn ($r) => (int) $r->orders_count)->values()->toArray(),
+            'dailyBoxes' => $dailyTrendAsc->map(fn ($r) => round((float) ($r->daily_boxes ?? 0), 2))->values()->toArray(),
             'dailyProfit' => $dailyTrendAsc->map(fn ($r) => (float) $r->daily_profit)->values()->toArray(),
             'statusBreakdown' => [
                 'labels' => ['Terkirim', 'Dalam Proses', 'Proses Cair', 'Return', 'Bermasalah'],

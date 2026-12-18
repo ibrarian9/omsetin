@@ -23,17 +23,17 @@ export function cogsTierBadgeClass(tier?: string): string {
 }
 
 export function cogsTierLabel(tier?: string): string {
-    return tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer';
+    return tier === 'entry_dealer' ? 'Entry Dealer (Upline)' : 'Tagihan JD';
 }
 
 export function modalRoleLabel(isLeader?: boolean, isJuniorDealer?: boolean): string {
-    if (isLeader) return 'Dealer';
-    return isJuniorDealer ? 'JD • Modal Sendiri' : 'Advertiser • Modal Tim';
+    if (isLeader) return 'Ketua Tim / Upline';
+    return isJuniorDealer ? 'JD • Modal Sendiri' : 'Advertiser • Tagihan JD';
 }
 
 export function modalRoleBadgeClass(isLeader?: boolean, isJuniorDealer?: boolean): string {
     if (isLeader) return 'bg-amber-100 text-amber-800';
-    return isJuniorDealer ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200/80 text-slate-700';
+    return isJuniorDealer ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800';
 }
 
 export function resolveAdvertiserCogsInfo(
@@ -53,14 +53,15 @@ export function resolveAdvertiserCogsInfo(
         isJuniorDealer = !isLeader && Boolean(adv?.pivot?.is_junior_dealer);
     }
 
-    const tier = isJuniorDealer ? 'junior_dealer' : 'entry_dealer';
-    const tierShort = isJuniorDealer ? 'Junior Dealer' : 'Entry Dealer';
-    const tierLabel = isJuniorDealer
-        ? 'Junior Dealer • Modal Sendiri'
-        : (isLeader ? 'Entry Dealer • Dealer' : 'Entry Dealer • Adv Modal Tim');
+    const usesJdCogs = !isLeader;
+    const tier = usesJdCogs ? 'junior_dealer' : 'entry_dealer';
+    const tierShort = usesJdCogs ? 'Tagihan JD' : 'Entry Dealer';
+    const tierLabel = isLeader
+        ? 'Entry Dealer • Ketua Tim'
+        : (isJuniorDealer ? 'Junior Dealer • Modal Sendiri' : 'Tagihan JD • Advertiser');
 
     const cogs = bundle
-        ? (isJuniorDealer
+        ? (usesJdCogs
             ? Number(bundle.junior_dealer_cogs || bundle.cogs_price || 0)
             : Number(bundle.entry_dealer_cogs || bundle.cogs_price || 0))
         : 0;

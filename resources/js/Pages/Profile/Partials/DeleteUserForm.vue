@@ -68,7 +68,7 @@ const closeModal = () => {
                 </div>
                 <div>
                     <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                        Zona Berbahaya — Hapus Akun
+                        Zona Berbahaya: Hapus Akun
                     </h3>
                     <p class="text-xs text-slate-500 mt-0.5">
                         Menonaktifkan dan menghapus akun Anda secara permanen dari akses aplikasi

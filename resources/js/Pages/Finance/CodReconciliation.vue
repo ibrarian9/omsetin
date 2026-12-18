@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head, router, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
 import { CheckCircle2, AlertTriangle, Clock, Wallet, PieChart, Truck, BarChart3, RotateCcw } from 'lucide-vue-next';
 import { formatDate, formatDayName } from '@/utils/date';
@@ -318,45 +318,44 @@ const courierChartConfig = computed(() => {
         </template>
 
         <div class="space-y-5">
-            <!-- 1. Summary Metric Cards (clickable quick filter) -->
+            <!-- Tab Navigasi Keuangan: Rekon COD | Pengiriman Bonus -->
+            <div class="inline-flex items-center gap-1 rounded-2xl bg-white p-1.5 border border-slate-200 shadow-2xs">
+                <Link
+                    :href="route('finance.cod-reconciliation')"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white shadow-xs"
+                >
+                    <Wallet class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Rekonsiliasi COD</span>
+                </Link>
+                <Link
+                    :href="route('finance.bonus-shipments')"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+                >
+                    <Truck class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Pengiriman Bonus</span>
+                </Link>
+            </div>
+
+            <!-- 1. 4 Kartu KPI Interaktif (sekaligus filter status, tanpa duplikasi pil) -->
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" v-if="stats">
                 <button
                     type="button"
                     @click="setStatusFilter('all')"
                     class="om-kpi-card text-left transition cursor-pointer"
-                    :class="filterStatus === 'all' ? 'ring-2 ring-indigo-500/70 border-indigo-300' : 'hover:border-slate-300'"
+                    :class="filterStatus === 'all' ? 'ring-2 ring-indigo-500/80 border-indigo-300 bg-indigo-50/30' : 'hover:border-slate-300'"
                 >
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Ekspektasi Cair</span>
-                        <div class="p-2 rounded-xl bg-indigo-50 text-indigo-600">
-                            <Wallet class="w-4 h-4" />
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Semua COD</span>
+                        <span v-if="filterStatus === 'all'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-600 text-white">Dipilih</span>
+                        <div v-else class="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+                            <Wallet class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
                     <div class="mt-2 text-xl font-black text-slate-900 font-mono tabular-nums">
                         {{ formatCurrency(stats.totalExpectedPayout) }}
                     </div>
-                    <div class="text-xs text-slate-500 mt-1">
+                    <div class="text-xs text-slate-600 mt-1">
                         Total {{ stats.totalOrders }} transaksi COD aktif
-                    </div>
-                </button>
-
-                <button
-                    type="button"
-                    @click="setStatusFilter('matched')"
-                    class="om-kpi-card text-left transition cursor-pointer"
-                    :class="filterStatus === 'matched' ? 'ring-2 ring-emerald-500/70 border-emerald-300' : 'hover:border-slate-300'"
-                >
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Sudah Cair</span>
-                        <div class="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-                            <CheckCircle2 class="w-4 h-4" />
-                        </div>
-                    </div>
-                    <div class="mt-2 text-xl font-black text-emerald-600 font-mono tabular-nums">
-                        {{ formatCurrency(stats.totalMatched) }}
-                    </div>
-                    <div class="text-xs text-emerald-700 font-semibold mt-1">
-                        {{ stats.statusCounts.matched }} order sudah dicocokkan
                     </div>
                 </button>
 
@@ -364,19 +363,41 @@ const courierChartConfig = computed(() => {
                     type="button"
                     @click="setStatusFilter('unreconciled')"
                     class="om-kpi-card text-left transition cursor-pointer"
-                    :class="filterStatus === 'unreconciled' ? 'ring-2 ring-amber-500/70 border-amber-300' : 'hover:border-slate-300'"
+                    :class="filterStatus === 'unreconciled' ? 'ring-2 ring-amber-500/80 border-amber-300 bg-amber-50/30' : 'hover:border-slate-300'"
                 >
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Belum Cair</span>
-                        <div class="p-2 rounded-xl bg-amber-50 text-amber-600">
-                            <Clock class="w-4 h-4" />
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Belum Cair</span>
+                        <span v-if="filterStatus === 'unreconciled'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-600 text-white">Dipilih</span>
+                        <div v-else class="p-2 rounded-xl bg-amber-50 text-amber-600">
+                            <Clock class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-2 text-xl font-black text-amber-600 font-mono tabular-nums">
+                    <div class="mt-2 text-xl font-black text-amber-700 font-mono tabular-nums">
                         {{ formatCurrency(stats.totalUnreconciled) }}
                     </div>
-                    <div class="text-xs text-amber-700 font-semibold mt-1">
+                    <div class="text-xs text-amber-800 font-semibold mt-1">
                         {{ stats.statusCounts.unreconciled }} order menunggu kurir
+                    </div>
+                </button>
+
+                <button
+                    type="button"
+                    @click="setStatusFilter('matched')"
+                    class="om-kpi-card text-left transition cursor-pointer"
+                    :class="filterStatus === 'matched' ? 'ring-2 ring-emerald-500/80 border-emerald-300 bg-emerald-50/30' : 'hover:border-slate-300'"
+                >
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Sudah Cair</span>
+                        <span v-if="filterStatus === 'matched'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white">Dipilih</span>
+                        <div v-else class="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+                            <CheckCircle2 class="w-4 h-4" aria-hidden="true" />
+                        </div>
+                    </div>
+                    <div class="mt-2 text-xl font-black text-emerald-700 font-mono tabular-nums">
+                        {{ formatCurrency(stats.totalMatched) }}
+                    </div>
+                    <div class="text-xs text-emerald-800 font-semibold mt-1">
+                        {{ stats.statusCounts.matched }} order sudah dicocokkan
                     </div>
                 </button>
 
@@ -384,18 +405,19 @@ const courierChartConfig = computed(() => {
                     type="button"
                     @click="setStatusFilter('discrepancy')"
                     class="om-kpi-card text-left transition cursor-pointer"
-                    :class="filterStatus === 'discrepancy' ? 'ring-2 ring-rose-500/70 border-rose-300' : 'hover:border-slate-300'"
+                    :class="filterStatus === 'discrepancy' ? 'ring-2 ring-rose-500/80 border-rose-300 bg-rose-50/30' : 'hover:border-slate-300'"
                 >
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Ada Selisih</span>
-                        <div class="p-2 rounded-xl bg-rose-50 text-rose-600">
-                            <AlertTriangle class="w-4 h-4" />
+                        <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Ada Selisih</span>
+                        <span v-if="filterStatus === 'discrepancy'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white">Dipilih</span>
+                        <div v-else class="p-2 rounded-xl bg-rose-50 text-rose-600">
+                            <AlertTriangle class="w-4 h-4" aria-hidden="true" />
                         </div>
                     </div>
-                    <div class="mt-2 text-xl font-black text-rose-600 font-mono tabular-nums">
+                    <div class="mt-2 text-xl font-black text-rose-700 font-mono tabular-nums">
                         {{ formatCurrency(stats.totalDiscrepancy) }}
                     </div>
-                    <div class="text-xs text-rose-700 font-semibold mt-1">
+                    <div class="text-xs text-rose-800 font-semibold mt-1">
                         {{ stats.statusCounts.discrepancy }} order perlu pengecekan
                     </div>
                 </button>
@@ -450,80 +472,21 @@ const courierChartConfig = computed(() => {
                 </div>
             </div>
 
-            <!-- 3. Filter & Quick Status Pills -->
+            <!-- 3. Filter Pengiklan, CS, Tanggal & Bulk Action Bar -->
             <div class="om-panel p-4 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                        <button
-                            type="button"
-                            @click="setStatusFilter('unreconciled')"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border"
-                            :class="filterStatus === 'unreconciled'
-                                ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-                        >
-                            <span>Belum Cair</span>
-                            <span
-                                v-if="stats"
-                                class="px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums"
-                                :class="filterStatus === 'unreconciled' ? 'bg-white/20 text-white' : 'bg-amber-50 text-amber-700'"
-                            >{{ stats.statusCounts.unreconciled }}</span>
-                        </button>
-                        <button
-                            type="button"
-                            @click="setStatusFilter('matched')"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border"
-                            :class="filterStatus === 'matched'
-                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-                        >
-                            <span>Sudah Cair</span>
-                            <span
-                                v-if="stats"
-                                class="px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums"
-                                :class="filterStatus === 'matched' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'"
-                            >{{ stats.statusCounts.matched }}</span>
-                        </button>
-                        <button
-                            type="button"
-                            @click="setStatusFilter('discrepancy')"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border"
-                            :class="filterStatus === 'discrepancy'
-                                ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-                        >
-                            <span>Ada Selisih</span>
-                            <span
-                                v-if="stats"
-                                class="px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums"
-                                :class="filterStatus === 'discrepancy' ? 'bg-white/20 text-white' : 'bg-rose-50 text-rose-700'"
-                            >{{ stats.statusCounts.discrepancy }}</span>
-                        </button>
-                        <button
-                            type="button"
-                            @click="setStatusFilter('all')"
-                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border"
-                            :class="filterStatus === 'all'
-                                ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-                        >
-                            <span>Semua</span>
-                            <span
-                                v-if="stats"
-                                class="px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums"
-                                :class="filterStatus === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'"
-                            >{{ stats.totalOrders }}</span>
-                        </button>
+                    <div class="text-xs text-slate-600">
+                        Klik salah satu kartu di atas untuk menyaring status cair COD.
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-2">
-                        <select v-model="advertiserId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
+                    <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                        <select v-model="advertiserId" @change="applyFilter" aria-label="Filter Pengiklan" class="min-h-[44px] md:min-h-0 flex-1 sm:flex-initial text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
                             <option value="all">Semua Pengiklan</option>
                             <option v-for="adv in (advertiserList || [])" :key="adv.id" :value="String(adv.id)">
                                 {{ adv.name }}
                             </option>
                         </select>
-                        <select v-model="csId" @change="applyFilter" class="text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
+                        <select v-model="csId" @change="applyFilter" aria-label="Filter CS" class="min-h-[44px] md:min-h-0 flex-1 sm:flex-initial text-xs rounded-xl border-slate-300 py-1.5 px-3 bg-white font-medium shadow-2xs">
                             <option value="">Semua CS</option>
                             <option v-for="cs in (csList || [])" :key="cs.id" :value="String(cs.id)">
                                 {{ cs.name }}
@@ -541,9 +504,9 @@ const courierChartConfig = computed(() => {
                             v-if="hasActiveFilters"
                             type="button"
                             @click="showAllOrders"
-                            class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-xl transition cursor-pointer"
+                            class="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
                         >
-                            <RotateCcw class="w-3.5 h-3.5" />
+                            <RotateCcw class="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Reset</span>
                         </button>
                     </div>
@@ -604,7 +567,71 @@ const courierChartConfig = computed(() => {
                         </p>
                     </div>
                 </div>
-                <div class="overflow-x-auto">
+                <!-- Kartu Mobile Tagihan COD -->
+                <div class="md:hidden p-4 bg-slate-100/70 space-y-3">
+                    <div
+                        v-for="order in orders.data"
+                        :key="`m-${order.id}`"
+                        class="bg-white rounded-xl border p-3.5 space-y-2.5 shadow-2xs"
+                        :class="selectedOrderIds.includes(order.id) ? 'border-indigo-400 bg-indigo-50/30' : 'border-slate-200'"
+                    >
+                        <div class="flex items-start justify-between gap-2">
+                            <label class="flex items-start gap-2.5 min-w-0 cursor-pointer">
+                                <input
+                                    v-if="canReconcile"
+                                    type="checkbox"
+                                    :value="order.id"
+                                    v-model="selectedOrderIds"
+                                    class="mt-1 rounded border-slate-300 text-indigo-600 cursor-pointer"
+                                />
+                                <div class="min-w-0">
+                                    <div class="font-mono text-xs font-bold text-slate-900 truncate">{{ order.tracking_number || 'Tanpa resi' }}</div>
+                                    <div class="text-xs text-slate-600 mt-0.5">
+                                        {{ formatDate(order.order_date) }} &middot; {{ order.advertiser?.name || order.team?.name }}
+                                    </div>
+                                </div>
+                            </label>
+                            <span
+                                :class="{
+                                    'bg-emerald-50 text-emerald-800 ring-emerald-600/30': order.reconciliation_status === 'matched',
+                                    'bg-amber-50 text-amber-800 ring-amber-600/30': order.reconciliation_status === 'unreconciled',
+                                    'bg-rose-50 text-rose-800 ring-rose-600/30': order.reconciliation_status === 'discrepancy',
+                                }"
+                                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ring-1 ring-inset shrink-0"
+                            >
+                                {{ reconciliationStatusLabel(order.reconciliation_status) }}
+                            </span>
+                        </div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div class="inline-flex items-center gap-1.5">
+                                <span class="uppercase text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                    {{ order.courier?.code || '-' }}
+                                </span>
+                                <span
+                                    :class="shippingStatusMeta(order.shipping_status).badgeClass"
+                                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ring-1 ring-inset"
+                                >
+                                    {{ shippingStatusMeta(order.shipping_status).label }}
+                                </span>
+                            </div>
+                            <span class="font-mono font-extrabold text-indigo-700 text-sm">
+                                {{ formatCurrency(order.pending_payout_amount) }}
+                            </span>
+                        </div>
+
+                        <div class="text-[11px] text-slate-600 pt-2 border-t border-slate-100 flex items-center justify-between">
+                            <span>Omset {{ formatCurrency(order.gross_revenue) }}</span>
+                            <span>Ongkir {{ formatCurrency(order.shipping_cost) }} &middot; COD {{ formatCurrency(order.payment_fee_amount) }}</span>
+                        </div>
+                    </div>
+
+                    <div v-if="!orders.data || orders.data.length === 0" class="text-center py-10 text-xs text-slate-600 bg-white rounded-xl border border-slate-200">
+                        Tidak ada tagihan COD untuk filter ini.
+                    </div>
+                </div>
+
+                <div class="hidden md:block overflow-x-auto">
                     <table class="om-table">
                         <thead>
                             <tr>

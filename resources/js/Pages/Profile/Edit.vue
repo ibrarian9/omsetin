@@ -6,8 +6,8 @@ import TeamMembershipSection, { ProfileMembership } from './Partials/TeamMembers
 import UpdatePasswordForm from './Partials/UpdatePasswordForm.vue';
 import UpdateProfileInformationForm from './Partials/UpdateProfileInformationForm.vue';
 import { Head, usePage } from '@inertiajs/vue3';
-import { computed } from 'vue';
-import { ShieldCheck, MailCheck, KeyRound, Globe } from 'lucide-vue-next';
+import { computed, ref, onMounted } from 'vue';
+import { ShieldCheck, MailCheck, KeyRound, Globe, User as UserIcon } from 'lucide-vue-next';
 
 defineProps<{
     mustVerifyEmail?: boolean;
@@ -22,6 +22,13 @@ defineProps<{
 
 const page = usePage();
 const user = computed(() => page.props.auth.user);
+const activeTab = ref<'profile' | 'security'>('profile');
+
+onMounted(() => {
+    if (typeof window !== 'undefined' && ['#keamanan', '#koneksi'].includes(window.location.hash)) {
+        activeTab.value = 'security';
+    }
+});
 
 const globalRoleLabel = computed(() => {
     const role = user.value.global_role;
@@ -39,99 +46,111 @@ const globalRoleLabel = computed(() => {
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
                     <h2 class="text-xl font-bold leading-tight text-slate-900">
-                        Profil &amp; Ekosistem Keamanan Akun
+                        Profil &amp; Keamanan Akun
                     </h2>
-                    <p class="text-xs text-slate-500 mt-1">
-                        Kelola identitas profil, keanggotaan tim, kata sandi, koneksi Google, dan sesi perangkat aktif
+                    <p class="text-xs text-slate-600 mt-0.5">
+                        Kelola identitas profil, keanggotaan tim, kata sandi, akun Google, dan sesi perangkat aktif.
                     </p>
-                </div>
-
-                <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                    <a href="#keamanan" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-semibold transition">
-                        Kata Sandi
-                    </a>
-                    <a href="#koneksi" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-semibold transition">
-                        Google &amp; Sesi
-                    </a>
                 </div>
             </div>
         </template>
 
-        <div class="space-y-6">
-            <!-- Account Hero Summary Card -->
-            <div class="om-panel">
-                <div class="p-5 sm:p-6 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex flex-col md:flex-row md:items-center md:justify-between gap-5">
-                    <div class="flex items-center gap-4 min-w-0">
-                        <img
-                            v-if="user.avatar"
-                            :src="user.avatar"
-                            :alt="user.name"
-                            referrerpolicy="no-referrer"
-                            class="h-16 w-16 rounded-2xl object-cover border-2 border-indigo-400/50 shrink-0 shadow-lg"
-                        />
-                        <div
-                            v-else
-                            class="h-16 w-16 rounded-2xl bg-indigo-500/30 border-2 border-indigo-400/40 text-white flex items-center justify-center font-black text-2xl shrink-0 shadow-lg"
-                        >
-                            {{ user.name.charAt(0).toUpperCase() }}
-                        </div>
-                        <div class="min-w-0">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <h1 class="text-lg sm:text-xl font-extrabold tracking-tight truncate">{{ user.name }}</h1>
-                                <span class="px-2.5 py-0.5 rounded-full bg-indigo-500/30 border border-indigo-300/30 text-[11px] font-bold uppercase tracking-wider text-indigo-100">
-                                    {{ globalRoleLabel }}
-                                </span>
-                            </div>
-                            <p class="text-xs sm:text-sm text-slate-300 truncate mt-0.5">{{ user.email }}</p>
-                        </div>
+        <div class="space-y-5">
+            <!-- Kartu Ringkas Identitas Akun -->
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div class="flex items-center gap-3.5 min-w-0">
+                    <img
+                        v-if="user.avatar"
+                        :src="user.avatar"
+                        :alt="user.name"
+                        referrerpolicy="no-referrer"
+                        class="h-14 w-14 rounded-2xl object-cover border border-slate-200 shrink-0"
+                    />
+                    <div
+                        v-else
+                        class="h-14 w-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black text-xl shrink-0"
+                    >
+                        {{ user.name.charAt(0).toUpperCase() }}
                     </div>
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h1 class="text-base sm:text-lg font-extrabold text-slate-900 truncate">{{ user.name }}</h1>
+                            <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
+                                {{ globalRoleLabel }}
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-600 truncate mt-0.5">{{ user.email }}</p>
+                    </div>
+                </div>
 
-                    <!-- Security Hygiene Pills -->
-                    <div class="flex flex-wrap items-center gap-2">
-                        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs font-semibold">
-                            <MailCheck class="w-4 h-4" :class="user.email_verified_at ? 'text-emerald-400' : 'text-amber-300'" />
-                            <span>{{ user.email_verified_at ? 'Email Terverifikasi' : 'Belum Verifikasi Email' }}</span>
-                        </div>
-                        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs font-semibold">
-                            <KeyRound class="w-4 h-4" :class="hasPassword !== false ? 'text-emerald-400' : 'text-amber-300'" />
-                            <span>{{ hasPassword !== false ? 'Password Lokal Aktif' : 'Belum Ada Password' }}</span>
-                        </div>
-                        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs font-semibold">
-                            <ShieldCheck v-if="user.google_id" class="w-4 h-4 text-emerald-400" />
-                            <Globe v-else class="w-4 h-4 text-slate-300" />
-                            <span>{{ user.google_id ? 'Google Terhubung' : 'Google Belum Taut' }}</span>
-                        </div>
-                    </div>
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border" :class="user.email_verified_at ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'">
+                        <MailCheck class="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{{ user.email_verified_at ? 'Email Aktif' : 'Belum Verifikasi' }}</span>
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border" :class="hasPassword !== false ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'">
+                        <KeyRound class="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{{ hasPassword !== false ? 'Password Aktif' : 'Belum Ada Password' }}</span>
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border" :class="user.google_id ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-700 border-slate-200'">
+                        <ShieldCheck v-if="user.google_id" class="w-3.5 h-3.5" aria-hidden="true" />
+                        <Globe v-else class="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{{ user.google_id ? 'Google Terhubung' : 'Google Belum Taut' }}</span>
+                    </span>
                 </div>
             </div>
 
-            <!-- 1. Profile Details -->
-            <UpdateProfileInformationForm
-                :must-verify-email="mustVerifyEmail"
-                :status="status"
-            />
+            <!-- 2 Tab Bersih: Profil & Tim | Keamanan & Sesi -->
+            <div class="inline-flex items-center gap-1 rounded-2xl bg-white p-1.5 border border-slate-200 shadow-2xs" role="tablist">
+                <button
+                    type="button"
+                    role="tab"
+                    :aria-selected="activeTab === 'profile'"
+                    @click="activeTab = 'profile'"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                    :class="activeTab === 'profile' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                >
+                    <UserIcon class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Profil &amp; Tim</span>
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    :aria-selected="activeTab === 'security'"
+                    @click="activeTab = 'security'"
+                    class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                    :class="activeTab === 'security' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'"
+                >
+                    <ShieldCheck class="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Keamanan &amp; Sesi</span>
+                </button>
+            </div>
 
-            <!-- 2. Team Memberships & Operational Roles -->
-            <TeamMembershipSection
-                :memberships="memberships || []"
-                :global-role="user.global_role"
-            />
+            <!-- TAB 1: Profil & Keanggotaan Tim -->
+            <div v-if="activeTab === 'profile'" class="space-y-5">
+                <UpdateProfileInformationForm
+                    :must-verify-email="mustVerifyEmail"
+                    :status="status"
+                />
+                <TeamMembershipSection
+                    :memberships="memberships || []"
+                    :global-role="user.global_role"
+                />
+            </div>
 
-            <!-- 3. Password & Security -->
-            <UpdatePasswordForm :status="status" />
-
-            <!-- 4. Connected Google Account & Active Browser Sessions -->
-            <ConnectedAccountsAndSessions
-                :google-enabled="googleEnabled"
-                :firebase-enabled="firebaseEnabled"
-                :has-password="hasPassword"
-                :sessions="sessions || []"
-                :session-driver="sessionDriver"
-                :status="status"
-            />
-
-            <!-- 5. Account Deletion Zone -->
-            <DeleteUserForm />
+            <!-- TAB 2: Password, Koneksi Google, Sesi & Hapus Akun -->
+            <div v-else class="space-y-5">
+                <UpdatePasswordForm :status="status" />
+                <ConnectedAccountsAndSessions
+                    :google-enabled="googleEnabled"
+                    :firebase-enabled="firebaseEnabled"
+                    :has-password="hasPassword"
+                    :sessions="sessions || []"
+                    :session-driver="sessionDriver"
+                    :status="status"
+                />
+                <DeleteUserForm />
+            </div>
         </div>
     </AuthenticatedLayout>
 </template>

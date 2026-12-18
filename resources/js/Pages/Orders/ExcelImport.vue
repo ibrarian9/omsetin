@@ -274,7 +274,7 @@ async function runPreview() {
 async function runImport() {
     if (!selectedFile.value || !previewData.value || importBusy.value) return;
     if (totalNewAcrossEnabled.value === 0) {
-        notifyInfo('Tidak ada data baru untuk diimpor — semua baris sudah tercatat di sistem.', 'Tidak Ada Data Baru');
+        notifyInfo('Tidak ada data baru untuk diimpor karena semua baris sudah tercatat di sistem.', 'Tidak Ada Data Baru');
         return;
     }
 
@@ -326,8 +326,8 @@ function statusBadgeLabel(st: string): string {
                         <FileSpreadsheet class="w-5 h-5 text-emerald-600" />
                         Upload Report Akuntan (.xlsx)
                     </h2>
-                    <p class="text-xs text-slate-500 mt-1">
-                        Unggah workbook Excel bulanan sekaligus — sistem membagi otomatis ke Order, Spend Iklan, dan Paket Produk serta melewati data duplikat.
+                    <p class="text-xs text-slate-600 mt-1">
+                        Unggah workbook Excel bulanan sekaligus. Sistem membagi otomatis ke Order, Spend Iklan, dan Paket Produk serta melewati data duplikat.
                     </p>
                 </div>
                 <OrderInputModeTabs />
@@ -416,7 +416,7 @@ function statusBadgeLabel(st: string): string {
                                 class="w-full text-xs rounded-xl border-slate-300 py-2 bg-white font-semibold disabled:bg-slate-100"
                             >
                                 <option v-for="adv in availableAdvertisers" :key="adv.id" :value="Number(adv.id)">
-                                    {{ adv.name }} {{ adv.pivot?.team_role === 'leader' ? '(Ketua Tim / ED)' : adv.pivot?.is_junior_dealer ? '(Junior Dealer)' : '' }}
+                                    {{ adv.name }} {{ adv.pivot?.team_role === 'leader' ? '(Ketua Tim / ED)' : adv.pivot?.is_junior_dealer ? '(Junior Dealer)' : '(Adv / Tagihan JD)' }}
                                 </option>
                             </select>
                         </div>

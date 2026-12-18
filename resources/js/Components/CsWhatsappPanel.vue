@@ -21,10 +21,12 @@ import {
     RefreshCw,
     Download,
     Upload,
-    Sparkles,
+    FileText,
     Zap,
     Loader2,
     CheckCircle2,
+    ChevronDown,
+    ChevronUp,
     ClipboardPaste,
     SlidersHorizontal,
 } from 'lucide-vue-next';
@@ -213,7 +215,7 @@ function describeStatusForNotice(status: string, csPhone: string | null, lastMsg
         case 'connecting':
             return { text: 'Sedang menyambungkan WA Business dengan HP...', tone: 'info' };
         case 'error':
-            return { text: 'Koneksi sempat terputus — mencoba sambung ulang otomatis atau klik Scan QR Baru.', tone: 'warn' };
+            return { text: 'Koneksi sempat terputus, mencoba sambung ulang otomatis atau klik Scan QR Baru.', tone: 'warn' };
         default:
             return { text: 'Belum terhubung. Klik Hubungkan WA Business.', tone: 'warn' };
     }
@@ -524,6 +526,7 @@ const lastAnalyzeResult = ref<{
 } | null>(null);
 const showTxtPreview = ref<boolean>(false);
 const showAdvancedAi = ref<boolean>(false);
+const showOtherSources = ref<boolean>(false);
 
 const selectedCsMember = computed(() => csOptions.value.find((m: any) => Number(m.id) === Number(selectedCsUserId.value)) || null);
 
@@ -846,44 +849,24 @@ function syncLeadsToDailyReport() {
             <div class="om-panel xl:col-span-7">
                 <div class="om-panel-header border-l-4 border-l-indigo-600">
                     <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                        <Sparkles class="w-4 h-4 text-indigo-600" />
-                        Langkah 2: Ambil Chat &amp; Kumpulkan ID Terbaru Harian
+                        <FileText class="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                        2. Ambil Chat &amp; ID Pembeli
                     </h3>
+
+                    <button
+                        type="button"
+                        @click="showAdvancedAi = !showAdvancedAi"
+                        class="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer shrink-0"
+                    >
+                        <SlidersHorizontal class="w-3.5 h-3.5 text-slate-500" />
+                        {{ showAdvancedAi ? 'Tutup Opsi AI' : 'Opsi AI' }}
+                    </button>
                 </div>
 
-                <div class="p-5 space-y-4">
-                    <div>
-                        <div class="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 gap-1 border border-slate-200">
-                            <button
-                                type="button"
-                                @click="sourceType = 'wa_bridge'"
-                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
-                                :class="sourceType === 'wa_bridge' ? 'bg-white text-indigo-700 shadow-xs border border-indigo-200' : 'text-slate-600 hover:text-slate-900'"
-                            >
-                                <Wifi class="w-3.5 h-3.5" /> Dari WA Terhubung
-                            </button>
-                            <button
-                                type="button"
-                                @click="sourceType = 'txt_upload'"
-                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
-                                :class="sourceType === 'txt_upload' ? 'bg-white text-indigo-700 shadow-xs border border-indigo-200' : 'text-slate-600 hover:text-slate-900'"
-                            >
-                                <Upload class="w-3.5 h-3.5" /> Upload File .txt
-                            </button>
-                            <button
-                                type="button"
-                                @click="sourceType = 'txt_paste'"
-                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
-                                :class="sourceType === 'txt_paste' ? 'bg-white text-indigo-700 shadow-xs border border-indigo-200' : 'text-slate-600 hover:text-slate-900'"
-                            >
-                                <ClipboardPaste class="w-3.5 h-3.5" /> Tempel Teks Chat
-                            </button>
-                        </div>
-                    </div>
-
+                <div class="p-4 sm:p-5 space-y-4">
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Rentang Tanggal Chat *</label>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Tanggal Chat *</label>
                             <MetaDateRangePicker
                                 v-model:start-date="captureStartDate"
                                 v-model:end-date="captureEndDate"
@@ -893,22 +876,15 @@ function syncLeadsToDailyReport() {
                             />
                         </div>
 
-                        <div class="flex sm:justify-end">
-                            <button
-                                type="button"
-                                @click="showAdvancedAi = !showAdvancedAi"
-                                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-2xs transition cursor-pointer"
-                            >
-                                <SlidersHorizontal class="w-3.5 h-3.5 text-slate-500" />
-                                {{ showAdvancedAi ? 'Tutup Pengaturan AI' : 'Pengaturan AI' }}
-                            </button>
+                        <div v-if="liveSession.cs_phone" class="text-xs text-slate-500 sm:text-right pb-1 select-none">
+                            No HP CS: <strong class="font-mono text-slate-800">{{ liveSession.cs_phone }}</strong>
                         </div>
                     </div>
 
                     <div v-show="showAdvancedAi" class="rounded-xl border border-slate-200 bg-slate-50 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                             <label class="block text-xs font-semibold text-slate-700 mb-1">Mode Analisis</label>
-                            <select v-model="analysisMode" class="w-full text-xs rounded-xl border-slate-300 py-2 font-semibold bg-white">
+                            <select v-model="analysisMode" class="w-full min-h-[42px] text-xs rounded-xl border-slate-300 py-2 font-semibold bg-white">
                                 <option value="ai">9Router AI (Otomatis + Fallback)</option>
                                 <option value="local">Parser Lokal Cepat (Tanpa AI)</option>
                             </select>
@@ -919,7 +895,7 @@ function syncLeadsToDailyReport() {
                             <select
                                 v-model="selectedModel"
                                 :disabled="analysisMode === 'local'"
-                                class="w-full text-xs rounded-xl border-slate-300 py-2 bg-white disabled:bg-slate-100"
+                                class="w-full min-h-[42px] text-xs rounded-xl border-slate-300 py-2 bg-white disabled:bg-slate-100"
                             >
                                 <option v-for="m in aiConfig.curated_models" :key="m.id" :value="m.id">
                                     {{ m.label }}
@@ -928,79 +904,113 @@ function syncLeadsToDailyReport() {
                         </div>
                     </div>
 
-                    <div v-if="sourceType === 'wa_bridge'" class="space-y-3">
-                        <div v-if="fetchHistoryNotice" class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 font-medium">
-                            {{ fetchHistoryNotice }}
+                    <div v-if="fetchHistoryNotice && sourceType === 'wa_bridge'" class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 font-medium">
+                        {{ fetchHistoryNotice }}
+                    </div>
+
+                    <!-- Sumber Alternatif (.txt / Tempel Teks) agar pemula tidak bingung -->
+                    <div v-if="showOtherSources || sourceType !== 'wa_bridge'" class="rounded-xl border border-slate-200 bg-slate-50/90 p-3.5 space-y-3">
+                        <div class="inline-flex flex-wrap rounded-xl bg-white p-1 gap-1 border border-slate-200">
+                            <button
+                                type="button"
+                                @click="sourceType = 'wa_bridge'"
+                                class="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer"
+                                :class="sourceType === 'wa_bridge' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'"
+                            >
+                                <Wifi class="w-3.5 h-3.5" /> Dari WA Terhubung
+                            </button>
+                            <button
+                                type="button"
+                                @click="sourceType = 'txt_upload'"
+                                class="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer"
+                                :class="sourceType === 'txt_upload' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'"
+                            >
+                                <Upload class="w-3.5 h-3.5" /> Upload File .txt
+                            </button>
+                            <button
+                                type="button"
+                                @click="sourceType = 'txt_paste'"
+                                class="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer"
+                                :class="sourceType === 'txt_paste' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'"
+                            >
+                                <ClipboardPaste class="w-3.5 h-3.5" /> Tempel Teks Chat
+                            </button>
                         </div>
 
-                        <div class="flex flex-wrap items-center gap-2">
+                        <div v-if="sourceType === 'wa_bridge'" class="flex flex-wrap items-center gap-2">
                             <button
                                 type="button"
                                 @click="downloadLiveTxtFromBridge"
                                 :disabled="downloadingLiveTxt || !bridgeReachable || liveSession.status !== 'connected'"
-                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border-2 border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold shadow-2xs transition cursor-pointer"
+                                class="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold transition cursor-pointer"
                             >
                                 <Loader2 v-if="downloadingLiveTxt" class="w-3.5 h-3.5 animate-spin" />
                                 <Download v-else class="w-3.5 h-3.5" />
                                 {{ downloadingLiveTxt ? 'Menyiapkan Chat Mentah...' : 'Unduh Chat Mentah (.txt)' }}
                             </button>
-
-                            <button
-                                type="button"
-                                @click="fetchOlderWaHistory"
-                                :disabled="fetchHistoryBusy || !bridgeReachable || liveSession.status !== 'connected'"
-                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 border-2 border-sky-200 hover:bg-sky-100 disabled:opacity-40 text-sky-800 text-xs font-bold shadow-2xs transition cursor-pointer"
-                            >
-                                <RefreshCw class="w-3.5 h-3.5" :class="fetchHistoryBusy ? 'animate-spin' : ''" />
-                                {{ fetchHistoryBusy ? 'Menarik Chat...' : `Tarik Riwayat (${captureRangeLabel})` }}
-                            </button>
                         </div>
-                    </div>
 
-                    <div v-else-if="sourceType === 'txt_upload'" class="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 space-y-2">
-                        <label class="block text-xs font-bold text-slate-700">
-                            Pilih File .txt Export Chat WhatsApp
-                        </label>
-                        <input
-                            type="file"
-                            accept=".txt,text/plain"
-                            @change="handleFileSelect"
-                            class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700 file:cursor-pointer"
-                        />
-                    </div>
+                        <div v-else-if="sourceType === 'txt_upload'" class="rounded-xl border border-dashed border-slate-300 bg-white p-3.5 space-y-2">
+                            <label class="block text-xs font-bold text-slate-700">Pilih File .txt Export Chat WhatsApp</label>
+                            <input
+                                type="file"
+                                accept=".txt,text/plain"
+                                @change="handleFileSelect"
+                                class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700 file:cursor-pointer"
+                            />
+                        </div>
 
-                    <div v-else class="space-y-1.5">
-                        <label class="block text-xs font-bold text-slate-700">
-                            Tempel Teks Chat
-                        </label>
-                        <textarea
-                            v-model="pasteRawText"
-                            rows="5"
-                            placeholder="Contoh:&#10;=== CHAT #1 ===&#10;CUSTOMER_PHONE: 6281311112222&#10;[09:15] Customer: 8900 Halo kak mau pesan DVN"
-                            class="w-full text-xs font-mono rounded-xl border-slate-300"
-                        ></textarea>
+                        <div v-else class="space-y-1.5">
+                            <label class="block text-xs font-bold text-slate-700">Tempel Teks Chat</label>
+                            <textarea
+                                v-model="pasteRawText"
+                                rows="5"
+                                placeholder="Contoh:&#10;=== CHAT #1 ===&#10;CUSTOMER_PHONE: 6281311112222&#10;[09:15] Customer: 8900 Halo kak mau pesan DVN"
+                                class="w-full text-xs font-mono rounded-xl border-slate-300 bg-white"
+                            ></textarea>
+                        </div>
                     </div>
 
                     <div v-if="analyzeError" class="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 font-semibold">
                         {{ analyzeError }}
                     </div>
 
-                    <div class="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-200">
-                        <div class="text-[11px] text-slate-500 select-none">
-                            <template v-if="liveSession.cs_phone">
-                                No HP CS: <strong class="font-mono text-slate-800">{{ liveSession.cs_phone }}</strong>
-                            </template>
-                        </div>
+                    <!-- Primary Action Bar -->
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-2 border-t border-slate-200">
+                        <button
+                            v-if="sourceType === 'wa_bridge'"
+                            type="button"
+                            @click="fetchOlderWaHistory"
+                            :disabled="fetchHistoryBusy || !bridgeReachable || liveSession.status !== 'connected'"
+                            class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-sky-50 border border-sky-200 hover:bg-sky-100 disabled:opacity-40 text-sky-800 text-xs font-bold transition cursor-pointer"
+                        >
+                            <RefreshCw class="w-4 h-4" :class="fetchHistoryBusy ? 'animate-spin' : ''" />
+                            {{ fetchHistoryBusy ? 'Menarik Chat...' : `Tarik Riwayat (${captureRangeLabel})` }}
+                        </button>
+                        <div v-else></div>
+
                         <button
                             type="button"
                             :disabled="analyzingBusy"
                             @click="runExportAndAnalyze"
-                            class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-extrabold shadow-sm transition cursor-pointer"
+                            class="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-extrabold shadow-sm transition cursor-pointer"
                         >
                             <Loader2 v-if="analyzingBusy" class="w-4 h-4 animate-spin" />
-                            <Zap v-else-if="analysisMode === 'local'" class="w-4 h-4" />
-                            <Sparkles v-else class="w-4 h-4" />
+                            <Zap v-else-if="analysisMode === 'local'" class="w-4 h-4" aria-hidden="true" />
+                            <FileText v-else class="w-4 h-4" aria-hidden="true" />
                             {{ analyzingBusy ? 'Sedang Menyaring Chat...' : 'Ambil & Analisis ID Chat' }}
+                        </button>
+                    </div>
+
+                    <div class="pt-0.5">
+                        <button
+                            type="button"
+                            @click="showOtherSources = !showOtherSources"
+                            class="min-h-[36px] inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-indigo-700 cursor-pointer"
+                        >
+                            <ChevronUp v-if="showOtherSources || sourceType !== 'wa_bridge'" class="w-3.5 h-3.5" />
+                            <ChevronDown v-else class="w-3.5 h-3.5" />
+                            <span>{{ showOtherSources || sourceType !== 'wa_bridge' ? 'Tutup Sumber Lain' : 'Opsi Sumber Lain (Upload .txt, Tempel Teks & Unduh Mentah)' }}</span>
                         </button>
                     </div>
 

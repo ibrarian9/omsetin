@@ -64,6 +64,7 @@ class TeamPerformanceController extends Controller
             'adSpend' => $advCollection->pluck('ad_spend')->toArray(),
             'netProfit' => $advCollection->pluck('net_profit')->toArray(),
             'orders' => $advCollection->pluck('total_orders')->toArray(),
+            'boxes' => $advCollection->pluck('total_box')->toArray(),
             'chats' => $advCollection->pluck('total_chats')->toArray(),
             'roas' => $advCollection->pluck('roas')->toArray(),
         ];
@@ -122,6 +123,7 @@ class TeamPerformanceController extends Controller
 
         $totalOrders = (int) $scorecardCollection->sum('total_orders');
         $totalBox = round((float) $scorecardCollection->sum('total_box'), 2);
+        $allBox = round((float) $scorecardCollection->sum('all_box'), 2);
         $deliveredBox = round((float) $scorecardCollection->sum('delivered_box'), 2);
         $inProcessBox = round((float) $scorecardCollection->sum('in_process_box'), 2);
         $returnBox = round((float) $scorecardCollection->sum('return_box'), 2);
@@ -133,12 +135,14 @@ class TeamPerformanceController extends Controller
         $totalProfit = (float) $scorecardCollection->sum('gross_profit');
         $totalReturn = (int) $scorecardCollection->sum('return_orders');
         $avgReturnRate = $totalOrders > 0 ? round(($totalReturn / $totalOrders) * 100, 2) : 0.00;
+        $avgReturnBoxRate = $allBox > 0 ? round(($returnBox / $allBox) * 100, 2) : 0.00;
 
         $totalAdSpend = (float) $advCollection->sum('ad_spend');
         $totalNetProfitAfterAds = round($totalProfit - $totalAdSpend, 2);
         $totalIncomingChats = (int) $scorecardCollection->sum('incoming_chats');
         $totalFollowupChats = (int) $scorecardCollection->sum('followup_chats');
         $avgCsClosingRate = $totalIncomingChats > 0 ? round(($totalOrders / $totalIncomingChats) * 100, 1) : 0.0;
+        $avgBoxClosingRate = $totalIncomingChats > 0 ? round(($totalBox / $totalIncomingChats) * 100, 1) : 0.0;
 
         $closingBreakdownTotal = [
             'O' => $scorecardCollection->sum('closing_breakdown.O'),
@@ -148,6 +152,14 @@ class TeamPerformanceController extends Controller
             'R_DB' => $scorecardCollection->sum('closing_breakdown.R_DB'),
         ];
 
+        $closingBoxBreakdownTotal = [
+            'O' => round((float) $scorecardCollection->sum('closing_box_breakdown.O'), 2),
+            'F' => round((float) $scorecardCollection->sum('closing_box_breakdown.F'), 2),
+            'R' => round((float) $scorecardCollection->sum('closing_box_breakdown.R'), 2),
+            'F_DB' => round((float) $scorecardCollection->sum('closing_box_breakdown.F_DB'), 2),
+            'R_DB' => round((float) $scorecardCollection->sum('closing_box_breakdown.R_DB'), 2),
+        ];
+
         $fuComplianceTotals = [
             'fu_1' => (int) $scorecardCollection->sum('fu_compliance.fu_1'),
             'fu_2' => (int) $scorecardCollection->sum('fu_compliance.fu_2'),
@@ -155,18 +167,23 @@ class TeamPerformanceController extends Controller
             'fu_4' => (int) $scorecardCollection->sum('fu_compliance.fu_4'),
         ];
 
-        // Chart Data per CS
+        // Chart Data per CS (memprioritaskan Box + menjaga kompatibilitas Orders)
         $chartData = [
             'csNames' => $scorecardCollection->pluck('name')->toArray(),
             'orders' => $scorecardCollection->pluck('total_orders')->toArray(),
+            'boxes' => $scorecardCollection->pluck('total_box')->toArray(),
             'profits' => $scorecardCollection->pluck('gross_profit')->toArray(),
             'closing_O' => $scorecardCollection->pluck('closing_breakdown.O')->toArray(),
             'closing_F' => $scorecardCollection->pluck('closing_breakdown.F')->toArray(),
             'closing_R' => $scorecardCollection->pluck('closing_breakdown.R')->toArray(),
+            'closing_box_O' => $scorecardCollection->pluck('closing_box_breakdown.O')->toArray(),
+            'closing_box_F' => $scorecardCollection->pluck('closing_box_breakdown.F')->toArray(),
+            'closing_box_R' => $scorecardCollection->pluck('closing_box_breakdown.R')->toArray(),
             'advNames' => $advCollection->pluck('name')->toArray(),
             'advSpend' => $advCollection->pluck('ad_spend')->toArray(),
             'advRevenue' => $advCollection->pluck('gross_revenue')->toArray(),
             'advNetProfit' => $advCollection->pluck('net_profit')->toArray(),
+            'advBoxes' => $advCollection->pluck('total_box')->toArray(),
         ];
 
         $teams = $user->canAccessAllTeams()
@@ -179,6 +196,7 @@ class TeamPerformanceController extends Controller
             'summary' => [
                 'totalOrders' => $totalOrders,
                 'totalBox' => $totalBox,
+                'allBox' => $allBox,
                 'deliveredBox' => $deliveredBox,
                 'inProcessBox' => $inProcessBox,
                 'returnBox' => $returnBox,
@@ -192,10 +210,13 @@ class TeamPerformanceController extends Controller
                 'totalNetProfitAfterAds' => $totalNetProfitAfterAds,
                 'totalReturn' => $totalReturn,
                 'avgReturnRate' => $avgReturnRate,
+                'avgReturnBoxRate' => $avgReturnBoxRate,
                 'totalIncomingChats' => $totalIncomingChats,
                 'totalFollowupChats' => $totalFollowupChats,
                 'avgCsClosingRate' => $avgCsClosingRate,
+                'avgBoxClosingRate' => $avgBoxClosingRate,
                 'closingBreakdown' => $closingBreakdownTotal,
+                'closingBoxBreakdown' => $closingBoxBreakdownTotal,
                 'fuComplianceTotals' => $fuComplianceTotals,
                 'totalCsCount' => $scorecardCollection->count(),
                 'totalAdvCount' => $advCollection->count(),

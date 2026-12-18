@@ -247,7 +247,7 @@ useEscapeKey(() => {
                                         <template v-else>
                                             <div class="font-mono text-slate-700">{{ formatCurrency(ord.cogs_total) }}</div>
                                             <div v-if="ord.cogs_tier" class="text-[10px] font-bold" :class="ord.cogs_tier === 'entry_dealer' ? 'text-amber-700' : 'text-indigo-600'">
-                                                {{ ord.cogs_tier === 'entry_dealer' ? 'Entry Dealer' : 'Junior Dealer (JD)' }}
+                                                {{ ord.cogs_tier === 'entry_dealer' ? 'Entry Dealer (Upline)' : 'Tagihan JD' }}
                                             </div>
                                             <div class="text-[11px] font-mono text-slate-500">Biaya: {{ formatCurrency(ord.other_costs) }}</div>
                                         </template>
