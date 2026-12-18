@@ -291,8 +291,8 @@ class SuperAdminMenuAccessTest extends TestCase
             '--ilham-wa-only' => '1',
         ])->assertExitCode(0);
 
-        // 1. Visiting root as guest redirects to /login without poisoning intended URL
-        $this->get('/')->assertRedirect(route('login'));
+        // 1. Visiting root as guest renders the public homepage without poisoning intended URL
+        $this->get('/')->assertOk()->assertSee('Privacy Policy');
 
         // 2. Even when session carries an intended URL to blocked /dashboard or /admin/menu-access,
         // restricted user lands cleanly on /wa-business instead of hitting 403

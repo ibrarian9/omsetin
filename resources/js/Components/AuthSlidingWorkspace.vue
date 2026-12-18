@@ -165,7 +165,7 @@ const highlights = [
             >
                 <!-- Header Strip -->
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                    <Link
+                    <a
                         href="/"
                         class="inline-flex items-center gap-2.5 rounded-xl py-1 pr-2 text-slate-900"
                     >
@@ -174,7 +174,7 @@ const highlights = [
                             <div class="text-base font-extrabold tracking-tight text-slate-900 leading-none">Omsetin</div>
                             <div class="text-[11px] font-medium text-slate-600 mt-1">Operasional &amp; Keuangan</div>
                         </div>
-                    </Link>
+                    </a>
 
                     <div
                         role="tablist"
@@ -331,7 +331,7 @@ const highlights = [
             >
                 <!-- Header Strip -->
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                    <Link
+                    <a
                         href="/"
                         class="inline-flex items-center gap-2.5 rounded-xl py-1 pr-2 text-slate-900"
                     >
@@ -340,7 +340,7 @@ const highlights = [
                             <div class="text-base font-extrabold tracking-tight text-slate-900 leading-none">Omsetin</div>
                             <div class="text-[11px] font-medium text-slate-600 mt-1">Operasional &amp; Keuangan</div>
                         </div>
-                    </Link>
+                    </a>
 
                     <div
                         v-if="canRegister !== false"

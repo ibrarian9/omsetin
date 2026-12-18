@@ -668,21 +668,21 @@ const isMobileMenuShortcutActive = computed(() =>
                     aria-label="Dokumen legal publik"
                     class="mb-2.5 pb-2 border-b border-slate-800/80 flex items-center justify-center gap-2.5 text-[11px] font-semibold text-slate-300"
                 >
-                    <Link
+                    <a
                         :href="route('legal.privacy')"
                         @click="isMobileMenuOpen = false"
                         class="min-h-[44px] md:min-h-[24px] inline-flex items-center hover:text-white transition"
                     >
                         Privacy Policy
-                    </Link>
+                    </a>
                     <span class="text-slate-600" aria-hidden="true">&middot;</span>
-                    <Link
+                    <a
                         :href="route('legal.terms')"
                         @click="isMobileMenuOpen = false"
                         class="min-h-[44px] md:min-h-[24px] inline-flex items-center hover:text-white transition"
                     >
                         Terms of Service
-                    </Link>
+                    </a>
                 </nav>
                 <div class="flex items-center gap-2.5 overflow-hidden" :class="{ 'flex-col justify-center gap-2': !isSidebarOpen }">
                     <component

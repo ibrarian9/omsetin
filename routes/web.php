@@ -20,19 +20,10 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReturnTrackerController;
 use App\Http\Controllers\TeamController;
 use App\Http\Controllers\TeamPerformanceController;
-use App\Services\MenuAccessService;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function (Request $request) {
-    if ($user = $request->user()) {
-        return redirect()->route(app(MenuAccessService::class)->firstAccessibleRouteName($user));
-    }
-
-    return redirect()->route('login');
-});
-
-// Halaman Legal Publik (dapat diakses tanpa login)
+// Halaman Publik (tanpa login — terender langsung sebagai HTML untuk publik & verifikasi Google OAuth)
+Route::get('/', [LegalController::class, 'home'])->name('home');
 Route::get('/privacy-policy', [LegalController::class, 'privacyPolicy'])->name('legal.privacy');
 Route::get('/terms-of-service', [LegalController::class, 'termsOfService'])->name('legal.terms');
 Route::redirect('/privacy', '/privacy-policy', 301);

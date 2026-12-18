@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import ApplicationLogo from '@/Components/ApplicationLogo.vue';
-import { Link } from '@inertiajs/vue3';
 
 withDefaults(
     defineProps<{
@@ -66,7 +65,7 @@ const workspaceModules = [
                 >
                     <slot name="showcase">
                         <div>
-                            <Link
+                            <a
                                 href="/"
                                 class="inline-flex mb-6 items-center gap-3 rounded-xl py-1 pr-2 text-white"
                             >
@@ -75,7 +74,7 @@ const workspaceModules = [
                                     <div class="text-lg font-extrabold tracking-tight text-white leading-none">Omsetin</div>
                                     <div class="text-xs font-medium text-slate-300 mt-1">Operasional Iklan, Order &amp; Keuangan</div>
                                 </div>
-                            </Link>
+                            </a>
 
                             <div class="space-y-2">
                                 <h2 class="text-lg sm:text-xl font-bold leading-snug text-white tracking-tight">
@@ -121,7 +120,7 @@ const workspaceModules = [
             class="my-auto mx-auto w-full max-w-[440px]"
         >
             <div class="flex justify-center">
-                <Link
+                <a
                     href="/"
                     class="inline-flex items-center gap-3 rounded-xl px-2 py-1"
                 >
@@ -130,7 +129,7 @@ const workspaceModules = [
                         <div class="text-xl font-extrabold text-slate-900 tracking-tight leading-none">Omsetin</div>
                         <div class="text-xs font-medium text-slate-600 mt-1">Portal Operasional &amp; Keuangan</div>
                     </div>
-                </Link>
+                </a>
             </div>
 
             <div class="mt-6 w-full bg-white px-6 py-7 shadow-sm border border-slate-200 rounded-2xl">
@@ -143,19 +142,26 @@ const workspaceModules = [
                 aria-label="Menu dokumen legal publik"
                 class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1"
             >
-                <Link
+                <a
+                    :href="route('home')"
+                    class="min-h-[44px] sm:min-h-[32px] inline-flex items-center px-1.5 font-semibold text-slate-700 hover:text-indigo-700 underline-offset-4 hover:underline transition"
+                >
+                    Beranda
+                </a>
+                <span class="text-slate-300" aria-hidden="true">&middot;</span>
+                <a
                     :href="route('legal.privacy')"
                     class="min-h-[44px] sm:min-h-[32px] inline-flex items-center px-1.5 font-semibold text-slate-700 hover:text-indigo-700 underline-offset-4 hover:underline transition"
                 >
                     Privacy Policy
-                </Link>
+                </a>
                 <span class="text-slate-300" aria-hidden="true">&middot;</span>
-                <Link
+                <a
                     :href="route('legal.terms')"
                     class="min-h-[44px] sm:min-h-[32px] inline-flex items-center px-1.5 font-semibold text-slate-700 hover:text-indigo-700 underline-offset-4 hover:underline transition"
                 >
                     Terms of Service
-                </Link>
+                </a>
             </nav>
             <p>
                 Hubungi Owner atau Ketua Tim Anda apabila akun belum terhubung ke tim aktif.
