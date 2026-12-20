@@ -16,6 +16,7 @@ import {
     FilePlus,
     PieChart,
     Wallet,
+    Banknote,
     BarChart3,
     Users,
     Building2,
@@ -30,6 +31,8 @@ import {
     HelpCircle,
     Loader2,
     UserCog,
+    UserPlus,
+    Truck,
     ShieldCheck,
     KeyRound,
     ChevronDown,
@@ -251,6 +254,14 @@ const navGroups: SidebarNavGroup[] = [
                 active: () => route().current('finance.cod-reconciliation') || route().current('finance.bonus-shipments'),
                 icon: Wallet,
             },
+            {
+                menuKey: 'finance_cs_salary',
+                label: 'Gaji CS',
+                routeName: 'finance.cs-salary',
+                title: 'Perhitungan Gaji Kotor, Komisi Box & Bonus CS',
+                active: () => route().current('finance.cs-salary*'),
+                icon: Banknote,
+            },
         ],
     },
     {
@@ -364,6 +375,20 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
             filtered.push({
                 label: 'Super Admin',
                 items: [
+                    {
+                        label: 'Kelola Akun',
+                        routeName: 'admin.users.index',
+                        title: 'Buat dan kelola akun Advertiser, CS, JD, Finance, Ketua Tim & Akuntansi',
+                        active: () => route().current('admin.users.*'),
+                        icon: UserPlus,
+                    },
+                    {
+                        label: 'Jasa Pengiriman',
+                        routeName: 'admin.couriers.index',
+                        title: 'Kelola daftar ekspedisi untuk dropdown pengiriman order',
+                        active: () => route().current('admin.couriers.*'),
+                        icon: Truck,
+                    },
                     {
                         label: 'Hak Akses Menu',
                         routeName: 'admin.menu-access.index',

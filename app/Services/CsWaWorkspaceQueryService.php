@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CsContactSavePreference;
 use App\Models\CsGoogleContactAccount;
 use App\Models\CsGoogleContactSyncItem;
 use App\Models\CsWaChatExport;
@@ -74,6 +75,26 @@ class CsWaWorkspaceQueryService
             ->get()
             ->keyBy('cs_user_id')
             ->map(fn (CsGoogleContactAccount $account) => $account->toFrontendArray())
+            ->all();
+    }
+
+    /**
+     * Load persistent contact-save preferences for the scoped CS roster (survives OAuth disconnect).
+     *
+     * @param array<int> $csUserIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function getGoogleContactPreferencesForCsIds(array $csUserIds): array
+    {
+        if (empty($csUserIds)) {
+            return [];
+        }
+
+        return CsContactSavePreference::query()
+            ->whereIn('cs_user_id', $csUserIds)
+            ->get()
+            ->keyBy('cs_user_id')
+            ->map(fn (CsContactSavePreference $pref) => $pref->toFrontendArray())
             ->all();
     }
 

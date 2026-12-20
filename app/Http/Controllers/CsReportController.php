@@ -202,6 +202,7 @@ class CsReportController extends Controller
                         'redirect_uri' => $redirectUri,
                         'name_presets' => WaUnsavedContactParserService::NAME_TEMPLATE_PRESETS,
                         'accounts' => $waQuery->getGoogleContactAccountsForCsIds($allScopedCsIds),
+                        'preferences' => $waQuery->getGoogleContactPreferencesForCsIds($allScopedCsIds),
                         'recentItems' => $waQuery->getRecentGoogleContactSyncItems($allScopedCsIds, 60),
                     ];
                 })()
@@ -210,6 +211,7 @@ class CsReportController extends Controller
                     'redirect_uri' => url('/auth/google/callback'),
                     'name_presets' => WaUnsavedContactParserService::NAME_TEMPLATE_PRESETS,
                     'accounts' => [],
+                    'preferences' => [],
                     'recentItems' => [],
                 ],
             'waCsPhones' => fn () => $canAccessWa ? $waQuery->getAvailableCsPhones($user, $teamId, $csFilter) : [],

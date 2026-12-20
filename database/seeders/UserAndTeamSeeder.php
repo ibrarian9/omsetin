@@ -137,6 +137,28 @@ class UserAndTeamSeeder extends Seeder
                 'daily_order_target' => 5,
                 'box_target' => 5.00,
             ],
+            [
+                'name' => 'Vira',
+                'email' => 'adv-vira@gmail.com',
+                'code' => 'VIRA',
+                'aliases' => ['vira', 'Vira', 'adv vira'],
+                'is_junior_dealer' => false, // Advertiser Modal Tim + CS Mandiri (balas chat sendiri tanpa CS)
+                'is_cs' => true,
+                'handling_mode' => 'self_cs',
+                'daily_order_target' => 5,
+                'box_target' => 5.00,
+            ],
+            [
+                'name' => 'Gilang',
+                'email' => 'adv-gilang@gmail.com',
+                'code' => 'GILANG',
+                'aliases' => ['gilang', 'Gilang', 'adv gilang'],
+                'is_junior_dealer' => false, // Advertiser Modal Tim + CS Mandiri (balas chat sendiri tanpa CS)
+                'is_cs' => true,
+                'handling_mode' => 'self_cs',
+                'daily_order_target' => 5,
+                'box_target' => 5.00,
+            ],
         ];
 
         foreach ($advertisers as $advItem) {

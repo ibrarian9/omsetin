@@ -438,7 +438,7 @@ class OrdersIndexQueryService
     public function getCatalogDropdowns(): array
     {
         return [
-            'couriers' => Courier::where('is_active', true)->get(['id', 'code', 'name']),
+            'couriers' => Courier::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name']),
             'paymentMethods' => PaymentMethod::all(['id', 'code', 'name', 'fee_percent', 'tax_on_fee_percent']),
             'bundles' => ProductBundle::where('is_active', true)->orderBy('id')->get([
                 'id', 'code', 'name', 'selling_price', 'entry_dealer_cogs',

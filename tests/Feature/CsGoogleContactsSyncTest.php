@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CsContactSavePreference;
 use App\Models\CsGoogleContactAccount;
 use App\Models\CsGoogleContactSyncItem;
 use App\Models\CsWhatsappSession;
@@ -884,6 +885,141 @@ class CsGoogleContactsSyncTest extends TestCase
             'customer_phone' => '+628120000003',
             'assigned_name' => 'K5-15/12/26',
             'status' => 'saved',
+        ]);
+    }
+
+    public function test_save_contact_rules_persist_before_connect_during_sync_and_after_disconnect(): void
+    {
+        $this->seed([MasterDataSeeder::class, UserAndTeamSeeder::class]);
+
+        config()->set('services.google.client_id', 'test-client');
+        config()->set('services.google.client_secret', 'test-secret');
+        config()->set('services.whatsapp_bridge.enabled', true);
+        config()->set('services.whatsapp_bridge.url', 'http://127.0.0.1:3100');
+
+        $team = Team::where('code', 'TIM-AZIZ')->firstOrFail();
+        $owner = User::where('global_role', 'owner')->firstOrFail();
+        $csA = User::where('email', 'cs-viona@gmail.com')->firstOrFail();
+        $csB = User::where('email', 'cs-ilham@gmail.com')->firstOrFail();
+
+        // 1. Save rules BEFORE Google Contacts is connected for CS A
+        $this->actingAs($owner)
+            ->patchJson(route('cs-activity.wa.google-contacts.settings'), [
+                'team_id' => $team->id,
+                'cs_user_id' => $csA->id,
+                'auto_sync_enabled' => false,
+                'auto_sync_interval_minutes' => 2880,
+                'only_promo_leads' => false,
+                'reset_per_day' => true,
+                'name_prefix' => 'K',
+                'name_template' => '{PREFIX}{NO}-{DD}/{MM}/{YY}',
+                'start_counter' => 5,
+                'ignore_phones' => '085274325008',
+            ])
+            ->assertOk()
+            ->assertJsonPath('preference.name_prefix', 'K')
+            ->assertJsonPath('preference.name_template', '{PREFIX}{NO}-{DD}/{MM}/{YY}')
+            ->assertJsonPath('preference.only_promo_leads', false)
+            ->assertJsonPath('preference.auto_sync_interval_minutes', 2880)
+            ->assertJsonPath('account', null);
+
+        $this->assertDatabaseHas('cs_contact_save_preferences', [
+            'cs_user_id' => $csA->id,
+            'name_prefix' => 'K',
+            'name_template' => '{PREFIX}{NO}-{DD}/{MM}/{YY}',
+            'only_promo_leads' => false,
+            'auto_sync_interval_minutes' => 2880,
+        ]);
+
+        // CS B remains isolated with no custom preference
+        $this->assertDatabaseMissing('cs_contact_save_preferences', ['cs_user_id' => $csB->id]);
+
+        // 2. Connect Google account and change rules directly during sync (without calling PATCH /settings)
+        $account = CsGoogleContactAccount::create([
+            'team_id' => $team->id,
+            'cs_user_id' => $csA->id,
+            'connected_by_user_id' => $owner->id,
+            'google_email' => 'viona-persist@gmail.com',
+            'access_token' => 'valid-token',
+            'refresh_token' => 'valid-refresh',
+            'token_expires_at' => now()->addHour(),
+            'only_promo_leads' => true,
+            'reset_per_day' => true,
+            'name_prefix' => 'A',
+            'name_template' => '{PREFIX}{NO}-{D}{MMM}{YY}',
+            'start_counter' => 1,
+        ]);
+
+        $rawTxt = implode("\n", [
+            '# CS_PHONE: 628216701284',
+            '=== CHAT #1 ===',
+            'CHAT_DATE: 2026-12-20',
+            'CUSTOMER_PHONE: 628123450001',
+            'CONTACT_NAME: Calon Buyer',
+            '[09:00] Customer: Halo kak 8899',
+        ]);
+
+        Http::fake([
+            '127.0.0.1:3100/sessions/*/export-txt*' => Http::response([
+                'ok' => true,
+                'chat_count' => 1,
+                'message_count' => 1,
+                'cs_phone' => '628216701284',
+                'txt_content' => $rawTxt,
+            ], 200),
+            'people.googleapis.com/v1/people/me/connections*' => Http::response(['connections' => []], 200),
+            'people.googleapis.com/v1/people:batchCreateContacts' => Http::response([
+                'createdPeople' => [
+                    ['status' => [], 'person' => ['resourceName' => 'people/p900']],
+                ],
+            ], 200),
+            'oauth2.googleapis.com/revoke' => Http::response([], 200),
+        ]);
+
+        $this->actingAs($owner)
+            ->postJson(route('cs-activity.wa.google-contacts.sync'), [
+                'team_id' => $team->id,
+                'cs_user_id' => $csA->id,
+                'start_date' => '2026-12-20',
+                'end_date' => '2026-12-20',
+                'only_promo_leads' => true,
+                'reset_per_day' => true,
+                'name_prefix' => 'Z',
+                'name_template' => '{PREFIX}{NO2}-{DD}-{MM}-{YY}',
+                'start_counter' => 1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('saved_count', 1)
+            ->assertJsonPath('items.0.assigned_name', 'Z01-20-12-26')
+            ->assertJsonPath('account.name_prefix', 'Z')
+            ->assertJsonPath('account.name_template', '{PREFIX}{NO2}-{DD}-{MM}-{YY}')
+            ->assertJsonPath('preference.name_prefix', 'Z')
+            ->assertJsonPath('preference.name_template', '{PREFIX}{NO2}-{DD}-{MM}-{YY}');
+
+        // Confirm DB persisted new rules permanently (no reset to A1-20Des26)
+        $account->refresh();
+        $this->assertSame('Z', $account->name_prefix);
+        $this->assertSame('{PREFIX}{NO2}-{DD}-{MM}-{YY}', $account->name_template);
+
+        $pref = CsContactSavePreference::where('cs_user_id', $csA->id)->firstOrFail();
+        $this->assertSame('Z', $pref->name_prefix);
+        $this->assertSame('{PREFIX}{NO2}-{DD}-{MM}-{YY}', $pref->name_template);
+
+        // 3. Disconnect Google account -> preference survives intact!
+        $this->actingAs($owner)
+            ->postJson(route('cs-activity.wa.google-contacts.disconnect'), [
+                'team_id' => $team->id,
+                'cs_user_id' => $csA->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('preference.name_prefix', 'Z')
+            ->assertJsonPath('preference.name_template', '{PREFIX}{NO2}-{DD}-{MM}-{YY}');
+
+        $this->assertDatabaseMissing('cs_google_contact_accounts', ['id' => $account->id]);
+        $this->assertDatabaseHas('cs_contact_save_preferences', [
+            'cs_user_id' => $csA->id,
+            'name_prefix' => 'Z',
+            'name_template' => '{PREFIX}{NO2}-{DD}-{MM}-{YY}',
         ]);
     }
 }

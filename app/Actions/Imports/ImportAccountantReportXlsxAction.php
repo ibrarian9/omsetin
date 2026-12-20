@@ -883,11 +883,36 @@ class ImportAccountantReportXlsxAction
     {
         $lower = mb_strtolower(trim($rawCourier));
 
+        if ($lower !== '') {
+            $normalizedRaw = preg_replace('/[^a-z0-9]/', '', $lower) ?? $lower;
+
+            // 1. Dynamic match against database couriers (code or name) so Owner-added couriers work automatically
+            foreach ($couriers as $c) {
+                $codeLower = mb_strtolower(trim((string) $c->code));
+                $nameLower = mb_strtolower(trim((string) $c->name));
+                $normCode = preg_replace('/[^a-z0-9]/', '', $codeLower) ?? $codeLower;
+                $normName = preg_replace('/[^a-z0-9]/', '', $nameLower) ?? $nameLower;
+
+                if (
+                    $lower === $codeLower
+                    || $lower === $nameLower
+                    || ($normCode !== '' && strlen($normCode) >= 3 && ($normalizedRaw === $normCode || str_contains($normalizedRaw, $normCode)))
+                    || ($nameLower !== '' && str_contains($lower, $nameLower))
+                    || ($normName !== '' && strlen($normName) >= 4 && str_contains($normalizedRaw, $normName))
+                ) {
+                    return $c;
+                }
+            }
+        }
+
+        // 2. Legacy alias fallbacks
         return match (true) {
             str_contains($lower, 'j&t') || str_contains($lower, 'jnt') => $couriers->firstWhere('code', 'jnt'),
             str_contains($lower, 'lion') => $couriers->firstWhere('code', 'lion'),
-            str_contains($lower, 'gosend') || str_contains($lower, 'gojek') => $couriers->firstWhere('code', 'gosend') ?? $couriers->firstWhere('code', 'sameday'),
-            str_contains($lower, 'shopee') || str_contains($lower, 'spx') => $couriers->firstWhere('code', 'spx'),
+            str_contains($lower, 'gosend') || str_contains($lower, 'go-send') || str_contains($lower, 'gojek') => $couriers->firstWhere('code', 'gosend') ?? $couriers->firstWhere('code', 'sameday'),
+            str_contains($lower, 'shopee') || str_contains($lower, 'shoope') => $couriers->firstWhere('code', 'shopee') ?? $couriers->firstWhere('code', 'spx'),
+            str_contains($lower, 'spx') => $couriers->firstWhere('code', 'spx') ?? $couriers->firstWhere('code', 'shopee'),
+            str_contains($lower, 'pos indonesia') || str_contains($lower, 'pt pos') || preg_match('/\bpos\b/u', $lower) === 1 => $couriers->firstWhere('code', 'pos'),
             str_contains($lower, 'ninja') => $couriers->firstWhere('code', 'ninja'),
             str_contains($lower, 'sicepat') => $couriers->firstWhere('code', 'sicepat'),
             default => $couriers->firstWhere('code', 'jne'),

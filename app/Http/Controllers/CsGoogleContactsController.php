@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Actions\Cs\ResolveCsTargetAction;
 use App\Actions\Cs\SyncWaContactsToGoogleAction;
+use App\Models\CsContactSavePreference;
 use App\Models\CsGoogleContactAccount;
 use App\Models\CsGoogleContactSyncItem;
 use App\Services\ActivityLogger;
@@ -139,6 +140,7 @@ class CsGoogleContactsController extends Controller
 
         $resolved = $this->resolver->resolveAndEnsureSession($actor, $teamId, $csUserId);
         $existing = CsGoogleContactAccount::where('cs_user_id', $csUserId)->first();
+        $savedPreference = CsContactSavePreference::where('cs_user_id', $csUserId)->first();
 
         $attributes = [
             'team_id' => $resolved['team']->id,
@@ -153,6 +155,10 @@ class CsGoogleContactsController extends Controller
             'last_error' => null,
         ];
 
+        if ($savedPreference) {
+            $attributes = array_merge($attributes, $savedPreference->toRuleColumns());
+        }
+
         if ($refreshToken !== '') {
             $attributes['refresh_token'] = $refreshToken;
         } elseif ($existing && $existing->google_email === $googleEmail && $existing->hasRefreshToken()) {
@@ -166,6 +172,24 @@ class CsGoogleContactsController extends Controller
             ['cs_user_id' => $csUserId],
             $attributes
         );
+
+        if (! $savedPreference) {
+            CsContactSavePreference::saveForCs(
+                (int) $resolved['team']->id,
+                (int) $resolved['csUser']->id,
+                [
+                    'auto_sync_enabled' => (bool) $account->auto_sync_enabled,
+                    'auto_sync_interval_minutes' => (int) ($account->auto_sync_interval_minutes ?: 1440),
+                    'only_promo_leads' => (bool) $account->only_promo_leads,
+                    'reset_per_day' => (bool) $account->reset_per_day,
+                    'name_prefix' => (string) ($account->name_prefix ?: 'A'),
+                    'name_template' => (string) ($account->name_template ?: WaUnsavedContactParserService::DEFAULT_NAME_TEMPLATE),
+                    'start_counter' => max(1, (int) ($account->start_counter ?: 1)),
+                    'ignore_phones_json' => array_values((array) ($account->ignore_phones_json ?? [])),
+                ],
+                (int) $actor->id
+            );
+        }
 
         $this->activityLogger->log(
             'cs_wa_google_contacts',
@@ -209,6 +233,24 @@ class CsGoogleContactsController extends Controller
         }
 
         $email = $account->google_email;
+
+        // Preserve saved naming/filter rules so reconnecting Google Contacts keeps user settings intact
+        $savedPref = CsContactSavePreference::saveForCs(
+            (int) $resolved['team']->id,
+            (int) $resolved['csUser']->id,
+            [
+                'auto_sync_enabled' => (bool) $account->auto_sync_enabled,
+                'auto_sync_interval_minutes' => (int) ($account->auto_sync_interval_minutes ?: 1440),
+                'only_promo_leads' => (bool) $account->only_promo_leads,
+                'reset_per_day' => (bool) $account->reset_per_day,
+                'name_prefix' => (string) ($account->name_prefix ?: 'A'),
+                'name_template' => (string) ($account->name_template ?: WaUnsavedContactParserService::DEFAULT_NAME_TEMPLATE),
+                'start_counter' => max(1, (int) ($account->start_counter ?: 1)),
+                'ignore_phones_json' => array_values((array) ($account->ignore_phones_json ?? [])),
+            ],
+            (int) $request->user()->id
+        );
+
         $this->googleContacts->revokeToken($account->refresh_token ?: $account->access_token);
         $account->delete();
 
@@ -226,7 +268,8 @@ class CsGoogleContactsController extends Controller
 
         return response()->json([
             'ok' => true,
-            'message' => "Akun Google Contacts ({$email}) berhasil diputuskan.",
+            'message' => "Akun Google Contacts ({$email}) berhasil diputuskan. Aturan simpan kontak Anda tetap tersimpan.",
+            'preference' => $savedPref->toFrontendArray(),
         ]);
     }
 
@@ -263,31 +306,45 @@ class CsGoogleContactsController extends Controller
             (int) $validated['cs_user_id']
         );
 
-        $account = CsGoogleContactAccount::where('cs_user_id', $resolved['csUser']->id)->first();
-        if (! $account) {
-            return response()->json([
-                'ok' => false,
-                'error' => 'Hubungkan akun Google Contacts terlebih dahulu sebelum menyimpan pengaturan.',
-            ], 422);
-        }
-
         $normalizedIgnores = $this->normalizeIgnorePhonesInput($validated['ignore_phones'] ?? []);
 
-        $account->update([
-            'auto_sync_enabled' => (bool) $validated['auto_sync_enabled'],
-            'auto_sync_interval_minutes' => (int) $validated['auto_sync_interval_minutes'],
-            'only_promo_leads' => (bool) $validated['only_promo_leads'],
-            'reset_per_day' => (bool) $validated['reset_per_day'],
-            'name_prefix' => $this->parser->sanitizeNamePrefix($validated['name_prefix'] ?? 'A'),
-            'name_template' => $sanitizedTemplate,
-            'start_counter' => (int) $validated['start_counter'],
-            'ignore_phones_json' => $normalizedIgnores,
-        ]);
+        $preference = CsContactSavePreference::saveForCs(
+            (int) $resolved['team']->id,
+            (int) $resolved['csUser']->id,
+            [
+                'auto_sync_enabled' => (bool) $validated['auto_sync_enabled'],
+                'auto_sync_interval_minutes' => (int) $validated['auto_sync_interval_minutes'],
+                'only_promo_leads' => (bool) $validated['only_promo_leads'],
+                'reset_per_day' => (bool) $validated['reset_per_day'],
+                'name_prefix' => $this->parser->sanitizeNamePrefix($validated['name_prefix'] ?? 'A'),
+                'name_template' => $sanitizedTemplate,
+                'start_counter' => (int) $validated['start_counter'],
+                'ignore_phones_json' => $normalizedIgnores,
+            ],
+            (int) $request->user()->id
+        );
+
+        $account = CsGoogleContactAccount::where('cs_user_id', $resolved['csUser']->id)->first();
+
+        $this->activityLogger->log(
+            'cs_wa_google_contacts',
+            'google_contacts_settings_updated',
+            "Menyimpan aturan simpan kontak WA untuk CS {$resolved['csUser']->name}",
+            [
+                'user' => $request->user(),
+                'team_id' => $resolved['team']->id,
+                'subject' => $preference,
+                'subject_label' => $resolved['csUser']->name,
+                'after' => $preference->toRuleColumns(),
+                'request' => $request,
+            ]
+        );
 
         return response()->json([
             'ok' => true,
-            'message' => 'Pengaturan Auto-Save Google Contacts berhasil disimpan.',
-            'account' => $account->fresh()->toFrontendArray(),
+            'message' => 'Pengaturan simpan kontak berhasil disimpan permanen.',
+            'preference' => $preference->toFrontendArray(),
+            'account' => $account?->toFrontendArray(),
         ]);
     }
 
@@ -301,6 +358,11 @@ class CsGoogleContactsController extends Controller
         );
 
         $account = CsGoogleContactAccount::where('cs_user_id', $resolved['csUser']->id)->first();
+        $preference = CsContactSavePreference::where('cs_user_id', $resolved['csUser']->id)->first();
+        $options = $this->applyPreferenceFallbacks(
+            $this->extractRunOptions($request, $validated),
+            $preference
+        );
 
         try {
             $result = $action->preview(
@@ -308,7 +370,7 @@ class CsGoogleContactsController extends Controller
                 $resolved['csUser'],
                 $resolved['session'],
                 $account,
-                $this->extractRunOptions($request, $validated)
+                $options
             );
 
             return response()->json($result);
@@ -338,6 +400,13 @@ class CsGoogleContactsController extends Controller
         }
 
         $options = $this->extractRunOptions($request, $validated);
+        $savedPreference = $this->persistRunRuleOptionsIfPresent(
+            (int) $resolved['team']->id,
+            (int) $resolved['csUser']->id,
+            $options,
+            (int) $request->user()->id
+        );
+        $account->refresh();
         $triggerSource = filled($options['raw_text'] ?? null) ? 'txt_upload' : 'manual';
 
         try {
@@ -386,12 +455,14 @@ class CsGoogleContactsController extends Controller
                 ->all();
 
             return response()->json(array_merge($result, [
+                'preference' => ($savedPreference ?? CsContactSavePreference::where('cs_user_id', $resolved['csUser']->id)->first())?->toFrontendArray(),
                 'recent_items' => $recentItems,
             ]));
         } catch (Throwable $e) {
             return response()->json([
                 'ok' => false,
                 'error' => $e->getMessage(),
+                'preference' => ($savedPreference ?? CsContactSavePreference::where('cs_user_id', $resolved['csUser']->id)->first())?->toFrontendArray(),
                 'account' => $account->fresh()?->toFrontendArray(),
             ], 422);
         }
@@ -407,6 +478,18 @@ class CsGoogleContactsController extends Controller
         );
 
         $account = CsGoogleContactAccount::where('cs_user_id', $resolved['csUser']->id)->first();
+        $rawOptions = $this->extractRunOptions($request, $validated);
+        $savedPref = $this->persistRunRuleOptionsIfPresent(
+            (int) $resolved['team']->id,
+            (int) $resolved['csUser']->id,
+            $rawOptions,
+            (int) $request->user()->id
+        );
+        $account?->refresh();
+        $options = $this->applyPreferenceFallbacks(
+            $rawOptions,
+            $savedPref ?? CsContactSavePreference::where('cs_user_id', $resolved['csUser']->id)->first()
+        );
 
         try {
             $built = $action->buildVcf(
@@ -414,7 +497,7 @@ class CsGoogleContactsController extends Controller
                 $resolved['csUser'],
                 $resolved['session'],
                 $account,
-                $this->extractRunOptions($request, $validated)
+                $options
             );
 
             if ($built['preview']['unsaved_count'] === 0) {
@@ -508,6 +591,80 @@ class CsGoogleContactsController extends Controller
         }
 
         return array_keys($normalized);
+    }
+
+    /**
+     * Persist any rule options explicitly sent during sync/downloadVcf so users never have to
+     * reconfigure naming/filter rules every time they save contacts.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    protected function persistRunRuleOptionsIfPresent(
+        int $teamId,
+        int $csUserId,
+        array $options,
+        int $actorId
+    ): ?CsContactSavePreference {
+        $toPersist = [];
+
+        if ($options['only_promo_leads'] !== null) {
+            $toPersist['only_promo_leads'] = (bool) $options['only_promo_leads'];
+        }
+        if ($options['reset_per_day'] !== null) {
+            $toPersist['reset_per_day'] = (bool) $options['reset_per_day'];
+        }
+        if ($options['name_prefix'] !== null && filled($options['name_prefix'])) {
+            $toPersist['name_prefix'] = $this->parser->sanitizeNamePrefix((string) $options['name_prefix']);
+        }
+        if ($options['name_template'] !== null && filled($options['name_template'])) {
+            $toPersist['name_template'] = (string) $options['name_template'];
+        }
+        if ($options['start_counter'] !== null) {
+            $toPersist['start_counter'] = max(1, (int) $options['start_counter']);
+        }
+        if (is_array($options['ignore_phones'])) {
+            $toPersist['ignore_phones_json'] = $options['ignore_phones'];
+        }
+
+        if (empty($toPersist)) {
+            return null;
+        }
+
+        return CsContactSavePreference::saveForCs($teamId, $csUserId, $toPersist, $actorId);
+    }
+
+    /**
+     * Apply saved CsContactSavePreference values as fallback when request omits rule options.
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    protected function applyPreferenceFallbacks(array $options, ?CsContactSavePreference $preference): array
+    {
+        if (! $preference) {
+            return $options;
+        }
+
+        if ($options['only_promo_leads'] === null) {
+            $options['only_promo_leads'] = (bool) $preference->only_promo_leads;
+        }
+        if ($options['reset_per_day'] === null) {
+            $options['reset_per_day'] = (bool) $preference->reset_per_day;
+        }
+        if (! filled($options['name_prefix'])) {
+            $options['name_prefix'] = (string) ($preference->name_prefix ?: 'A');
+        }
+        if (! filled($options['name_template'])) {
+            $options['name_template'] = (string) ($preference->name_template ?: WaUnsavedContactParserService::DEFAULT_NAME_TEMPLATE);
+        }
+        if ($options['start_counter'] === null) {
+            $options['start_counter'] = max(1, (int) ($preference->start_counter ?: 1));
+        }
+        if ($options['ignore_phones'] === null) {
+            $options['ignore_phones'] = array_values((array) ($preference->ignore_phones_json ?? []));
+        }
+
+        return $options;
     }
 
     protected function redirectBackToWorkspace(string $returnRoute, ?int $csUserId = null): RedirectResponse

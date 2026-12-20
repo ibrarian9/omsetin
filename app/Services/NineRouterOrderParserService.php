@@ -231,7 +231,7 @@ class NineRouterOrderParserService
             ?? $teams->first();
 
         $bundles = ProductBundle::where('is_active', true)->orderBy('id')->get();
-        $couriers = Courier::where('is_active', true)->get();
+        $couriers = Courier::where('is_active', true)->orderBy('name')->get();
         $paymentMethods = PaymentMethod::all();
 
         return [
@@ -468,7 +468,7 @@ PROMPT;
             }
 
             // Courier + COD/TF + Shipping line: J&T EXPRESS COD FREE ONGKIR Rp57.000
-            if (preg_match('/\b(J&T|JNT|JNE|SICEPAT|NINJA|LION|SPX|SHOPEE|ANTERAJA|ID\s*EXPRESS|POS\s+INDONESIA|PT\s+POS)\b/iu', $cleanLine)) {
+            if (preg_match('/\b(J&T|JNT|JNE|SICEPAT|NINJA|LION|SPX|SHOPEE|SHOOPE|GOSEND|GO-SEND|GOJEK|ANTERAJA|ID\s*EXPRESS|POS\s+INDONESIA|PT\s+POS|KANTOR\s+POS)\b/iu', $cleanLine)) {
                 $courierHint = $cleanLine;
                 if (preg_match('/\b(COD|TRANSFER|MANUAL|TF|CC|TIKTOK)\b/iu', $cleanLine, $pm)) {
                     $paymentHint = strtoupper($pm[1]);
@@ -731,25 +731,31 @@ PROMPT;
     protected function matchCourier(string $text, $couriers): ?Courier
     {
         $u = strtoupper($text);
-        $codeHint = null;
+        $codeHints = [];
 
         if (str_contains($u, 'J&T') || str_contains($u, 'JNT') || str_contains($u, 'J AND T')) {
-            $codeHint = 'jnt';
+            $codeHints = ['jnt'];
         } elseif (str_contains($u, 'JNE')) {
-            $codeHint = 'jne';
+            $codeHints = ['jne'];
         } elseif (str_contains($u, 'SICEPAT')) {
-            $codeHint = 'sicepat';
+            $codeHints = ['sicepat'];
         } elseif (str_contains($u, 'LION')) {
-            $codeHint = 'lion';
+            $codeHints = ['lion'];
         } elseif (str_contains($u, 'NINJA')) {
-            $codeHint = 'ninja';
-        } elseif (str_contains($u, 'SPX') || str_contains($u, 'SHOPEE')) {
-            $codeHint = 'spx';
-        } elseif (str_contains($u, 'GOSEND') || str_contains($u, 'SAMEDAY') || str_contains($u, 'INSTANT')) {
-            $codeHint = 'sameday';
+            $codeHints = ['ninja'];
+        } elseif (str_contains($u, 'SHOPEE') || str_contains($u, 'SHOOPE')) {
+            $codeHints = ['shopee', 'spx'];
+        } elseif (str_contains($u, 'SPX')) {
+            $codeHints = ['spx', 'shopee'];
+        } elseif (str_contains($u, 'GOSEND') || str_contains($u, 'GO-SEND') || str_contains($u, 'GOJEK')) {
+            $codeHints = ['gosend', 'sameday'];
+        } elseif (str_contains($u, 'POS INDONESIA') || str_contains($u, 'PT POS') || str_contains($u, 'KANTOR POS') || preg_match('/\bPOS\b/u', $u)) {
+            $codeHints = ['pos'];
+        } elseif (str_contains($u, 'SAMEDAY') || str_contains($u, 'INSTANT')) {
+            $codeHints = ['sameday', 'gosend'];
         }
 
-        if ($codeHint) {
+        foreach ($codeHints as $codeHint) {
             $found = $couriers->first(fn ($c) => strtolower((string) $c->code) === $codeHint);
             if ($found) {
                 return $found;

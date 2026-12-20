@@ -22,8 +22,10 @@ class MasterDataSeeder extends Seeder
             ['code' => 'spx', 'name' => 'SPX Express', 'tracking_url_template' => 'https://spx.co.id/track?tracking_number={tracking_number}', 'default_return_shipping_multiplier' => 2.00],
             ['code' => 'ninja', 'name' => 'Ninja Xpress', 'tracking_url_template' => 'https://www.ninjaxpress.co/id-id/tracking?id={tracking_number}', 'default_return_shipping_multiplier' => 2.00],
             ['code' => 'sicepat', 'name' => 'SiCepat Ekspres', 'tracking_url_template' => 'https://www.sicepat.com/checkAwb/{tracking_number}', 'default_return_shipping_multiplier' => 2.00],
-            ['code' => 'sameday', 'name' => 'SameDay Delivery', 'tracking_url_template' => 'https://cekresi.com/?noresi={tracking_number}', 'default_return_shipping_multiplier' => 1.00],
-            ['code' => 'gosend', 'name' => 'GoSend Instant', 'tracking_url_template' => 'https://cekresi.com/?noresi={tracking_number}', 'default_return_shipping_multiplier' => 1.00],
+            ['code' => 'sameday', 'name' => 'SameDay Delivery', 'tracking_url_template' => 'https://cekresi.com/?noresi={tracking_number}', 'default_return_shipping_multiplier' => 1.00, 'is_active' => true],
+            ['code' => 'gosend', 'name' => 'GoSend', 'tracking_url_template' => 'https://cekresi.com/?noresi={tracking_number}', 'default_return_shipping_multiplier' => 1.00, 'is_active' => true],
+            ['code' => 'pos', 'name' => 'Pos Indonesia', 'tracking_url_template' => 'https://www.posindonesia.co.id/id/tracking/{tracking_number}', 'default_return_shipping_multiplier' => 2.00, 'is_active' => true],
+            ['code' => 'shopee', 'name' => 'Shopee', 'tracking_url_template' => 'https://spx.co.id/track?tracking_number={tracking_number}', 'default_return_shipping_multiplier' => 2.00, 'is_active' => true],
         ];
         foreach ($couriers as $courier) {
             Courier::updateOrCreate(['code' => $courier['code']], $courier);

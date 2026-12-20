@@ -56,6 +56,7 @@ const props = defineProps<{
         redirect_uri?: string;
         name_presets?: Array<{ key: string; label: string; template: string; example: string }>;
         accounts: Record<string, any>;
+        preferences?: Record<string, any>;
         recentItems: any[];
     };
     waCsPhones?: Array<{

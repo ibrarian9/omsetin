@@ -1,13 +1,16 @@
 <?php
 
 use App\Http\Controllers\ActivityLogController;
+use App\Http\Controllers\Admin\CourierController as AdminCourierController;
 use App\Http\Controllers\Admin\MenuAccessController;
+use App\Http\Controllers\Admin\UserManagementController as AdminUserManagementController;
 use App\Http\Controllers\AdDailyMetricController;
 use App\Http\Controllers\AiOrderImportController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\Auth\GoogleAuthController;
 use App\Http\Controllers\CsGoogleContactsController;
 use App\Http\Controllers\CsReportController;
+use App\Http\Controllers\CsSalaryController;
 use App\Http\Controllers\CsWhatsappChatController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ExcelReportImportController;
@@ -171,6 +174,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('/finance/bonus-shipments/{shipment}/status', [FinanceController::class, 'updateBonusStatus'])->name('finance.bonus-shipments.status');
     });
 
+    // Gaji Kotor CS (Fleksibel per Tim & per CS)
+    Route::middleware('menu:finance_cs_salary')->group(function () {
+        Route::get('/finance/cs-salary', [CsSalaryController::class, 'index'])->name('finance.cs-salary');
+        Route::put('/finance/cs-salary/config', [CsSalaryController::class, 'upsertConfig'])->name('finance.cs-salary.config.upsert');
+        Route::delete('/finance/cs-salary/config/{config}', [CsSalaryController::class, 'resetConfig'])->name('finance.cs-salary.config.reset');
+        Route::get('/finance/cs-salary/export', [CsSalaryController::class, 'exportCsv'])->name('finance.cs-salary.export');
+    });
+
     // Tracker Return (Posisi Paket Return, Box & Sachet, Ongkir Balik, & Rekap Bulanan)
     Route::middleware('menu:return_tracker')->group(function () {
         Route::get('/returns', [ReturnTrackerController::class, 'index'])->name('returns.index');
@@ -216,7 +227,23 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
     });
 
-    // Super Admin (Owner Only): Pengaturan Pembatasan Menu Per Peran & Per User
+    // Super Admin (Owner Only): Kelola Akun, Master Jasa Pengiriman, & Pembatasan Menu
+    Route::prefix('admin/users')->name('admin.users.')->group(function () {
+        Route::get('/', [AdminUserManagementController::class, 'index'])->name('index');
+        Route::post('/', [AdminUserManagementController::class, 'store'])->name('store');
+        Route::patch('/{user}', [AdminUserManagementController::class, 'update'])->name('update');
+        Route::patch('/{user}/password', [AdminUserManagementController::class, 'updatePassword'])->name('password.update');
+        Route::patch('/{user}/toggle-active', [AdminUserManagementController::class, 'toggleActive'])->name('toggle-active');
+    });
+
+    Route::prefix('admin/couriers')->name('admin.couriers.')->group(function () {
+        Route::get('/', [AdminCourierController::class, 'index'])->name('index');
+        Route::post('/', [AdminCourierController::class, 'store'])->name('store');
+        Route::patch('/{courier}', [AdminCourierController::class, 'update'])->name('update');
+        Route::patch('/{courier}/toggle', [AdminCourierController::class, 'toggle'])->name('toggle');
+        Route::delete('/{courier}', [AdminCourierController::class, 'destroy'])->name('destroy');
+    });
+
     Route::prefix('admin/menu-access')->name('admin.menu-access.')->group(function () {
         Route::get('/', [MenuAccessController::class, 'index'])->name('index');
         Route::patch('/roles/{roleKey}', [MenuAccessController::class, 'updateRole'])->name('roles.update');

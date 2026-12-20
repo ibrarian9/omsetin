@@ -65,6 +65,21 @@ export interface NameTemplatePreset {
     example: string;
 }
 
+export interface GoogleContactPreferenceInfo {
+    id?: number;
+    team_id: number;
+    cs_user_id: number;
+    auto_sync_enabled: boolean;
+    auto_sync_interval_minutes: number;
+    only_promo_leads: boolean;
+    reset_per_day: boolean;
+    name_prefix: string;
+    name_template?: string;
+    start_counter: number;
+    ignore_phones: string[];
+    updated_at?: string | null;
+}
+
 export interface GoogleContactSyncItemInfo {
     id: number;
     cs_user_id: number;
@@ -94,6 +109,7 @@ const props = defineProps<{
         redirect_uri?: string;
         name_presets?: NameTemplatePreset[];
         accounts: Record<string, GoogleContactAccountInfo>;
+        preferences?: Record<string, GoogleContactPreferenceInfo>;
         recentItems: GoogleContactSyncItemInfo[];
     };
 }>();
@@ -135,6 +151,9 @@ const oauthError = computed<string | null>(() => {
 const localAccounts = ref<Record<string, GoogleContactAccountInfo>>({
     ...(props.googleContactsConfig?.accounts || {}),
 });
+const localPreferences = ref<Record<string, GoogleContactPreferenceInfo>>({
+    ...(props.googleContactsConfig?.preferences || {}),
+});
 const localRecentItems = ref<GoogleContactSyncItemInfo[]>([
     ...(props.googleContactsConfig?.recentItems || []),
 ]);
@@ -144,6 +163,7 @@ watch(
     (val) => {
         if (!val) return;
         localAccounts.value = { ...(val.accounts || {}) };
+        localPreferences.value = { ...(val.preferences || {}) };
         localRecentItems.value = [...(val.recentItems || [])];
     },
     { deep: true }
@@ -152,6 +172,16 @@ watch(
 const activeAccount = computed<GoogleContactAccountInfo | null>(() => {
     const key = String(props.selectedCsUserId);
     return localAccounts.value[key] || (localAccounts.value as any)[props.selectedCsUserId] || null;
+});
+
+const activePreference = computed<GoogleContactPreferenceInfo | GoogleContactAccountInfo | null>(() => {
+    const key = String(props.selectedCsUserId);
+    return (
+        localPreferences.value[key]
+        || (localPreferences.value as any)[props.selectedCsUserId]
+        || activeAccount.value
+        || null
+    );
 });
 
 const csRecentItems = computed<GoogleContactSyncItemInfo[]>(() =>
@@ -192,21 +222,33 @@ const showDisconnectModal = ref<boolean>(false);
 const previewResult = ref<any | null>(null);
 const lastSyncBanner = ref<{ ok: boolean; text: string } | null>(null);
 
+function hydrateRuleFieldsFromSaved(source: GoogleContactPreferenceInfo | GoogleContactAccountInfo | null) {
+    autoSyncEnabled.value = source ? Boolean(source.auto_sync_enabled) : false;
+    autoSyncInterval.value = source ? Number(source.auto_sync_interval_minutes || 1440) : 1440;
+    onlyPromoLeads.value = source ? Boolean(source.only_promo_leads) : true;
+    resetPerDay.value = source ? Boolean(source.reset_per_day) : true;
+    namePrefix.value = source?.name_prefix || 'A';
+    nameTemplate.value = source?.name_template || DEFAULT_NAME_TEMPLATE;
+    startCounter.value = source ? Number(source.start_counter || 1) : 1;
+    ignorePhonesText.value = (source?.ignore_phones || []).join('\n');
+}
+
 watch(
-    () => [props.selectedCsUserId, activeAccount.value] as const,
-    ([, acct]) => {
-        autoSyncEnabled.value = acct ? Boolean(acct.auto_sync_enabled) : false;
-        autoSyncInterval.value = acct ? Number(acct.auto_sync_interval_minutes || 1440) : 1440;
-        onlyPromoLeads.value = acct ? Boolean(acct.only_promo_leads) : true;
-        resetPerDay.value = acct ? Boolean(acct.reset_per_day) : true;
-        namePrefix.value = acct?.name_prefix || 'A';
-        nameTemplate.value = acct?.name_template || DEFAULT_NAME_TEMPLATE;
-        startCounter.value = acct ? Number(acct.start_counter || 1) : 1;
-        ignorePhonesText.value = (acct?.ignore_phones || []).join('\n');
+    () => props.selectedCsUserId,
+    () => {
+        hydrateRuleFieldsFromSaved(activePreference.value);
         previewResult.value = null;
         lastSyncBanner.value = null;
     },
     { immediate: true }
+);
+
+watch(
+    activePreference,
+    (pref) => {
+        if (showSettings.value) return;
+        hydrateRuleFieldsFromSaved(pref);
+    }
 );
 
 const availablePresets = computed<NameTemplatePreset[]>(() =>
@@ -296,17 +338,24 @@ const liveFormatSamples = computed<string[]>(() => {
 const activeFormatBadge = computed<string>(() => liveFormatSamples.value[0] || 'A1-15Des26');
 
 const hasUnsavedSettings = computed<boolean>(() => {
-    const acct = activeAccount.value;
-    if (!acct) return false;
-    const savedIgnores = (acct.ignore_phones || []).join('\n').trim();
+    const saved = activePreference.value;
+    const savedAuto = saved ? Boolean(saved.auto_sync_enabled) : false;
+    const savedInterval = saved ? Number(saved.auto_sync_interval_minutes || 1440) : 1440;
+    const savedOnlyPromo = saved ? Boolean(saved.only_promo_leads) : true;
+    const savedReset = saved ? Boolean(saved.reset_per_day) : true;
+    const savedPrefix = saved?.name_prefix || 'A';
+    const savedTemplate = saved?.name_template || DEFAULT_NAME_TEMPLATE;
+    const savedStart = saved ? Number(saved.start_counter || 1) : 1;
+    const savedIgnores = (saved?.ignore_phones || []).join('\n').trim();
+
     return (
-        Boolean(acct.auto_sync_enabled) !== autoSyncEnabled.value
-        || Number(acct.auto_sync_interval_minutes || 1440) !== Number(autoSyncInterval.value)
-        || Boolean(acct.only_promo_leads) !== onlyPromoLeads.value
-        || Boolean(acct.reset_per_day) !== resetPerDay.value
-        || (acct.name_prefix || 'A') !== sanitizeClientPrefix(namePrefix.value || 'A')
-        || (acct.name_template || DEFAULT_NAME_TEMPLATE) !== normalizeClientTemplate(nameTemplate.value || DEFAULT_NAME_TEMPLATE)
-        || Number(acct.start_counter || 1) !== Math.max(1, Number(startCounter.value || 1))
+        savedAuto !== autoSyncEnabled.value
+        || savedInterval !== Number(autoSyncInterval.value)
+        || savedOnlyPromo !== onlyPromoLeads.value
+        || savedReset !== resetPerDay.value
+        || savedPrefix !== sanitizeClientPrefix(namePrefix.value || 'A')
+        || savedTemplate !== normalizeClientTemplate(nameTemplate.value || DEFAULT_NAME_TEMPLATE)
+        || savedStart !== Math.max(1, Number(startCounter.value || 1))
         || savedIgnores !== ignorePhonesText.value.trim()
     );
 });
@@ -393,11 +442,11 @@ function buildRequestPayload(): FormData | Record<string, any> {
     return baseFields;
 }
 
-async function saveSettings() {
-    if (!activeAccount.value || savingSettings.value) return;
+async function saveSettings(): Promise<boolean> {
+    if (savingSettings.value) return false;
     if (!templateHasCounter.value) {
         notifyWarning('Format nama kontak wajib menyertakan {NO}, {NO2}, atau {NO3}.', 'Format Belum Lengkap');
-        return;
+        return false;
     }
     savingSettings.value = true;
     try {
@@ -414,14 +463,27 @@ async function saveSettings() {
             ignore_phones: ignorePhonesText.value,
         });
 
+        if (data?.preference) {
+            localPreferences.value[String(props.selectedCsUserId)] = data.preference;
+        }
         if (data?.account) {
             localAccounts.value[String(props.selectedCsUserId)] = data.account;
         }
-        notifySuccess(data?.message || 'Pengaturan Auto-Save Google Contacts disimpan.', 'Pengaturan Disimpan');
+        hydrateRuleFieldsFromSaved(data?.preference || data?.account || activePreference.value);
+        notifySuccess(data?.message || 'Pengaturan simpan kontak berhasil disimpan permanen.', 'Pengaturan Disimpan');
+        return true;
     } catch (err: any) {
         notifyError(toFriendlyErrorMessage(err, 'Gagal menyimpan pengaturan Google Contacts.'), 'Gagal Simpan');
+        return false;
     } finally {
         savingSettings.value = false;
+    }
+}
+
+async function handleSaveSettingsClick() {
+    const ok = await saveSettings();
+    if (ok) {
+        showSettings.value = false;
     }
 }
 
@@ -469,6 +531,9 @@ async function runSyncToGoogle() {
         const { data } = await axios.post(route('cs-activity.wa.google-contacts.sync'), payload, config);
 
         previewResult.value = data;
+        if (data?.preference) {
+            localPreferences.value[String(props.selectedCsUserId)] = data.preference;
+        }
         if (data?.account) {
             localAccounts.value[String(props.selectedCsUserId)] = data.account;
         }
@@ -497,6 +562,9 @@ async function runSyncToGoogle() {
     } catch (err: any) {
         const msg = toFriendlyErrorMessage(err, 'Gagal menyimpan kontak ke Google Contacts.');
         lastSyncBanner.value = { ok: false, text: msg };
+        if (err?.response?.data?.preference) {
+            localPreferences.value[String(props.selectedCsUserId)] = err.response.data.preference;
+        }
         if (err?.response?.data?.account) {
             localAccounts.value[String(props.selectedCsUserId)] = err.response.data.account;
         }
@@ -563,6 +631,9 @@ async function confirmDisconnect() {
             team_id: props.selectedTeamId,
             cs_user_id: props.selectedCsUserId,
         });
+        if (data?.preference) {
+            localPreferences.value[String(props.selectedCsUserId)] = data.preference;
+        }
         delete localAccounts.value[String(props.selectedCsUserId)];
         showDisconnectModal.value = false;
         previewResult.value = null;
@@ -1213,9 +1284,8 @@ function formatTriggerLabel(source: string): string {
                         Batal
                     </button>
                     <button
-                        v-if="activeAccount"
                         type="button"
-                        @click="saveSettings(); showSettings = false"
+                        @click="handleSaveSettingsClick"
                         :disabled="savingSettings || !templateHasCounter"
                         class="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition cursor-pointer"
                     >

@@ -85,6 +85,13 @@ class MenuAccessService
                 'description' => 'Rekonsiliasi dana COD ekspedisi & pengiriman bonus',
             ],
             [
+                'key' => 'finance_cs_salary',
+                'label' => 'Gaji CS',
+                'group' => 'Iklan & Keuangan',
+                'route_name' => 'finance.cs-salary',
+                'description' => 'Perhitungan gaji kotor, komisi per box, potongan return bulan lalu, & bonus kelipatan CS',
+            ],
+            [
                 'key' => 'performance_teams',
                 'label' => 'Komparasi Tim',
                 'group' => 'Performa & Master',

@@ -1200,7 +1200,14 @@ TXT;
         $this->assertTrue((bool) $dinda->pivot->is_cs);
         $this->assertSame('dedicated_cs', $dinda->pivot->handling_mode);
 
-        foreach (['adv-nabila@gmail.com', 'adv-raden@gmail.com', 'adv-ibra@gmail.com', 'adv-lembayung@gmail.com'] as $advEmail) {
+        foreach ([
+            'adv-nabila@gmail.com',
+            'adv-raden@gmail.com',
+            'adv-ibra@gmail.com',
+            'adv-lembayung@gmail.com',
+            'adv-vira@gmail.com',
+            'adv-gilang@gmail.com',
+        ] as $advEmail) {
             $adv = $team->activeMembers->firstWhere('email', $advEmail);
             $this->assertNotNull($adv, "Advertiser {$advEmail} wajib aktif.");
             $this->assertTrue((bool) $adv->pivot->is_advertiser);
