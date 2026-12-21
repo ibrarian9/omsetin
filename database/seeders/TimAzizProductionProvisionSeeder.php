@@ -8,9 +8,10 @@ use Illuminate\Support\Facades\Artisan;
 class TimAzizProductionProvisionSeeder extends Seeder
 {
     /**
-     * Siapkan akun Adv Vira & Adv Gilang (CS Mandiri pada TIM-AZIZ)
-     * serta jasa pengiriman GoSend, Pos Indonesia, dan Shopee secara aman
-     * tanpa menghapus transaksi, sesi WA, atau akun lain di production.
+     * Siapkan akun Adv Vira & Adv Gilang (CS Mandiri pada TIM-AZIZ),
+     * jasa pengiriman GoSend, Pos Indonesia, dan Shopee, serta katalog paket
+     * Biolingzhi terbaru secara aman tanpa menghapus transaksi, stok, sesi WA,
+     * atau akun lain di production.
      */
     public function run(): void
     {
