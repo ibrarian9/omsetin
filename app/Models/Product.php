@@ -49,6 +49,21 @@ class Product extends Model
             ->withTimestamps();
     }
 
+    public function bundleItems(): HasMany
+    {
+        return $this->hasMany(ProductBundleItem::class);
+    }
+
+    public function orderItems(): HasMany
+    {
+        return $this->hasMany(OrderItem::class);
+    }
+
+    public function bonusShipments(): HasMany
+    {
+        return $this->hasMany(BonusShipment::class);
+    }
+
     public function stockMovements(): HasMany
     {
         return $this->hasMany(StockMovement::class);

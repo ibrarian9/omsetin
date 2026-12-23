@@ -179,18 +179,11 @@ class User extends Authenticatable
     public function activeTeamIds(): array
     {
         if ($this->canAccessAllTeams()) {
-            $request = app()->bound('request') ? request() : null;
-            $key = 'omsetin.all_active_team_ids';
-            if ($request && $request->attributes->has($key)) {
-                return $request->attributes->get($key);
-            }
-
-            $ids = Team::where('is_active', true)->pluck('id')->map(fn ($id) => (int) $id)->all();
-            if ($request) {
-                $request->attributes->set($key, $ids);
-            }
-
-            return $ids;
+            return app(\App\Services\ReferenceDataCache::class)
+                ->activeTeams()
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
         }
 
         return $this->resolveTeamAccessSnapshot()['activeTeamIds'];
@@ -198,10 +191,7 @@ class User extends Authenticatable
 
     public function activeMembershipForTeam(int $teamId): ?TeamUser
     {
-        return $this->teamUsers()
-            ->where('team_id', $teamId)
-            ->where('is_active', true)
-            ->first();
+        return $this->resolveTeamAccessSnapshot()['activeMemberships']->firstWhere('team_id', $teamId);
     }
 
     public function currentTeamId(): ?int
@@ -247,24 +237,19 @@ class User extends Authenticatable
 
     public function isTeamLeader(?int $teamId = null): bool
     {
-        $pivotQuery = $this->teamUsers()
-            ->where('is_active', true)
-            ->where('team_role', 'leader');
+        $snapshot = $this->resolveTeamAccessSnapshot();
+        $memberships = $snapshot['activeMemberships'];
+        $ledTeamIds = $snapshot['ledTeamIds'];
 
         if ($teamId !== null) {
-            $pivotQuery->where('team_id', $teamId);
+            if (in_array($teamId, $ledTeamIds, true)) {
+                return true;
+            }
+
+            return $memberships->contains(fn ($m) => (int) $m->team_id === $teamId && $m->team_role === 'leader');
         }
 
-        if ($pivotQuery->exists()) {
-            return true;
-        }
-
-        $teamQuery = Team::where('leader_user_id', $this->id)->where('is_active', true);
-        if ($teamId !== null) {
-            $teamQuery->where('id', $teamId);
-        }
-
-        return $teamQuery->exists();
+        return ! empty($ledTeamIds) || $memberships->contains('team_role', 'leader');
     }
 
     public function isLeader(): bool
@@ -284,12 +269,8 @@ class User extends Authenticatable
      */
     public function managedFinanceTeamIds(): array
     {
-        return $this->teamUsers()
-            ->where('is_active', true)
-            ->where(function ($q) {
-                $q->where('is_finance', true)
-                    ->orWhere('team_role', 'finance');
-            })
+        return $this->resolveTeamAccessSnapshot()['activeMemberships']
+            ->filter(fn ($m) => $m->is_finance || $m->team_role === 'finance')
             ->pluck('team_id')
             ->map(fn ($id) => (int) $id)
             ->values()
@@ -298,18 +279,15 @@ class User extends Authenticatable
 
     public function isTeamFinance(?int $teamId = null): bool
     {
-        $query = $this->teamUsers()
-            ->where('is_active', true)
-            ->where(function ($q) {
-                $q->where('is_finance', true)
-                    ->orWhere('team_role', 'finance');
-            });
+        $memberships = $this->resolveTeamAccessSnapshot()['activeMemberships'];
 
         if ($teamId !== null) {
-            $query->where('team_id', $teamId);
+            return $memberships->contains(
+                fn ($m) => (int) $m->team_id === $teamId && ($m->is_finance || $m->team_role === 'finance')
+            );
         }
 
-        return $query->exists();
+        return $memberships->contains(fn ($m) => $m->is_finance || $m->team_role === 'finance');
     }
 
     public function canManageTeamFinance(?int $teamId = null): bool

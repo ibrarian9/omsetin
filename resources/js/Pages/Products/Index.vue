@@ -2,7 +2,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
-import { Search, Package, BarChart3, Pencil, Check, X } from 'lucide-vue-next';
+import { Search, Package, BarChart3, Pencil, Check, X, PackagePlus } from 'lucide-vue-next';
 import { formatBox, formatPv } from '@/utils/number';
 import { primaryProductBrand } from '@/utils/badges';
 import ProductBrandBadges from '@/Components/ProductBrandBadges.vue';
@@ -98,13 +98,23 @@ function entryPrice(b: any): number {
                         Daftar {{ bundles.length }} paket aktif dengan tarif Tagihan JD untuk Advertiser &amp; JD, serta Entry Dealer untuk Ketua Tim / Upline
                     </p>
                 </div>
-                <Link
-                    :href="route('analytics.products-regions')"
-                    class="self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition"
-                >
-                    <BarChart3 class="w-3.5 h-3.5" />
-                    <span>Analisa Terjual, Repeat &amp; Return</span>
-                </Link>
+                <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                    <Link
+                        v-if="$page.props.auth?.user?.global_role === 'owner'"
+                        :href="route('admin.catalog.index')"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition"
+                    >
+                        <PackagePlus class="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Kelola Master Katalog</span>
+                    </Link>
+                    <Link
+                        :href="route('analytics.products-regions')"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition"
+                    >
+                        <BarChart3 class="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Analisa Terjual, Repeat &amp; Return</span>
+                    </Link>
+                </div>
             </div>
         </template>
 

@@ -33,9 +33,10 @@ class AiOrderImportController extends Controller
 
         $permissions = $user->teamPermissionProfile($activeTeamId);
 
-        $bundles = ProductBundle::where('is_active', true)->orderBy('id')->get();
-        $couriers = Courier::where('is_active', true)->orderBy('name')->get();
-        $paymentMethods = PaymentMethod::all();
+        $refCache = app(\App\Services\ReferenceDataCache::class);
+        $bundles = $refCache->activeBundlesCompact();
+        $couriers = $refCache->activeCouriers();
+        $paymentMethods = $refCache->paymentMethods();
         $teams = $user->canAccessAllTeams()
             ? Team::where('is_active', true)->with('activeMembers')->get()
             : Team::whereIn('id', $user->activeTeamIds())->where('is_active', true)->with('activeMembers')->get();

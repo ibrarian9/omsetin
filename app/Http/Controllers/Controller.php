@@ -35,8 +35,7 @@ abstract class Controller
                 : (string) session('active_team_id', '');
 
             if ($candidate === '' || $candidate === 'none') {
-                $azizTeam = Team::where('code', 'TIM-AZIZ')->first();
-                return $azizTeam ? (int) $azizTeam->id : null;
+                return app(\App\Services\ReferenceDataCache::class)->defaultTeamId();
             }
 
             return $candidate === 'all' ? null : (int) $candidate;

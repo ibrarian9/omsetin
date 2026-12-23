@@ -6,25 +6,39 @@ use App\Services\MenuAccessService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class LegalController extends Controller
 {
-    public function home(Request $request): View|RedirectResponse
+    public function home(Request $request): View|RedirectResponse|SymfonyResponse
     {
         if ($user = $request->user()) {
             return redirect()->route(app(MenuAccessService::class)->firstAccessibleRouteName($user));
         }
 
+        if ($request->header('X-Inertia')) {
+            return Inertia::location($request->fullUrl());
+        }
+
         return view('public.home', $this->sharedPublicData($request, 'home'));
     }
 
-    public function privacyPolicy(Request $request): View
+    public function privacyPolicy(Request $request): View|SymfonyResponse
     {
+        if ($request->header('X-Inertia')) {
+            return Inertia::location($request->fullUrl());
+        }
+
         return view('public.privacy-policy', $this->sharedPublicData($request, 'privacy'));
     }
 
-    public function termsOfService(Request $request): View
+    public function termsOfService(Request $request): View|SymfonyResponse
     {
+        if ($request->header('X-Inertia')) {
+            return Inertia::location($request->fullUrl());
+        }
+
         return view('public.terms-of-service', $this->sharedPublicData($request, 'terms'));
     }
 

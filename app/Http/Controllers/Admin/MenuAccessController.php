@@ -25,6 +25,13 @@ class MenuAccessController extends Controller
         $roleLabelMap = collect($roles)->pluck('label', 'key')->all();
         $roleMenus = $menuAccess->allConfiguredRoleMenus();
 
+        $ledTeamIdsByUser = [];
+        foreach (app(\App\Services\ReferenceDataCache::class)->activeTeams() as $t) {
+            if ($t->leader_user_id) {
+                $ledTeamIdsByUser[(int) $t->leader_user_id][] = (int) $t->id;
+            }
+        }
+
         $users = User::query()
             ->with([
                 'menuPermission:id,user_id,allowed_menus_json',
@@ -33,8 +40,12 @@ class MenuAccessController extends Controller
             ->where('global_role', '!=', 'owner')
             ->orderBy('name')
             ->get(['id', 'name', 'email', 'global_role', 'cs_code', 'is_active'])
-            ->map(function (User $u) use ($menuAccess, $roleLabelMap, $roleMenus): array {
-                $roleKey = $menuAccess->resolveEffectiveRoleKey($u);
+            ->map(function (User $u) use ($menuAccess, $roleLabelMap, $roleMenus, $ledTeamIdsByUser): array {
+                $roleKey = $menuAccess->resolveEffectiveRoleKeyFromLoaded(
+                    $u,
+                    $u->teamUsers,
+                    $ledTeamIdsByUser[(int) $u->id] ?? []
+                );
                 $roleLabel = $roleLabelMap[$roleKey] ?? ($roleKey === 'unassigned' ? 'Belum Tergabung Tim' : $roleKey);
                 $hasOverride = $u->menuPermission !== null;
                 $customMenus = $hasOverride

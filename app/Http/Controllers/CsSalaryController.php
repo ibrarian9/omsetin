@@ -31,9 +31,13 @@ class CsSalaryController extends Controller
         $restrictToUserId = $this->shouldRestrictToSelf($user, $selectedTeamId) ? (int) $user->id : null;
         $report = $this->salaryService->buildMonthlyReport($selectedTeamId, $month, $restrictToUserId);
 
+        $allActiveTeams = app(\App\Services\ReferenceDataCache::class)->activeTeams();
         $teams = $user->canAccessAllTeams()
-            ? Team::where('is_active', true)->orderBy('id')->get(['id', 'code', 'name'])
-            : Team::whereIn('id', $user->activeTeamIds())->where('is_active', true)->orderBy('id')->get(['id', 'code', 'name']);
+            ? $allActiveTeams->map(fn ($t) => ['id' => $t->id, 'code' => $t->code, 'name' => $t->name])->values()
+            : $allActiveTeams
+                ->whereIn('id', $user->activeTeamIds())
+                ->map(fn ($t) => ['id' => $t->id, 'code' => $t->code, 'name' => $t->name])
+                ->values();
 
         return Inertia::render('Finance/CsSalary', [
             'period' => $report['period'],

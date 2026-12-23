@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\Team;
 use App\Models\TeamUser;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 
 class TeamPerformanceService
 {
@@ -117,9 +118,11 @@ class TeamPerformanceService
     }
 
     /**
-     * Scorecard per member (CS & Hybrid Advertiser-CS) in a team.
+     * Load period orders once with all relations required by both CS & Advertiser scorecards.
+     *
+     * @return Collection<int, Order>
      */
-    public function getMembersScorecard(?int $teamId, string $startDate, string $endDate): array
+    public function loadPeriodOrders(?int $teamId, string $startDate, string $endDate): Collection
     {
         $query = Order::withoutGlobalScope(TeamScope::class)
             ->with([
@@ -134,10 +137,20 @@ class TeamPerformanceService
             $query->where('team_id', $teamId);
         }
 
-        $orders = $query->get([
+        return $query->get([
             'id', 'team_id', 'cs_user_id', 'advertiser_user_id', 'closing_type',
-            'shipping_status', 'total_box', 'total_pv', 'gross_revenue', 'gross_profit',
+            'shipping_status', 'total_box', 'total_pv', 'gross_revenue', 'cogs_total', 'gross_profit',
         ]);
+    }
+
+    /**
+     * Scorecard per member (CS & Hybrid Advertiser-CS) in a team.
+     *
+     * @param  Collection<int, Order>|null  $preloadedOrders
+     */
+    public function getMembersScorecard(?int $teamId, string $startDate, string $endDate, ?Collection $preloadedOrders = null): array
+    {
+        $orders = $preloadedOrders ?? $this->loadPeriodOrders($teamId, $startDate, $endDate);
         $groupedByCs = $orders->groupBy('cs_user_id');
 
         $reportsQuery = CsDailyReport::withoutGlobalScope(TeamScope::class)
@@ -281,8 +294,10 @@ class TeamPerformanceService
 
     /**
      * Scorecard per Advertiser (Aziz + 2-5 Advertiser lain dengan budget, spend, chat, CPL, omset, & ROAS masing-masing).
+     *
+     * @param  Collection<int, Order>|null  $preloadedOrders
      */
-    public function getAdvertisersScorecard(?int $teamId, string $startDate, string $endDate): array
+    public function getAdvertisersScorecard(?int $teamId, string $startDate, string $endDate, ?Collection $preloadedOrders = null): array
     {
         $advQuery = TeamUser::with('user:id,name,cs_code')
             ->where('is_active', true)
@@ -309,19 +324,23 @@ class TeamPerformanceService
             'id', 'team_id', 'advertiser_user_id', 'spend_before_tax', 'tax_amount', 'total_spend_with_tax', 'total_chats',
         ])->groupBy('advertiser_user_id');
 
-        $ordersQuery = Order::withoutGlobalScope(TeamScope::class)
-            ->with([
-                'cs:id,name,cs_code',
-                'items:id,order_id,product_bundle_id,item_label,box_qty,unit_pv,subtotal_pv',
-            ])
-            ->whereBetween('order_date', [$startDate, $endDate]);
-        if ($teamId) {
-            $ordersQuery->where('team_id', $teamId);
+        if ($preloadedOrders !== null) {
+            $ordersByAdv = $preloadedOrders->groupBy('advertiser_user_id');
+        } else {
+            $ordersQuery = Order::withoutGlobalScope(TeamScope::class)
+                ->with([
+                    'cs:id,name,cs_code',
+                    'items:id,order_id,product_bundle_id,item_label,box_qty,unit_pv,subtotal_pv',
+                ])
+                ->whereBetween('order_date', [$startDate, $endDate]);
+            if ($teamId) {
+                $ordersQuery->where('team_id', $teamId);
+            }
+            $ordersByAdv = $ordersQuery->get([
+                'id', 'team_id', 'advertiser_user_id', 'cs_user_id', 'shipping_status',
+                'total_box', 'total_pv', 'gross_revenue', 'cogs_total', 'gross_profit',
+            ])->groupBy('advertiser_user_id');
         }
-        $ordersByAdv = $ordersQuery->get([
-            'id', 'team_id', 'advertiser_user_id', 'cs_user_id', 'shipping_status',
-            'total_box', 'total_pv', 'gross_revenue', 'cogs_total', 'gross_profit',
-        ])->groupBy('advertiser_user_id');
 
         $result = [];
 

@@ -111,12 +111,14 @@ class TeamPerformanceController extends Controller
         $startDate = $request->query('start_date', Carbon::now()->startOfMonth()->toDateString());
         $endDate = $request->query('end_date', Carbon::now()->endOfMonth()->toDateString());
 
-        $scorecard = $selectedTeamId === -1
-            ? []
-            : $this->performanceService->getMembersScorecard($selectedTeamId, $startDate, $endDate);
-        $advertiserScorecard = $selectedTeamId === -1
-            ? []
-            : $this->performanceService->getAdvertisersScorecard($selectedTeamId, $startDate, $endDate);
+        if ($selectedTeamId === -1) {
+            $scorecard = [];
+            $advertiserScorecard = [];
+        } else {
+            $periodOrders = $this->performanceService->loadPeriodOrders($selectedTeamId, $startDate, $endDate);
+            $scorecard = $this->performanceService->getMembersScorecard($selectedTeamId, $startDate, $endDate, $periodOrders);
+            $advertiserScorecard = $this->performanceService->getAdvertisersScorecard($selectedTeamId, $startDate, $endDate, $periodOrders);
+        }
 
         $scorecardCollection = collect($scorecard);
         $advCollection = collect($advertiserScorecard);
@@ -186,9 +188,13 @@ class TeamPerformanceController extends Controller
             'advBoxes' => $advCollection->pluck('total_box')->toArray(),
         ];
 
+        $allActiveTeams = app(\App\Services\ReferenceDataCache::class)->activeTeams();
         $teams = $user->canAccessAllTeams()
-            ? Team::where('is_active', true)->get(['id', 'code', 'name'])
-            : Team::whereIn('id', $user->activeTeamIds())->where('is_active', true)->get(['id', 'code', 'name']);
+            ? $allActiveTeams->map(fn ($t) => ['id' => $t->id, 'code' => $t->code, 'name' => $t->name])->values()
+            : $allActiveTeams
+                ->whereIn('id', $user->activeTeamIds())
+                ->map(fn ($t) => ['id' => $t->id, 'code' => $t->code, 'name' => $t->name])
+                ->values();
 
         return Inertia::render('Performance/MemberScorecard', [
             'scorecard' => $scorecard,

@@ -13,17 +13,22 @@ class TeamFilterOptionsAction
      */
     public function accessibleTeams(User $user, bool $withActiveMembers = false): Collection
     {
+        if (! $withActiveMembers) {
+            $all = app(\App\Services\ReferenceDataCache::class)->activeTeams();
+            if (! $user->canAccessAllTeams()) {
+                $allowedSet = array_flip($user->activeTeamIds());
+                $all = $all->filter(fn (Team $t) => isset($allowedSet[(int) $t->id]))->values();
+            }
+
+            return $all;
+        }
+
         $query = Team::query()->active();
         if (!$user->canAccessAllTeams()) {
             $query->whereIn('id', $user->activeTeamIds() ?: [-1]);
         }
-        if ($withActiveMembers) {
-            $query->with('activeMembers');
-        }
 
-        return $withActiveMembers
-            ? $query->get()
-            : $query->get(['id', 'code', 'name']);
+        return $query->with('activeMembers')->get();
     }
 
     /**

@@ -1,11 +1,36 @@
 <script setup lang="ts">
-import Chart from 'chart.js/auto';
+import type { Chart as ChartInstance } from 'chart.js';
 import { Maximize2, Minimize2 } from 'lucide-vue-next';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ChartModeToggle from '@/Components/ChartModeToggle.vue';
 import HairlineVectorChart, { type VectorChartDataset } from '@/Components/HairlineVectorChart.vue';
 import { chartDimensionMode } from '@/composables/useChartMode';
 import { useEscapeKey } from '@/composables/useEscapeKey';
+
+let chartCtorPromise: Promise<typeof import('chart.js')['Chart']> | null = null;
+
+function loadChartJs(): Promise<typeof import('chart.js')['Chart']> {
+    if (!chartCtorPromise) {
+        chartCtorPromise = import('chart.js').then((mod) => {
+            mod.Chart.register(
+                mod.BarController,
+                mod.LineController,
+                mod.DoughnutController,
+                mod.BarElement,
+                mod.LineElement,
+                mod.PointElement,
+                mod.ArcElement,
+                mod.CategoryScale,
+                mod.LinearScale,
+                mod.Tooltip,
+                mod.Legend,
+                mod.Filler
+            );
+            return mod.Chart;
+        });
+    }
+    return chartCtorPromise;
+}
 
 const props = withDefaults(
     defineProps<{
@@ -24,32 +49,42 @@ const props = withDefaults(
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const expandedCanvasRef = ref<HTMLCanvasElement | null>(null);
 const isExpanded = ref(false);
-let chartInstance: Chart | null = null;
-let expandedChartInstance: Chart | null = null;
+let chartInstance: ChartInstance | null = null;
+let expandedChartInstance: ChartInstance | null = null;
+let mainRenderToken = 0;
+let expandedRenderToken = 0;
 
-function destroyChart(inst: Chart | null): null {
+function destroyChart(inst: ChartInstance | null): null {
     if (inst) inst.destroy();
     return null;
 }
 
-function rebuild2dChart() {
+async function rebuild2dChart() {
+    const token = ++mainRenderToken;
     chartInstance = destroyChart(chartInstance);
     if (chartDimensionMode.value !== '2d' || !canvasRef.value) return;
     if (!props.data?.labels?.length && !props.data?.datasets?.length) return;
 
-    chartInstance = new Chart(canvasRef.value, {
+    const ChartCtor = await loadChartJs();
+    if (token !== mainRenderToken || chartDimensionMode.value !== '2d' || !canvasRef.value) return;
+
+    chartInstance = new ChartCtor(canvasRef.value, {
         type: props.type as any,
         data: props.data as any,
         options: props.options as any,
     });
 }
 
-function rebuildExpanded2dChart() {
+async function rebuildExpanded2dChart() {
+    const token = ++expandedRenderToken;
     expandedChartInstance = destroyChart(expandedChartInstance);
     if (!isExpanded.value || chartDimensionMode.value !== '2d' || !expandedCanvasRef.value) return;
     if (!props.data?.labels?.length && !props.data?.datasets?.length) return;
 
-    expandedChartInstance = new Chart(expandedCanvasRef.value, {
+    const ChartCtor = await loadChartJs();
+    if (token !== expandedRenderToken || !isExpanded.value || chartDimensionMode.value !== '2d' || !expandedCanvasRef.value) return;
+
+    expandedChartInstance = new ChartCtor(expandedCanvasRef.value, {
         type: props.type as any,
         data: props.data as any,
         options: props.options as any,
@@ -67,6 +102,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    mainRenderToken++;
+    expandedRenderToken++;
     chartInstance = destroyChart(chartInstance);
     expandedChartInstance = destroyChart(expandedChartInstance);
 });

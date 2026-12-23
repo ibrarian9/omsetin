@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ActivityLogController;
+use App\Http\Controllers\Admin\CatalogController as AdminCatalogController;
 use App\Http\Controllers\Admin\CourierController as AdminCourierController;
 use App\Http\Controllers\Admin\MenuAccessController;
 use App\Http\Controllers\Admin\UserManagementController as AdminUserManagementController;
@@ -242,6 +243,18 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('/{courier}', [AdminCourierController::class, 'update'])->name('update');
         Route::patch('/{courier}/toggle', [AdminCourierController::class, 'toggle'])->name('toggle');
         Route::delete('/{courier}', [AdminCourierController::class, 'destroy'])->name('destroy');
+    });
+
+    Route::prefix('admin/catalog')->name('admin.catalog.')->group(function () {
+        Route::get('/', [AdminCatalogController::class, 'index'])->name('index');
+        Route::post('/bundles', [AdminCatalogController::class, 'storeBundle'])->name('bundles.store');
+        Route::patch('/bundles/{bundle}', [AdminCatalogController::class, 'updateBundle'])->name('bundles.update');
+        Route::patch('/bundles/{bundle}/toggle', [AdminCatalogController::class, 'toggleBundle'])->name('bundles.toggle');
+        Route::delete('/bundles/{bundle}', [AdminCatalogController::class, 'destroyBundle'])->name('bundles.destroy');
+        Route::post('/products', [AdminCatalogController::class, 'storeProduct'])->name('products.store');
+        Route::patch('/products/{product}', [AdminCatalogController::class, 'updateProduct'])->name('products.update');
+        Route::patch('/products/{product}/toggle', [AdminCatalogController::class, 'toggleProduct'])->name('products.toggle');
+        Route::delete('/products/{product}', [AdminCatalogController::class, 'destroyProduct'])->name('products.destroy');
     });
 
     Route::prefix('admin/menu-access')->name('admin.menu-access.')->group(function () {

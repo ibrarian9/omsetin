@@ -51,6 +51,11 @@ class ProductBundle extends Model
         return $this->hasMany(ProductBundleItem::class);
     }
 
+    public function orderItems(): HasMany
+    {
+        return $this->hasMany(OrderItem::class, 'product_bundle_id');
+    }
+
     public function products(): BelongsToMany
     {
         return $this->belongsToMany(Product::class, 'product_bundle_items')

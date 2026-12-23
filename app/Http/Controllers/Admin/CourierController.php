@@ -59,6 +59,7 @@ class CourierController extends Controller
         $data = $this->validateCourierPayload($request);
 
         $courier = Courier::create($data);
+        app(\App\Services\ReferenceDataCache::class)->forgetCouriers();
 
         $this->activityLogger->log(
             'master_data',
@@ -89,6 +90,7 @@ class CourierController extends Controller
 
         $before = $courier->only(['code', 'name', 'tracking_url_template', 'default_return_shipping_multiplier', 'is_active']);
         $courier->update($data);
+        app(\App\Services\ReferenceDataCache::class)->forgetCouriers();
 
         $this->activityLogger->log(
             'master_data',
@@ -119,6 +121,7 @@ class CourierController extends Controller
 
         $before = ['is_active' => (bool) $courier->is_active];
         $courier->update(['is_active' => ! $courier->is_active]);
+        app(\App\Services\ReferenceDataCache::class)->forgetCouriers();
 
         $statusText = $courier->is_active ? 'diaktifkan' : 'dinonaktifkan';
 
@@ -158,6 +161,7 @@ class CourierController extends Controller
         $before = $courier->only(['code', 'name', 'tracking_url_template', 'default_return_shipping_multiplier', 'is_active']);
         $label = "{$courier->name} ({$courier->code})";
         $courier->delete();
+        app(\App\Services\ReferenceDataCache::class)->forgetCouriers();
 
         $this->activityLogger->log(
             'master_data',

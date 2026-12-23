@@ -28,6 +28,14 @@ class UserManagementController extends Controller
         $roleLabelMap['owner'] = 'Super Admin (Owner)';
         $roleLabelMap['unassigned'] = 'Belum Tergabung Tim';
 
+        $teams = app(\App\Services\ReferenceDataCache::class)->activeTeams();
+        $ledTeamIdsByUser = [];
+        foreach ($teams as $t) {
+            if ($t->leader_user_id) {
+                $ledTeamIdsByUser[(int) $t->leader_user_id][] = (int) $t->id;
+            }
+        }
+
         $users = User::query()
             ->with([
                 'teamUsers' => fn ($q) => $q->where('is_active', true)->with('team:id,code,name')->orderBy('id'),
@@ -38,9 +46,13 @@ class UserManagementController extends Controller
                 'id', 'name', 'email', 'global_role', 'cs_code', 'aliases_json',
                 'is_active', 'google_id', 'password', 'created_at',
             ])
-            ->map(function (User $u) use ($roleLabelMap): array {
+            ->map(function (User $u) use ($roleLabelMap, $ledTeamIdsByUser): array {
                 $primary = $u->teamUsers->first();
-                $roleKey = $this->menuAccess->resolveEffectiveRoleKey($u);
+                $roleKey = $this->menuAccess->resolveEffectiveRoleKeyFromLoaded(
+                    $u,
+                    $u->teamUsers,
+                    $ledTeamIdsByUser[(int) $u->id] ?? []
+                );
                 $roleLabel = $roleLabelMap[$roleKey] ?? $roleKey;
 
                 return [
@@ -80,7 +92,11 @@ class UserManagementController extends Controller
             ->values()
             ->all();
 
-        $teams = Team::where('is_active', true)->orderBy('id')->get(['id', 'code', 'name']);
+        $teamsPayload = $teams->map(fn ($t) => [
+            'id' => $t->id,
+            'code' => $t->code,
+            'name' => $t->name,
+        ])->values();
 
         $total = count($users);
         $active = count(array_filter($users, fn ($u) => $u['is_active']));
@@ -89,7 +105,7 @@ class UserManagementController extends Controller
 
         return Inertia::render('Admin/Users', [
             'users' => $users,
-            'teams' => $teams,
+            'teams' => $teamsPayload,
             'rolePresets' => $this->userAccounts->rolePresets(),
             'summary' => [
                 'total' => $total,

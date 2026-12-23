@@ -326,6 +326,8 @@ class ProvisionTimAzizProductionCommand extends Command
             return [$team, $accountResults, $courierResults, $bundleResults];
         });
 
+        app(\App\Services\ReferenceDataCache::class)->forgetAll();
+
         $this->info("Provisioning Tim Abdul Aziz ({$team->code}), jasa pengiriman, & katalog paket selesai tanpa menghapus data existing.");
         $this->table(
             ['Nama', 'Email', 'Kode', 'Peran', 'Tim', 'Status'],

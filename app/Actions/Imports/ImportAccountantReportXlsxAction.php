@@ -103,6 +103,9 @@ class ImportAccountantReportXlsxAction
                     $importedProducts++;
                 }
                 unset($prodRow);
+                if ($importedProducts > 0) {
+                    app(\App\Services\ReferenceDataCache::class)->forgetCatalog();
+                }
             }
 
             // 2. Portion 2: Insert brand-new Orders (existing duplicates skipped automatically)

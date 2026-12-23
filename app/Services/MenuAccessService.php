@@ -282,6 +282,51 @@ class MenuAccessService
     }
 
     /**
+     * Zero-query effective role resolver for bulk admin listings where teamUsers and active team leaders are already loaded.
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\TeamUser>  $activeMemberships
+     * @param  array<int>  $ledTeamIds
+     */
+    public function resolveEffectiveRoleKeyFromLoaded(User $user, $activeMemberships, array $ledTeamIds = []): string
+    {
+        if ($user->isOwner()) {
+            return 'owner';
+        }
+        if ($user->isAccounting()) {
+            return 'accounting';
+        }
+
+        $activeTeamIds = array_values(array_unique(array_merge(
+            $activeMemberships->pluck('team_id')->map(fn ($id) => (int) $id)->all(),
+            $ledTeamIds
+        )));
+
+        if (empty($activeTeamIds)) {
+            return 'unassigned';
+        }
+
+        $resolvedTeamId = $activeTeamIds[0];
+        $membership = $activeMemberships->firstWhere('team_id', $resolvedTeamId);
+        $isLeader = in_array($resolvedTeamId, $ledTeamIds, true) || $membership?->team_role === 'leader';
+        $isFinance = (bool) ($membership && ($membership->is_finance || $membership->team_role === 'finance'));
+
+        if ($isLeader) {
+            return 'leader';
+        }
+        if ($isFinance) {
+            return 'finance';
+        }
+        if (! empty($membership?->is_junior_dealer)) {
+            return 'junior_dealer';
+        }
+        if (! empty($membership?->is_advertiser) || $membership?->team_role === 'advertiser') {
+            return 'advertiser';
+        }
+
+        return 'cs';
+    }
+
+    /**
      * Resolve effective allowed menus for a user (per-user override > DB role config > role default).
      * Super Admin (Owner) is always unrestricted.
      *
@@ -301,9 +346,10 @@ class MenuAccessService
             return $request->attributes->get($cacheKey);
         }
 
-        $userOverride = UserMenuPermission::where('user_id', $user->id)->first();
-        if ($userOverride && is_array($userOverride->allowed_menus_json)) {
-            $allowed = $this->sanitizeMenuKeys($userOverride->allowed_menus_json);
+        $refCache = app(ReferenceDataCache::class);
+        $userOverrideMenus = $refCache->userMenuOverride((int) $user->id);
+        if (is_array($userOverrideMenus)) {
+            $allowed = $this->sanitizeMenuKeys($userOverrideMenus);
         } else {
             $allowed = $this->getConfiguredMenusForRole($roleKey);
         }
@@ -324,9 +370,9 @@ class MenuAccessService
             return $this->allMenuKeys();
         }
 
-        $record = RoleMenuPermission::where('role_key', $roleKey)->first();
-        if ($record && is_array($record->allowed_menus_json)) {
-            return $this->sanitizeMenuKeys($record->allowed_menus_json);
+        $roleMap = app(ReferenceDataCache::class)->roleMenuMap();
+        if (isset($roleMap[$roleKey]) && is_array($roleMap[$roleKey])) {
+            return $this->sanitizeMenuKeys($roleMap[$roleKey]);
         }
 
         return $this->defaultMenusForRole($roleKey);
@@ -339,13 +385,13 @@ class MenuAccessService
      */
     public function allConfiguredRoleMenus(): array
     {
-        $stored = RoleMenuPermission::all()->keyBy('role_key');
+        $roleMap = app(ReferenceDataCache::class)->roleMenuMap();
         $result = [];
 
         foreach (self::ROLE_KEYS as $roleKey) {
-            $row = $stored->get($roleKey);
-            $result[$roleKey] = ($row && is_array($row->allowed_menus_json))
-                ? $this->sanitizeMenuKeys($row->allowed_menus_json)
+            $raw = $roleMap[$roleKey] ?? null;
+            $result[$roleKey] = is_array($raw)
+                ? $this->sanitizeMenuKeys($raw)
                 : $this->defaultMenusForRole($roleKey);
         }
 
@@ -543,6 +589,13 @@ class MenuAccessService
 
     public function flushRequestCache(?int $userId = null): void
     {
+        $refCache = app(ReferenceDataCache::class);
+        if ($userId !== null) {
+            $refCache->forgetUserMenu($userId);
+        } else {
+            $refCache->forgetRoleMenus();
+        }
+
         if (!app()->bound('request')) {
             return;
         }

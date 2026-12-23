@@ -2,7 +2,7 @@
 
 namespace App\Http\Middleware;
 
-use App\Models\Team;
+use App\Services\ReferenceDataCache;
 use Closure;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -18,15 +18,21 @@ class SetActiveTeamContext
         $user = $request->user();
 
         if ($user) {
+            $refCache = app(ReferenceDataCache::class);
+            $allActiveTeams = $refCache->activeTeams();
             $currentSessionTeam = session('active_team_id');
             $canAccessAll = $user->canAccessAllTeams();
 
             if ($canAccessAll) {
                 if (!$currentSessionTeam || $currentSessionTeam === 'none') {
-                    $azizTeamId = Team::where('code', 'TIM-AZIZ')->value('id');
+                    $azizTeamId = $refCache->defaultTeamId();
                     session(['active_team_id' => $azizTeamId ? (string) $azizTeamId : 'all']);
                 }
-                $availableTeams = Team::where('is_active', true)->select('id', 'code', 'name')->get();
+                $availableTeams = $allActiveTeams->map(fn ($t) => [
+                    'id' => $t->id,
+                    'code' => $t->code,
+                    'name' => $t->name,
+                ])->values();
             } else {
                 $allowedIds = $user->activeTeamIds();
                 if (empty($allowedIds)) {
@@ -36,7 +42,15 @@ class SetActiveTeamContext
                     if (!$currentSessionTeam || $currentSessionTeam === 'all' || $currentSessionTeam === 'none' || !in_array((int) $currentSessionTeam, $allowedIds, true)) {
                         session(['active_team_id' => (string) $allowedIds[0]]);
                     }
-                    $availableTeams = Team::whereIn('id', $allowedIds)->where('is_active', true)->select('id', 'code', 'name')->get();
+                    $allowedSet = array_flip($allowedIds);
+                    $availableTeams = $allActiveTeams
+                        ->filter(fn ($t) => isset($allowedSet[(int) $t->id]))
+                        ->map(fn ($t) => [
+                            'id' => $t->id,
+                            'code' => $t->code,
+                            'name' => $t->name,
+                        ])
+                        ->values();
                 }
             }
 

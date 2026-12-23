@@ -17,4 +17,30 @@ export default defineConfig({
             },
         }),
     ],
+    build: {
+        rolldownOptions: {
+            output: {
+                codeSplitting: {
+                    groups: [
+                        {
+                            name: 'vendor-vue',
+                            test: /node_modules\/(vue|@vue|@inertiajs|axios)\//,
+                        },
+                        {
+                            name: 'vendor-charts',
+                            test: /node_modules\/chart\.js\//,
+                        },
+                        {
+                            name: 'vendor-icons',
+                            test: /node_modules\/lucide-vue-next\//,
+                        },
+                        {
+                            name: 'vendor-firebase',
+                            test: /node_modules\/@?firebase\//,
+                        },
+                    ],
+                },
+            },
+        },
+    },
 });

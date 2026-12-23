@@ -170,7 +170,7 @@ class OrdersIndexQueryService
             ->paginate($perPage, self::ORDER_SELECT_COLUMNS, 'order_page')
             ->appends(array_merge($request->except('order_page'), ['tab' => 'all', 'per_page' => $perPage]));
 
-        $orders->getCollection()->transform(fn (Order $o) => $this->decorateOrderRow($o, $jdPairSet));
+        $orders->getCollection()->transform(fn (Order $o) => $this->serializeOrderRow($o, $jdPairSet));
 
         return $orders;
     }
@@ -215,35 +215,101 @@ class OrdersIndexQueryService
                 ->get()
             : collect();
 
-        $pageOrders->each(fn (Order $o) => $this->decorateOrderRow($o, $jdPairSet));
-        $ordersByDate = $pageOrders->groupBy(fn (Order $o) => $o->order_date?->format('Y-m-d') ?? '');
-        $isOrderJd = fn (Order $o) => (bool) $o->getAttribute('advertiser_is_jd');
+        $ordersByDate = [];
+        foreach ($pageOrders as $order) {
+            $rawDate = substr((string) $order->getRawOriginal('order_date'), 0, 10);
+            $ordersByDate[$rawDate][] = $this->serializeOrderRow($order, $jdPairSet);
+        }
 
-        $dailyGroups = $pageDates->map(function (string $dateStr) use ($ordersByDate, $isOrderJd) {
-            $dayOrders = $ordersByDate->get($dateStr, collect())->values();
-            $validDayOrders = $dayOrders->where('shipping_status', '!=', 'return');
+        $dailyGroups = $pageDates->map(function (string $dateStr) use ($ordersByDate) {
+            $dayOrders = $ordersByDate[$dateStr] ?? [];
+            $totalOrders = count($dayOrders);
+            $totalBox = 0.0;
+            $deliveredBox = 0.0;
+            $inProcessBox = 0.0;
+            $returnBox = 0.0;
+            $totalPv = 0;
+            $grossRevenue = 0.0;
+            $cogsTotal = 0.0;
+            $grossProfit = 0.0;
+            $deliveredCount = 0;
+            $inProcessCount = 0;
+            $returnCount = 0;
+            $jdDisbursedCount = 0;
+            $jdReadyCount = 0;
+            $crmO = 0;
+            $crmR = 0;
+            $crmF = 0;
+            $crmFDb = 0;
+
+            foreach ($dayOrders as $o) {
+                $status = (string) $o['shipping_status'];
+                $box = (float) $o['total_box'];
+                $grossProfit += (float) $o['gross_profit'];
+
+                if ($status === 'return') {
+                    $returnCount++;
+                    $returnBox += $box;
+                } else {
+                    $totalBox += $box;
+                    $totalPv += (int) $o['total_pv'];
+                    $grossRevenue += (float) $o['gross_revenue'];
+                    $cogsTotal += (float) $o['cogs_total'];
+                    if ($status === 'terkirim') {
+                        $deliveredCount++;
+                        $deliveredBox += $box;
+                    } else {
+                        $inProcessCount++;
+                        $inProcessBox += $box;
+                    }
+                }
+
+                if ($o['advertiser_is_jd']) {
+                    if ($o['jd_payout_status'] === 'sudah_tf') {
+                        $jdDisbursedCount++;
+                    } elseif ($status === 'terkirim') {
+                        $jdReadyCount++;
+                    }
+                }
+
+                $chk = $o['checklist'];
+                if ($chk) {
+                    if (! empty($chk['crm_order_at'])) {
+                        $crmO++;
+                    }
+                    if (! empty($chk['crm_repeat_at'])) {
+                        $crmR++;
+                    }
+                    if (! empty($chk['crm_fu_at'])) {
+                        $crmF++;
+                    }
+                    if (! empty($chk['crm_fu_db_at'])) {
+                        $crmFDb++;
+                    }
+                }
+            }
 
             return [
                 'date' => $dateStr,
-                'total_orders' => $dayOrders->count(),
-                'total_box' => round((float) $validDayOrders->sum('total_box'), 2),
-                'delivered_box' => round((float) $dayOrders->where('shipping_status', 'terkirim')->sum('total_box'), 2),
-                'in_process_box' => round((float) $dayOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->sum('total_box'), 2),
-                'return_box' => round((float) $dayOrders->where('shipping_status', 'return')->sum('total_box'), 2),
-                'total_pv' => (int) $validDayOrders->sum('total_pv'),
-                'gross_revenue' => round((float) $validDayOrders->sum('gross_revenue'), 2),
-                'cogs_total' => round((float) $validDayOrders->sum('cogs_total'), 2),
-                'gross_profit' => round((float) $dayOrders->sum('gross_profit'), 2),
-                'delivered_count' => $dayOrders->where('shipping_status', 'terkirim')->count(),
-                'in_process_count' => $dayOrders->whereNotIn('shipping_status', ['terkirim', 'return'])->count(),
-                'return_count' => $dayOrders->where('shipping_status', 'return')->count(),
-                'jd_disbursed_count' => $dayOrders->filter($isOrderJd)->where('jd_payout_status', 'sudah_tf')->count(),
-                'jd_ready_count' => $dayOrders->filter($isOrderJd)->where('shipping_status', 'terkirim')->where('jd_payout_status', '!=', 'sudah_tf')->count(),
+                'total_orders' => $totalOrders,
+                'total_box' => round($totalBox, 2),
+                'delivered_box' => round($deliveredBox, 2),
+                'in_process_box' => round($inProcessBox, 2),
+                'return_box' => round($returnBox, 2),
+                'total_pv' => $totalPv,
+                'gross_revenue' => round($grossRevenue, 2),
+                'cogs_total' => round($cogsTotal, 2),
+                'gross_profit' => round($grossProfit, 2),
+                'delivered_count' => $deliveredCount,
+                'in_process_count' => $inProcessCount,
+                'return_count' => $returnCount,
+                'jd_disbursed_count' => $jdDisbursedCount,
+                'jd_ready_count' => $jdReadyCount,
                 'crm_counts' => [
-                    'O' => $dayOrders->filter(fn ($o) => (bool) $o->checklist?->crm_order_at)->count(),
-                    'R' => $dayOrders->filter(fn ($o) => (bool) $o->checklist?->crm_repeat_at)->count(),
-                    'F' => $dayOrders->filter(fn ($o) => (bool) $o->checklist?->crm_fu_at)->count(),
-                    'F_DB' => $dayOrders->filter(fn ($o) => (bool) $o->checklist?->crm_fu_db_at)->count(),
+                    'O' => $crmO,
+                    'R' => $crmR,
+                    'F' => $crmF,
+                    'F_DB' => $crmFDb,
                 ],
                 'orders' => $dayOrders,
             ];
@@ -437,13 +503,12 @@ class OrdersIndexQueryService
      */
     public function getCatalogDropdowns(): array
     {
+        $refCache = app(ReferenceDataCache::class);
+
         return [
-            'couriers' => Courier::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name']),
-            'paymentMethods' => PaymentMethod::all(['id', 'code', 'name', 'fee_percent', 'tax_on_fee_percent']),
-            'bundles' => ProductBundle::where('is_active', true)->orderBy('id')->get([
-                'id', 'code', 'name', 'selling_price', 'entry_dealer_cogs',
-                'junior_dealer_cogs', 'total_box', 'pv', 'default_promo_cost',
-            ]),
+            'couriers' => $refCache->activeCouriers(),
+            'paymentMethods' => $refCache->paymentMethods(),
+            'bundles' => $refCache->activeBundlesCompact(),
         ];
     }
 
@@ -479,16 +544,99 @@ class OrdersIndexQueryService
         });
     }
 
-    protected function decorateOrderRow(Order $order, Collection $jdPairSet): Order
+    /**
+     * Fast raw-attribute order serializer avoiding repeated Eloquent BigDecimal/Carbon cast overhead
+     * across hundreds of order + checklist rows on /orders.
+     *
+     * @return array<string, mixed>
+     */
+    protected function serializeOrderRow(Order $order, Collection $jdPairSet): array
     {
-        $isJd = $order->advertiser_user_id
-            && $jdPairSet->has("{$order->team_id}_{$order->advertiser_user_id}");
+        $raw = $order->getAttributes();
+        $teamId = (int) ($raw['team_id'] ?? 0);
+        $advId = isset($raw['advertiser_user_id']) ? (int) $raw['advertiser_user_id'] : null;
+        $isJd = $advId !== null && $jdPairSet->has("{$teamId}_{$advId}");
 
-        $order->setAttribute('tracking_url', $order->tracking_url);
-        $order->setAttribute('advertiser_is_jd', $isJd);
-        $order->setAttribute('product_bundle_id', $order->items->first()?->product_bundle_id);
+        $courier = $order->getRelationValue('courier');
+        $trackingNumber = $raw['tracking_number'] ?? null;
+        $trackingUrl = ($courier && $trackingNumber) ? $courier->getTrackingUrl((string) $trackingNumber) : null;
 
-        return $order;
+        $itemsRel = $order->getRelationValue('items');
+        $items = [];
+        $firstBundleId = null;
+        if ($itemsRel) {
+            foreach ($itemsRel as $item) {
+                $ir = $item->getAttributes();
+                $bid = isset($ir['product_bundle_id']) ? (int) $ir['product_bundle_id'] : null;
+                if ($firstBundleId === null) {
+                    $firstBundleId = $bid;
+                }
+                $items[] = [
+                    'id' => (int) $ir['id'],
+                    'order_id' => (int) $ir['order_id'],
+                    'product_bundle_id' => $bid,
+                    'item_label' => $ir['item_label'] ?? null,
+                    'unit_pv' => (int) ($ir['unit_pv'] ?? 0),
+                    'subtotal_pv' => (int) ($ir['subtotal_pv'] ?? 0),
+                ];
+            }
+        }
+
+        $customer = $order->getRelationValue('customer');
+        $cs = $order->getRelationValue('cs');
+        $advertiser = $order->getRelationValue('advertiser');
+        $paymentMethod = $order->getRelationValue('paymentMethod');
+        $team = $order->getRelationValue('team');
+        $checklist = $order->getRelationValue('checklist');
+        $jdTransferredBy = $order->getRelationValue('jdTransferredBy');
+        $jdPayoutRequest = $order->getRelationValue('jdPayoutRequest');
+
+        return [
+            'id' => (int) $raw['id'],
+            'team_id' => $teamId,
+            'order_number' => $raw['order_number'] ?? null,
+            'order_date' => isset($raw['order_date']) ? substr((string) $raw['order_date'], 0, 10) : null,
+            'customer_id' => isset($raw['customer_id']) ? (int) $raw['customer_id'] : null,
+            'cs_user_id' => isset($raw['cs_user_id']) ? (int) $raw['cs_user_id'] : null,
+            'advertiser_user_id' => $advId,
+            'closing_type' => $raw['closing_type'] ?? null,
+            'lead_source_code' => $raw['lead_source_code'] ?? null,
+            'courier_id' => isset($raw['courier_id']) ? (int) $raw['courier_id'] : null,
+            'tracking_number' => $trackingNumber,
+            'tracking_url' => $trackingUrl,
+            'shipping_status' => $raw['shipping_status'] ?? null,
+            'shipping_notes' => $raw['shipping_notes'] ?? null,
+            'delivered_date' => isset($raw['delivered_date']) ? substr((string) $raw['delivered_date'], 0, 10) : null,
+            'payment_method_id' => isset($raw['payment_method_id']) ? (int) $raw['payment_method_id'] : null,
+            'gross_revenue' => $raw['gross_revenue'] ?? '0.00',
+            'cogs_total' => $raw['cogs_total'] ?? '0.00',
+            'cogs_tier' => $raw['cogs_tier'] ?? null,
+            'shipping_cost' => $raw['shipping_cost'] ?? '0.00',
+            'payment_fee_amount' => $raw['payment_fee_amount'] ?? '0.00',
+            'promo_other_cost' => $raw['promo_other_cost'] ?? '0.00',
+            'total_box' => $raw['total_box'] ?? '0.00',
+            'total_pv' => (int) ($raw['total_pv'] ?? 0),
+            'gross_profit' => $raw['gross_profit'] ?? '0.00',
+            'pending_payout_amount' => $raw['pending_payout_amount'] ?? '0.00',
+            'reconciliation_status' => $raw['reconciliation_status'] ?? null,
+            'jd_payout_status' => $raw['jd_payout_status'] ?? null,
+            'jd_payout_request_id' => isset($raw['jd_payout_request_id']) ? (int) $raw['jd_payout_request_id'] : null,
+            'jd_transferred_at' => $raw['jd_transferred_at'] ?? null,
+            'jd_transferred_by_user_id' => isset($raw['jd_transferred_by_user_id']) ? (int) $raw['jd_transferred_by_user_id'] : null,
+            'jd_transfer_reference' => $raw['jd_transfer_reference'] ?? null,
+            'advertiser_is_jd' => $isJd,
+            'product_bundle_id' => $firstBundleId,
+            'customer' => $customer ? $customer->getAttributes() : null,
+            'cs' => $cs ? $cs->getAttributes() : null,
+            'advertiser' => $advertiser ? $advertiser->getAttributes() : null,
+            'courier' => $courier ? $courier->getAttributes() : null,
+            'payment_method' => $paymentMethod ? $paymentMethod->getAttributes() : null,
+            'team' => $team ? $team->getAttributes() : null,
+            'checklist' => $checklist ? $checklist->getAttributes() : null,
+            'items' => $items,
+            'jd_transferred_by' => $jdTransferredBy ? $jdTransferredBy->getAttributes() : null,
+            'jd_payout_request' => $jdPayoutRequest ? $jdPayoutRequest->getAttributes() : null,
+        ];
     }
 }
 

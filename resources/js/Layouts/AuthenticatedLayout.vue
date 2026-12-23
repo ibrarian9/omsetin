@@ -21,6 +21,7 @@ import {
     Users,
     Building2,
     Package,
+    PackagePlus,
     PackageX,
     Menu,
     PanelLeftClose,
@@ -83,6 +84,16 @@ const isMobileMenuOpen = ref(false);
 const isUserMenuOpen = ref(false);
 const userMenuRef = ref<HTMLElement | null>(null);
 const isPageLoading = ref(false);
+const showSlowLoadingOverlay = ref(false);
+let slowOverlayTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearSlowOverlayTimer() {
+    if (slowOverlayTimer) {
+        clearTimeout(slowOverlayTimer);
+        slowOverlayTimer = null;
+    }
+    showSlowLoadingOverlay.value = false;
+}
 
 let removeStartListener: (() => void) | null = null;
 let removeFinishListener: (() => void) | null = null;
@@ -122,22 +133,32 @@ onMounted(() => {
     removeStartListener = router.on('start', () => {
         isPageLoading.value = true;
         isUserMenuOpen.value = false;
+        clearSlowOverlayTimer();
+        slowOverlayTimer = setTimeout(() => {
+            if (isPageLoading.value) {
+                showSlowLoadingOverlay.value = true;
+            }
+        }, 220);
     });
     removeFinishListener = router.on('finish', () => {
         isPageLoading.value = false;
+        clearSlowOverlayTimer();
     });
     removeInvalidListener = router.on('invalid', (event) => {
         isPageLoading.value = false;
+        clearSlowOverlayTimer();
         const status = event?.detail?.response?.status;
         notifyError(toFriendlyErrorMessage({ status }, 'Halaman gagal dimuat. Coba ulang sebentar.'));
     });
     removeExceptionListener = router.on('exception', () => {
         isPageLoading.value = false;
+        clearSlowOverlayTimer();
         notifyError('Koneksi ke server terputus. Cek internet Anda lalu coba lagi.');
     });
 });
 
 onBeforeUnmount(() => {
+    clearSlowOverlayTimer();
     document.removeEventListener('click', handleDocumentClick);
     document.removeEventListener('keydown', handleDocumentKeydown);
     removeStartListener?.();
@@ -381,6 +402,13 @@ const visibleNavGroups = computed<SidebarNavGroup[]>(() => {
                         title: 'Buat dan kelola akun Advertiser, CS, JD, Finance, Ketua Tim & Akuntansi',
                         active: () => route().current('admin.users.*'),
                         icon: UserPlus,
+                    },
+                    {
+                        label: 'Master Katalog',
+                        routeName: 'admin.catalog.index',
+                        title: 'Tambah, ubah, dan kelola Master Katalog Produk & Paket Bundling',
+                        active: () => route().current('admin.catalog.*'),
+                        icon: PackagePlus,
                     },
                     {
                         label: 'Jasa Pengiriman',
@@ -657,6 +685,8 @@ const isMobileMenuShortcutActive = computed(() =>
                         v-for="item in group.items"
                         :key="item.routeName"
                         :href="route(item.routeName)"
+                        prefetch
+                        cache-for="15s"
                         @click="isMobileMenuOpen = false"
                         :title="item.title"
                         :class="[
@@ -982,7 +1012,7 @@ const isMobileMenuShortcutActive = computed(() =>
                 </div>
 
                 <div
-                    v-if="isPageLoading"
+                    v-if="showSlowLoadingOverlay"
                     class="fixed inset-0 z-50 bg-slate-900/15 backdrop-blur-[1px] flex items-center justify-center p-4 pointer-events-none"
                 >
                     <div class="bg-white/95 border border-indigo-200/80 shadow-xl rounded-2xl px-5 py-3.5 flex items-center gap-3">
@@ -1017,6 +1047,8 @@ const isMobileMenuShortcutActive = computed(() =>
                     v-for="item in mobileBottomNavItems"
                     :key="item.menuKey"
                     :href="route(item.routeName)"
+                    prefetch
+                    cache-for="15s"
                     @click="isMobileMenuOpen = false"
                     class="relative flex-1 min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition"
                     :class="item.active()

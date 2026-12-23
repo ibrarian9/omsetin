@@ -119,11 +119,12 @@ class OrderController extends Controller
     {
         $user = $request->user();
         $activeTeamId = $this->resolveScopedTeamId($request);
+        $refCache = app(\App\Services\ReferenceDataCache::class);
 
         return Inertia::render('Orders/Create', [
-            'bundles' => ProductBundle::where('is_active', true)->with('bonusProduct:id,sku,name')->orderBy('id')->get(),
-            'couriers' => Courier::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name']),
-            'paymentMethods' => PaymentMethod::all(['id', 'code', 'name', 'fee_percent', 'tax_on_fee_percent']),
+            'bundles' => $refCache->activeBundlesWithBonus(),
+            'couriers' => $refCache->activeCouriers(),
+            'paymentMethods' => $refCache->paymentMethods(),
             'teams' => $this->teamOptions->accessibleTeams($user, withActiveMembers: true),
             'activeTeamId' => $activeTeamId && $activeTeamId > 0 ? (string) $activeTeamId : '',
             'permissions' => $user->teamPermissionProfile($activeTeamId),
@@ -146,11 +147,12 @@ class OrderController extends Controller
     {
         $user = $request->user();
         $activeTeamId = $this->resolveScopedTeamId($request);
+        $refCache = app(\App\Services\ReferenceDataCache::class);
 
         return Inertia::render('Orders/BatchCreate', [
-            'bundles' => ProductBundle::where('is_active', true)->orderBy('id')->get(['id', 'code', 'name', 'selling_price', 'entry_dealer_cogs', 'junior_dealer_cogs', 'total_box', 'pv', 'default_promo_cost']),
-            'couriers' => Courier::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name']),
-            'paymentMethods' => PaymentMethod::all(['id', 'code', 'name', 'fee_percent', 'tax_on_fee_percent']),
+            'bundles' => $refCache->activeBundlesCompact(),
+            'couriers' => $refCache->activeCouriers(),
+            'paymentMethods' => $refCache->paymentMethods(),
             'teams' => $this->teamOptions->accessibleTeams($user, withActiveMembers: true),
             'csUsers' => $this->teamOptions->csUsersForTeam($activeTeamId),
             'activeTeamId' => $activeTeamId && $activeTeamId > 0 ? (string) $activeTeamId : '',
