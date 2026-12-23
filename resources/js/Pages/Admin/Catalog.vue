@@ -1147,7 +1147,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 v-model.number="bundleForm.selling_price"
                                 type="number"
                                 min="0"
-                                step="100"
+                                step="1"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-slate-900"
                             />
@@ -1163,7 +1163,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 v-model.number="bundleForm.junior_dealer_cogs"
                                 type="number"
                                 min="0"
-                                step="100"
+                                step="1"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-indigo-700"
                             />
@@ -1179,7 +1179,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 v-model.number="bundleForm.entry_dealer_cogs"
                                 type="number"
                                 min="0"
-                                step="100"
+                                step="1"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-amber-800"
                             />
@@ -1194,7 +1194,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 id="bundle-box"
                                 v-model.number="bundleForm.total_box"
                                 type="number"
-                                step="0.1"
+                                step="0.01"
                                 min="0.01"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-slate-900"
@@ -1207,6 +1207,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 v-model.number="bundleForm.pv"
                                 type="number"
                                 min="0"
+                                step="1"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-violet-700"
                             />
@@ -1218,7 +1219,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 v-model.number="bundleForm.default_promo_cost"
                                 type="number"
                                 min="0"
-                                step="100"
+                                step="1"
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-slate-800"
                             />
                         </div>
@@ -1362,7 +1363,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 id="prod-box"
                                 v-model.number="productForm.box_equivalent"
                                 type="number"
-                                step="0.1"
+                                step="0.01"
                                 min="0"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-slate-900"
@@ -1376,6 +1377,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 v-model.number="productForm.pv"
                                 type="number"
                                 min="0"
+                                step="1"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-violet-700"
                             />
@@ -1390,7 +1392,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 v-model.number="productForm.base_selling_price"
                                 type="number"
                                 min="0"
-                                step="100"
+                                step="1"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-slate-900"
                             />
@@ -1403,7 +1405,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 v-model.number="productForm.junior_dealer_cogs"
                                 type="number"
                                 min="0"
-                                step="100"
+                                step="1"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-indigo-700"
                             />
@@ -1416,7 +1418,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
                                 v-model.number="productForm.entry_dealer_cogs"
                                 type="number"
                                 min="0"
-                                step="100"
+                                step="1"
                                 required
                                 class="w-full min-h-[44px] rounded-xl border-slate-300 text-sm font-mono font-bold text-amber-800"
                             />
